@@ -85,7 +85,9 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
 .qlist { display: flex; flex-direction: column; gap: 6px; }
 .qlist button { justify-content: flex-start; text-align: left; width: 100%; }
 .qlist button.active { border-color: var(--brand); background: #312e81; }
-.qlist .qtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.qlist .qtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+/* Grid and flex children default to min-width: auto, which lets long one-line titles widen the page. */
+.editor > *, .qlist button { min-width: 0; }
 .option-row { display: grid; grid-template-columns: 34px 1fr auto auto; gap: 8px; align-items: center; }
 .option-row .option-media { grid-column: 2 / -1; }
 .swatch { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; color: white; }
