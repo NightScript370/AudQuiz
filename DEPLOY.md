@@ -1,31 +1,17 @@
 # Deploying AudQuiz to a VPS
 
-`deploy.sh` sets up and updates AudQuiz on an Ubuntu server with nginx in front. It was written for **myVPS**
-(Ubuntu 26.04, nvm with Node 26, PostgreSQL 18, nginx and certbot already installed), but it checks for each of those
-and offers to install anything that is missing.
+`deploy.sh` sets up and updates AudQuiz on an Ubuntu server with nginx in front. It checks for Node (through nvm),
+PostgreSQL, nginx and certbot, and offers to install anything that is missing. It was written for Ubuntu 26.04.
 
 ## Before the first run
 
-1. **A domain.** Create a DNS `A` record (e.g. `quiz.example.com`) pointing at the VPS's IP address. HTTPS can only be
-   set up once it points there.
-2. **Access to the GitHub repository from the VPS.** For a private repository, the simplest is a deploy key:
-   ```bash
-   ssh-keygen -t ed25519 -f ~/.ssh/audquiz_deploy -N ""
-   cat ~/.ssh/audquiz_deploy.pub
-   ```
-   Add the printed key under the repository's **Settings → Deploy keys** (read-only is enough), then add to
-   `~/.ssh/config` on the VPS:
-   ```
-   Host github-audquiz
-       HostName github.com
-       User git
-       IdentityFile ~/.ssh/audquiz_deploy
-   ```
+**A domain.** Create a DNS `A` record (e.g. `quiz.example.com`) pointing at the server's IP address. HTTPS can only be
+set up once it points there.
 
 ## First run
 
 ```bash
-git clone git@github-audquiz:<your-account>/AudQuiz.git ~/AudQuiz
+git clone https://github.com/NightScript370/AudQuiz.git ~/AudQuiz
 cd ~/AudQuiz
 ./deploy.sh
 ```
