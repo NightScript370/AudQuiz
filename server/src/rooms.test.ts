@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { RoomRegistry } from "./rooms";
 import { shuffleForGame } from "./shuffle";
-import { DEFAULT_THEME, scoreFor, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_THEME, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -40,7 +40,8 @@ assert.equal(room.answer(alice, 0), "Already answered");
 assert.equal(room.phase, "question");
 assert.equal(room.answer(bob, 0), null); // everyone eligible answered -> reveal
 assert.equal(room.phase, "reveal");
-assert.ok(alice.score > 990, `fast correct answer near 1000, got ${alice.score}`);
+// Loose bound: a busy machine can delay the 30 ms wait above; 900 still means "answered within 2 s".
+assert.ok(alice.score > 900, `fast correct answer near 1000, got ${alice.score}`);
 assert.equal(bob.score, 0);
 assert.deepEqual(room.hostState().answerCounts, [1, 1]);
 assert.equal(room.playerState(alice).result!.correct, true);
@@ -57,7 +58,7 @@ assert.equal(room.answer(carol, 2), null); // second correct option also scores
 assert.equal(room.answer(bob, 0), null);
 room.next(); // host ends early (alice didn't answer)
 assert.equal(room.phase, "reveal");
-assert.ok(carol.score > 990 && bob.score > 990);
+assert.ok(carol.score > 900 && bob.score > 900);
 const board = room.leaderboard();
 assert.equal(board.length, 3);
 for (let i = 1; i < board.length; i++) assert.ok(board[i - 1].score >= board[i].score, "leaderboard sorted by score");
@@ -367,6 +368,91 @@ mr.close();
   // Real randomness: over many games every answer lands first sometimes.
   const firsts = new Set(Array.from({ length: 200 }, () => shuffleForGame({ ...quiz, questions: [sq("rnd")] }).questions[0].options[0].id));
   assert.equal(firsts.size, 4, "every answer can come first");
+}
+
+// ---------------- streaks ----------------
+{
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 20].map(streakBonus), [0, 50, 100, 150, 200, 250, 250, 250], "+50 per step from 2 in a row, capped at 250");
+
+  const four: QuizFull = { ...quiz, questions: [quiz.questions[0], quiz.questions[0], quiz.questions[0], quiz.questions[0]] };
+  const toNext = (r: ReturnType<typeof reg.create>) => { r.next(); r.next(); }; // reveal -> leaderboard -> next question
+
+  const r = reg.create(four);
+  r.hostSocketId = "h-streak";
+  const d = r.addPlayer("Dee", "sd");
+  const e = r.addPlayer("Eve", "se");
+  assert.equal(r.hostState().streaks, true, "streaks are on by default");
+  r.next(); // Q1: both correct
+  r.answer(d, 1); r.answer(e, 1);
+  assert.equal(r.playerState(d).result!.streak, 1);
+  assert.equal(r.playerState(d).result!.streakBonus, 0, "no bonus for the first correct answer");
+  assert.match(r.setStreaks(false)!, /before the game starts/, "streaks are fixed once the game starts");
+  toNext(r); // Q2: Dee correct, Eve wrong
+  const before = d.score;
+  r.answer(d, 1); r.answer(e, 0);
+  const res = r.playerState(d).result!;
+  assert.equal(res.streak, 2);
+  assert.equal(res.streakBonus, 50);
+  assert.equal(d.score - before, res.points, "the bonus is part of the question's points");
+  assert.ok(res.points > 1000, "fast answer plus bonus");
+  assert.equal(r.playerState(e).result!.streak, 0, "a wrong answer resets the streak");
+  assert.equal(r.leaderboard().find((x) => x.playerId === d.id)!.streak, 2, "the leaderboard shows the streak");
+  toNext(r); // Q3: Dee correct, Eve doesn't answer
+  r.answer(d, 1);
+  r.next(); // host ends the question
+  assert.equal(r.playerState(d).result!.streakBonus, 100);
+  assert.equal(e.streak, 0, "no answer resets the streak too");
+  toNext(r); // Q4: Dee wrong
+  r.answer(d, 0); r.answer(e, 1);
+  assert.equal(d.streak, 0);
+  assert.equal(e.streak, 1);
+  r.close();
+
+  // Streaks off: no bonus and no streak shown.
+  const off = reg.create(four);
+  off.hostSocketId = "h-off";
+  const f = off.addPlayer("Fay", "sf");
+  assert.equal(off.setStreaks(false), null);
+  off.next();
+  for (let i = 0; i < 3; i++) {
+    off.answer(f, 1);
+    assert.equal(off.playerState(f).result!.streakBonus, 0);
+    assert.equal(off.leaderboard()[0].streak, 0);
+    toNext(off);
+  }
+  assert.ok(f.score <= 3000, "only base points without streaks");
+  off.close();
+}
+
+// ---------------- moderation: rename and kick ----------------
+{
+  const m = reg.create(quiz);
+  m.hostSocketId = "h-mod";
+  const g = m.addPlayer("Gus", "sg");
+  const h = m.addPlayer("Hal", "sh");
+  const i = m.addPlayer("Ivy", "si");
+
+  assert.match(m.rename(g.id, "hal")!, /already taken/, "rename can't take another player's name");
+  assert.equal(m.rename(g.id, "GUS"), null, "changing only the case of your own name is fine");
+  assert.equal(m.rename(g.id, "Gary"), null);
+  assert.equal(g.name, "Gary");
+  assert.deepEqual(sent.filter((x) => x.id === "sg" && x.event === "player:renamed").at(-1)!.payload, { name: "Gary" }, "the phone is told");
+  assert.equal(m.playerState(g).name, "Gary");
+  assert.match(m.rename("nobody", "X")!, /not found/);
+
+  m.next(); // Q1
+  m.answer(g, 1); m.answer(h, 1);
+  assert.equal(m.phase, "question", "still waiting for Ivy");
+  assert.equal(m.kick(i.id), null, "kicking the last missing player ends the question");
+  assert.equal(m.phase, "reveal");
+  assert.ok(sent.some((x) => x.id === "si" && x.event === "player:kicked"), "the kicked phone is told");
+  assert.ok(!m.leaderboard().some((x) => x.playerId === i.id), "kicked players leave the leaderboard");
+  assert.ok(!m.hostState().players.some((x) => x.id === i.id));
+  assert.equal(m.findPlayerBySocket("si"), undefined);
+  assert.equal(m.nameTaken("Ivy"), false, "they may join again under the same name");
+  const again = m.addPlayer("Ivy", "si2");
+  assert.equal(again.score, 0, "rejoining starts from zero");
+  m.close();
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

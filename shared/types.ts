@@ -15,6 +15,16 @@ export function scoreFor(correct: boolean, elapsedMs: number, limitMs: number): 
   return Math.round(MAX_POINTS - (MAX_POINTS - MIN_POINTS) * t);
 }
 
+/**
+ * Answer streaks: from the 2nd correct answer in a row, each correct answer earns a bonus of
+ * STREAK_BONUS_STEP per step (+50, +100, …) up to STREAK_BONUS_MAX. A wrong or missing answer resets it.
+ */
+export const STREAK_BONUS_STEP = 50;
+export const STREAK_BONUS_MAX = 250;
+export function streakBonus(streak: number): number {
+  return streak >= 2 ? Math.min(STREAK_BONUS_STEP * (streak - 1), STREAK_BONUS_MAX) : 0;
+}
+
 export const TRANSITIONS = ["none", "fade", "slide-left", "slide-up", "zoom", "flip"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 
@@ -529,6 +539,8 @@ export interface LeaderboardEntry {
   teamId: string | null;
   /** The player pressed "Leave game"; their points stay on the board. */
   left: boolean;
+  /** Correct answers in a row (0 when streaks are off). */
+  streak: number;
 }
 
 /** Battle Royale info shared with host and players. */
@@ -569,6 +581,8 @@ export interface HostState {
   leaderboard: LeaderboardEntry[];
   royale: RoyaleState | null; // null in classic mode
   teams: TeamsState | null; // null when the host hasn't set up teams
+  /** Streak bonuses on; the host sets this in the lobby. */
+  streaks: boolean;
 }
 
 /** What an attendee's device sees. No question text, no correct answers until reveal. */
@@ -588,7 +602,10 @@ export interface PlayerState {
   /** The question's clip is playing on the big screen; answers open when it ends. */
   awaitingMedia: boolean;
   answeredOption: number | null; // index
-  result: { correct: boolean; points: number } | null; // set at reveal
+  /** Set at reveal. points includes streakBonus. */
+  result: { correct: boolean; points: number; streak: number; streakBonus: number } | null;
+  /** Streak bonuses are on in this game. */
+  streaks: boolean;
   score: number;
   rank: number | null;
   royale: (RoyaleState & { eliminated: boolean; eliminatedNow: boolean }) | null;

@@ -5,6 +5,7 @@ import { Celebration, ProgressCounter, useUploadedFont } from "../components/The
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
+import { PlayersDialog, PlayerActions } from "../components/Players";
 import { api, emit, getSocket, keyFromHash, themeStyle, useCountdown, usePublicOrigin } from "../lib";
 import JoinQr from "../components/JoinQr";
 import { describeRule, type HostState, type QuizSummary } from "../../../shared/types";
@@ -107,6 +108,10 @@ function HostStage({
   const joinUrl = `${origin.replace(/^https?:\/\//, "")}/play`;
   const qrUrl = `${origin}/play?code=${state.code}`;
   const [teamsOpen, setTeamsOpen] = useState(false);
+  const [playersOpen, setPlayersOpen] = useState(false);
+  /** Lobby: the player whose name was clicked (rename / remove). */
+  const [actionsFor, setActionsFor] = useState<string | null>(null);
+  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null;
   // A question clip is playing: the background music pauses meanwhile.
   const [clipPlaying, setClipPlaying] = useState(false);
   const onClipPlaying = useCallback((p: boolean) => setClipPlaying(p), []);
@@ -126,7 +131,7 @@ function HostStage({
   // Space / Enter / → advance the game (handy with a presentation clicker).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (state.phase === "final" || teamsOpen) return;
+      if (state.phase === "final" || dialogOpen) return;
       const t = e.target as HTMLElement | null;
       if (t && ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
       if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight" || e.key === "PageDown") {
@@ -136,7 +141,7 @@ function HostStage({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.phase, onNext, teamsOpen]);
+  }, [state.phase, onNext, dialogOpen]);
 
   return (
     <div className={`stage reveal-${theme.reveal?.kind ?? "outline"}`} style={themeStyle(theme)}>
@@ -152,6 +157,7 @@ function HostStage({
         <span className="pill">Join at {joinUrl} · <strong style={{ color: "var(--aq-accent)" }}>{state.code}</strong></span>
         <Music track={state.music} paused={clipPlaying} />
         <div className="host-controls">
+          <button onClick={() => setPlayersOpen(true)}>🧑 Players</button>
           {state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
           {state.phase !== "final" && <button className="primary" onClick={onNext}>{nextLabel[state.phase]} ▶</button>}
           <button onClick={onEnd}>End game</button>
@@ -159,7 +165,7 @@ function HostStage({
       </div>
 
       <div key={`${state.phase}-${state.questionIndex}`} className={`stage-body aq-enter-${state.phase === "question" ? transition : "fade"} ${state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
-        {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} />}
+        {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} onPlayer={setActionsFor} />}
         {state.phase === "teams" && <TeamReveal state={state} />}
 
         {(state.phase === "question" || state.phase === "reveal") && state.question && (
@@ -210,12 +216,26 @@ function HostStage({
           onPopOut={(hidden) => { setTeamsOpen(false); onTeamsWindow(hidden); }}
         />
       )}
+      {playersOpen && <PlayersDialog state={state} onClose={() => setPlayersOpen(false)} />}
+      {actionsFor && <PlayerActions state={state} playerId={actionsFor} onClose={() => setActionsFor(null)} />}
     </div>
   );
 }
 
-function Lobby({ state, joinUrl, qrUrl }: { state: HostState; joinUrl: string; qrUrl: string }) {
+function Lobby({ state, joinUrl, qrUrl, onPlayer }: { state: HostState; joinUrl: string; qrUrl: string; onPlayer: (id: string) => void }) {
   const greeting = state.quizTheme.lobby;
+  // Clicking a name opens rename / remove for that player.
+  const chip = (p: HostState["players"][number]) => (
+    <button key={p.id} className={`player-chip ${p.connected ? "" : "off"}`} onClick={() => onPlayer(p.id)} title="Rename or remove" aria-label={`${p.name}${p.left ? " (left)" : ""}: rename or remove`}>
+      {p.name}{p.left ? " · left" : ""}
+    </button>
+  );
+  const streaks = (
+    <label className="streak-toggle">
+      <input type="checkbox" checked={state.streaks} onChange={(e) => emit("host:streaks", { on: e.target.checked })} />{" "}
+      🔥 Streak bonus <span className="muted">(+50 per correct answer in a row, up to +250)</span>
+    </label>
+  );
   return (
     <>
       {greeting && (greeting.message || greeting.mediaId) && (
@@ -245,20 +265,17 @@ function Lobby({ state, joinUrl, qrUrl }: { state: HostState; joinUrl: string; q
                   <strong>{t?.name ?? (state.teams!.config.assignment === "choose" ? "Choosing a team…" : "No team yet")}</strong>
                   <span>{members.length}{t?.capacity != null ? ` / ${t.capacity}` : ""}</span>
                 </div>
-                {members.map((p) => (
-                  <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}{p.left ? " · left" : ""}</span>
-                ))}
+                {members.map(chip)}
               </div>
             );
           })}
         </div>
       ) : (
         <div className="player-cloud">
-          {state.players.map((p) => (
-            <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}{p.left ? " · left" : ""}</span>
-          ))}
+          {state.players.map(chip)}
         </div>
       )}
+      {streaks}
     </>
   );
 }
@@ -309,7 +326,10 @@ function Leaderboard({ state }: { state: HostState }) {
             {state.leaderboard.slice(0, 10).map((e, i) => (
               <div key={e.playerId} className={`lb-row ${e.eliminated ? "out" : ""}`} style={{ animationDelay: `${i * 60}ms` }}>
                 <span>#{e.rank}</span>
-                <span><TeamDot state={state} teamId={e.teamId} />{e.name}{e.left && <span className="left-tag"> left</span>}</span>
+                <span>
+                  <TeamDot state={state} teamId={e.teamId} />{e.name}{e.left && <span className="left-tag"> left</span>}
+                  {e.streak >= 2 && <span className="streak-tag" title={`${e.streak} correct answers in a row`}>🔥{e.streak}</span>}
+                </span>
                 <span className="gain">{e.lastPoints > 0 ? `+${e.lastPoints}` : ""}</span>
                 <span>{e.score}</span>
               </div>

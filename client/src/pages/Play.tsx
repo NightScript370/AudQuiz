@@ -16,6 +16,8 @@ export default function Play() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<PlayerState | null>(null);
+  /** Shown on the join page, e.g. after the host removed this player. */
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     const socket = getSocket();
@@ -27,6 +29,16 @@ export default function Play() {
       sessionStorage.removeItem(SESSION);
       setClosedReason("The game was closed. Thanks for playing!");
       setStep("closed");
+    };
+    // The host removed this player: back to the join page.
+    const onKicked = () => {
+      sessionStorage.removeItem(SESSION);
+      setState(null);
+      setCode("");
+      setName("");
+      setError("");
+      setNotice("The host removed you from the game.");
+      setStep("code");
     };
     // Resume after reload / phone sleep.
     const resume = async () => {
@@ -46,11 +58,13 @@ export default function Play() {
     };
     socket.on("player:state", onState);
     socket.on("room:closed", onClosed);
+    socket.on("player:kicked", onKicked);
     socket.on("connect", resume);
     resume();
     return () => {
       socket.off("player:state", onState);
       socket.off("room:closed", onClosed);
+      socket.off("player:kicked", onKicked);
       socket.off("connect", resume);
     };
   }, []);
@@ -59,6 +73,7 @@ export default function Play() {
     e.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     const ack = await emit<{ code: string; quizTitle: string }>("player:check", { code });
     setBusy(false);
     if (!ack.ok) return setError(ack.error ?? "No game with that code");
@@ -99,6 +114,7 @@ export default function Play() {
             <button onClick={() => { setStep("code"); setState(null); setCode(""); }}>Join another game</button>
           </>
         )}
+        {step === "code" && notice && <p className="error" style={{ margin: 0 }}>{notice}</p>}
         {step === "code" && (
           <form className="join-form" onSubmit={checkCode}>
             <input
@@ -137,6 +153,24 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
     setError("");
   }, [state.questionIndex, state.phase]);
 
+  // "The host renamed you to …", shown for a few seconds.
+  const [renamedTo, setRenamedTo] = useState("");
+  useEffect(() => {
+    const socket = getSocket();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onRenamed = ({ name }: { name: string }) => {
+      setRenamedTo(name);
+      clearTimeout(timer);
+      timer = setTimeout(() => setRenamedTo(""), 6000);
+    };
+    socket.on("player:renamed", onRenamed);
+    return () => {
+      socket.off("player:renamed", onRenamed);
+      clearTimeout(timer);
+    };
+  }, []);
+  const renameNotice = renamedTo && <div className="rename-notice" role="status">The host renamed you to {renamedTo}</div>;
+
   async function answer(i: number) {
     if (pending !== null) return;
     setPending(i);
@@ -167,6 +201,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
     <div className="phone" style={{ background: "#0f172a" }}>
       {header}
       {hostAway}
+      {renameNotice}
       <div className="phone-center">{children}</div>
     </div>
   );
@@ -261,6 +296,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
         <div className="phone" style={{ background: "#0f172a" }}>
           {header}
           {hostAway}
+      {renameNotice}
           <div className={`phone-buttons n${state.optionCount}`}>
             {Array.from({ length: state.optionCount }, (_, i) => (
               <button key={i} className="phone-btn" style={{ background: state.optionColors[i] }} onClick={() => answer(i)} aria-label={`Option ${OPTION_LETTERS[i]}`}>
@@ -283,6 +319,9 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
             <div className="result-badge">{r.correct ? "✅" : "❌"}</div>
             <h2>{r.correct ? "Correct!" : state.answeredOption === null ? "No answer" : "Not quite"}</h2>
             {r.correct && <p style={{ fontSize: "1.6rem", fontWeight: 800 }}>+{r.points}</p>}
+            {r.streak >= 2 && (
+              <p className="phone-streak">🔥 {r.streak} in a row{r.streakBonus > 0 ? ` · +${r.streakBonus} streak bonus` : ""}</p>
+            )}
             {state.rank && <p className="muted">You're #{state.rank}</p>}
             {teamLine}
             {royaleHint}

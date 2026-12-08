@@ -260,7 +260,8 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
 .team-member.picked { outline: 2px solid var(--brand-2); }
 .team-member.off { opacity: 0.5; }
 .team-list { display: flex; flex-direction: column; gap: 6px; }
-.team-list-row { display: grid; grid-template-columns: 1fr 260px; gap: 12px; align-items: center; }
+.team-list-row { display: grid; grid-template-columns: 1fr 260px auto; gap: 12px; align-items: center; }
+.team-list-row.off .player-name-edit { opacity: 0.6; }
 .team-columns.lobby { max-width: 1400px; width: 100%; margin: 0 auto; }
 .team-columns.lobby .team-col { background: var(--aq-surface); }
 .team-columns.lobby .team-col-head { font-size: 1.3rem; }
@@ -359,3 +360,17 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
 .lobby-greeting img { max-height: 120px; max-width: 30vw; object-fit: contain; }
 .aq-backdrop.aq-celebration { z-index: 5; }
 .font-sample { font-size: 1.3rem; padding: 0 8px; }
+
+/* ---------- moderation & streaks ---------- */
+button.player-chip { color: var(--aq-text); font-family: inherit; border: 0; cursor: pointer; }
+button.player-chip:hover { outline: 2px solid var(--aq-accent); }
+.player-list { display: flex; flex-direction: column; gap: 6px; }
+.player-list-row { display: grid; grid-template-columns: 12px auto 1fr auto auto; gap: 10px; align-items: center; }
+.player-name-edit { min-width: 0; }
+.status-dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; }
+.status-dot.on { background: #22c55e; }
+.streak-toggle { align-self: center; display: inline-flex; align-items: center; gap: 6px; background: var(--aq-surface); padding: 8px 16px; border-radius: 999px; font-weight: 700; cursor: pointer; }
+.streak-toggle .muted { font-weight: 400; color: inherit; opacity: 0.7; }
+.streak-tag { margin-left: 10px; font-size: 0.85em; color: #fb923c; }
+.rename-notice { background: var(--aq-surface, #1e293b); color: inherit; text-align: center; padding: 8px 12px; font-weight: 700; }
+.phone-streak { font-size: 1.2rem; font-weight: 800; color: #fb923c; margin: 0; }

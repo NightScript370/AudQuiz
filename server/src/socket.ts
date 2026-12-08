@@ -5,6 +5,14 @@ import { MAX_NAME_LENGTH, type Ack } from "../../shared/types";
 
 type Reply = (ack: Ack<any>) => void;
 
+/** Collapses spaces and checks length; returns the clean name or an error. */
+function cleanName(name: unknown): { name: string } | { error: string } {
+  const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+  if (!clean) return { error: "Please enter a name" };
+  if (clean.length > MAX_NAME_LENGTH) return { error: `Name must be at most ${MAX_NAME_LENGTH} characters` };
+  return { name: clean };
+}
+
 /** Wraps a handler so a missing callback or a thrown error never crashes the server. */
 function on(socket: Socket, event: string, fn: (payload: any, reply: Reply) => Promise<void> | void) {
   socket.on(event, async (payload: unknown, cb: unknown) => {
@@ -94,6 +102,30 @@ export function attachSocketHandlers(io: Server) {
       reply({ ok: true });
     });
 
+    // Moderation and game options: the main host screen or its Teams window.
+    on(socket, "host:player:rename", ({ playerId, name }, reply) => {
+      const room = teamControllerRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting" });
+      const checked = cleanName(name);
+      if ("error" in checked) return reply({ ok: false, error: checked.error });
+      const err = room.rename(playerId, checked.name);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
+    on(socket, "host:player:kick", ({ playerId }, reply) => {
+      const room = teamControllerRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting" });
+      const err = room.kick(playerId);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
+    on(socket, "host:streaks", ({ on: enabled }, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting" });
+      const err = room.setStreaks(enabled === true);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
     on(socket, "host:teams:setup", (config, reply) => {
       const room = teamControllerRoomOf(socket);
       if (!room) return reply({ ok: false, error: "Not hosting a room" });
@@ -134,9 +166,9 @@ export function attachSocketHandlers(io: Server) {
       const room = rooms.get(code);
       if (!room) return reply({ ok: false, error: "No game with that code" });
       if (room.phase === "final") return reply({ ok: false, error: "This game has finished" });
-      const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
-      if (!clean) return reply({ ok: false, error: "Please enter a name" });
-      if (clean.length > MAX_NAME_LENGTH) return reply({ ok: false, error: `Name must be at most ${MAX_NAME_LENGTH} characters` });
+      const checked = cleanName(name);
+      if ("error" in checked) return reply({ ok: false, error: checked.error });
+      const clean = checked.name;
       if (room.nameTaken(clean)) return reply({ ok: false, error: "That name is already taken in this room" });
       const player = room.addPlayer(clean, socket.id);
       reply({ ok: true, data: { code: room.code, token: player.token } });

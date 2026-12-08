@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { emit } from "../lib";
+import { KickButton, PlayerNameEdit } from "./Players";
 import {
   TEAM_SIZING_LIMITS,
   MAX_TEAM_NAME_LENGTH,
@@ -78,7 +79,7 @@ export function TeamsDialog({
             <SetupTab state={state} send={send} onCreated={() => setTab("drag")} mode={mode} onPopOut={onPopOut} startHidden={startHidden} />
           )}
           {tab === "drag" && teams && <DragTab state={state} send={send} />}
-          {tab === "list" && teams && <ListTab state={state} send={send} />}
+          {tab === "list" && teams && <ListTab state={state} send={send} onError={setError} />}
         </div>
     </Frame>
   );
@@ -300,17 +301,18 @@ function DragTab({ state, send }: { state: HostState; send: Send }) {
   );
 }
 
-/** One row per player with a team picker. */
-function ListTab({ state, send }: { state: HostState; send: Send }) {
+/** One row per player: rename, team picker, remove. */
+function ListTab({ state, send, onError }: { state: HostState; send: Send; onError: (e: string) => void }) {
   const teams = state.teams!.teams;
   const players = [...state.players].sort((a, b) => a.name.localeCompare(b.name));
   if (players.length === 0) return <p className="muted">No players yet.</p>;
   return (
     <div className="team-list">
       {players.map((p) => (
-        <label key={p.id} className="team-list-row">
-          <span className={p.connected ? "" : "muted"}>{p.name}</span>
+        <div key={p.id} className={`team-list-row ${p.connected ? "" : "off"}`}>
+          <PlayerNameEdit player={p} onError={onError} />
           <select
+            aria-label={`Team of ${p.name}`}
             value={p.teamId ?? ""}
             onChange={(e) => send("host:teams:move", { playerId: p.id, teamId: e.target.value || null })}
           >
@@ -321,7 +323,8 @@ function ListTab({ state, send }: { state: HostState; send: Send }) {
               </option>
             ))}
           </select>
-        </label>
+          <KickButton player={p} onError={onError} />
+        </div>
       ))}
     </div>
   );

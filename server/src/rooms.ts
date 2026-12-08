@@ -4,6 +4,7 @@ import { mediaUrl } from "./db";
 import {
   mergeTheme,
   scoreFor,
+  streakBonus,
   selectEliminated,
   compareRank,
   resolveMusic,
@@ -46,6 +47,10 @@ export interface Player {
   teamId: string | null;
   /** Pressed "Leave game": can't come back with this session, but keeps their points on the board. */
   left: boolean;
+  /** Correct answers in a row, up to the last finished question. */
+  streak: number;
+  /** Streak bonus earned on the last finished question. */
+  lastBonus: number;
 }
 
 export interface Team {
@@ -108,11 +113,47 @@ export class Room {
       eliminatedAfter: null,
       teamId: null,
       left: false,
+      streak: 0,
+      lastBonus: 0,
     };
     this.players.set(p.id, p);
     // Anyone joining after teams were set up goes straight into the smallest team.
     if (this.teamConfig) this.placeInSmallest(p);
     return p;
+  }
+
+  /** Renames a player (host moderation). Returns an error message, or null. */
+  rename(playerId: unknown, name: string): string | null {
+    const p = typeof playerId === "string" ? this.players.get(playerId) : undefined;
+    if (!p) return "Player not found";
+    if (name.toLocaleLowerCase() !== p.name.toLocaleLowerCase() && this.nameTaken(name)) return "That name is already taken in this room";
+    p.name = name;
+    if (p.socketId) this.emitter.toSocket(p.socketId, "player:renamed", { name });
+    this.broadcast();
+    return null;
+  }
+
+  /** Removes a player from the room entirely (host moderation). They may join again as a new player. */
+  kick(playerId: unknown): string | null {
+    const p = typeof playerId === "string" ? this.players.get(playerId) : undefined;
+    if (!p) return "Player not found";
+    if (p.socketId) this.emitter.toSocket(p.socketId, "player:kicked", {});
+    this.players.delete(p.id);
+    this.answers.delete(p.id);
+    // The removed player may have been the last missing answer.
+    const eligible = [...this.players.values()].filter((x) => x.socketId && this.isEligible(x));
+    if (this.phase === "question" && eligible.length > 0 && eligible.every((x) => this.answers.has(x.id))) this.endQuestion();
+    else this.broadcast();
+    return null;
+  }
+
+  /** Streak bonuses; the host may switch them only in the lobby. */
+  streaks = true;
+  setStreaks(on: boolean): string | null {
+    if (this.phase !== "lobby") return "Streaks can only be changed before the game starts";
+    this.streaks = on;
+    this.broadcast();
+    return null;
   }
 
   findPlayerByToken(token: unknown): Player | undefined {
@@ -380,6 +421,22 @@ export class Room {
         if (a.correct) p.correctTimeMs += a.elapsedMs;
       }
     }
+    // Streaks: everyone who could answer this question keeps or loses theirs; a missed question counts as wrong.
+    for (const p of this.players.values()) {
+      p.lastBonus = 0;
+      if (p.left || p.joinedAt > this.questionStartedAt || p.eliminatedAfter !== null) continue;
+      const a = this.answers.get(p.id);
+      if (a?.correct) {
+        p.streak += 1;
+        if (this.streaks) {
+          p.lastBonus = streakBonus(p.streak);
+          p.score += p.lastBonus;
+          p.lastPoints += p.lastBonus;
+        }
+      } else {
+        p.streak = 0;
+      }
+    }
     this.phase = "reveal";
     this.endsAt = null;
     this.broadcast();
@@ -448,6 +505,7 @@ export class Room {
         eliminated: p.eliminatedAfter !== null,
         teamId: p.teamId,
         left: p.left,
+        streak: this.streaks ? p.streak : 0,
       };
     });
   }
@@ -488,6 +546,7 @@ export class Room {
       leaderboard: this.leaderboard(),
       royale: this.royaleState(),
       teams: this.teamsState(),
+      streaks: this.streaks,
     };
   }
 
@@ -534,8 +593,14 @@ export class Room {
       answeredOption: a ? a.optionIndex : null,
       // No result for a question the player didn't take part in (joined late or already out).
       result: revealed && q && p.joinedAt <= this.questionStartedAt && (p.eliminatedAfter === null || p.eliminatedAfter >= this.questionIndex)
-        ? { correct: a?.correct ?? false, points: a?.points ?? 0 }
+        ? {
+            correct: a?.correct ?? false,
+            points: (a?.points ?? 0) + p.lastBonus,
+            streak: this.streaks ? p.streak : 0,
+            streakBonus: p.lastBonus,
+          }
         : null,
+      streaks: this.streaks,
       score: p.score,
       rank: board.find((e) => e.playerId === p.id)?.rank ?? null,
       royale: royale && {
