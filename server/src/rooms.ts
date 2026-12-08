@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { shuffleForGame } from "./shuffle";
 import { mediaUrl } from "./db";
 import {
   mergeTheme,
@@ -590,7 +591,7 @@ export class RoomRegistry {
     do {
       code = Array.from(crypto.randomBytes(ROOM_CODE_LENGTH), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
     } while (this.rooms.has(code));
-    const room = new Room(code, quiz, this.emitter, (r) => {
+    const room = new Room(code, shuffleForGame(quiz), this.emitter, (r) => {
       for (const p of r.players.values()) if (p.socketId) this.emitter.toSocket(p.socketId, "room:closed", {});
       for (const id of r.controllerSockets) this.emitter.toSocket(id, "room:closed", {});
       this.rooms.delete(r.code);

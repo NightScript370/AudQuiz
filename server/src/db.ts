@@ -78,6 +78,7 @@ export function toQuizFull(q: QuizWithContent): QuizFull {
     theme: { ...DEFAULT_THEME, ...((q.theme as unknown as Theme) ?? {}) },
     music: cleanMusic(q.music, QUIZ_MUSIC_KEYS),
     transition: asTransition(q.transition) ?? "fade",
+    shuffleQuestions: q.shuffleQuestions,
     createdAt: q.createdAt.toISOString(),
     updatedAt: q.updatedAt.toISOString(),
     questions: q.questions.map((qu) => ({
@@ -94,7 +95,8 @@ export function toQuizFull(q: QuizWithContent): QuizFull {
       mediaId: qu.mediaId,
       mediaKind: qu.media ? mediaKindOf(qu.media.mimeType) : null,
       timerStart: qu.timerStart === "after_media" ? "after_media" : "with_question",
-      options: qu.options.map((o) => ({ id: o.id, text: o.text, isCorrect: o.isCorrect, mediaId: o.mediaId })),
+      shuffleAnswers: qu.shuffleAnswers,
+      options: qu.options.map((o) => ({ id: o.id, text: o.text, isCorrect: o.isCorrect, mediaId: o.mediaId, pinned: o.pinned })),
     })),
   };
 }

@@ -50,6 +50,7 @@ const quizInputSchema = z.object({
   theme: themeSchema,
   music: z.record(z.string(), z.unknown()),
   transition,
+  shuffleQuestions: z.boolean().optional(),
   questions: z
     .array(
       z.object({
@@ -61,8 +62,16 @@ const quizInputSchema = z.object({
         eliminationAfter: eliminationRule.nullable().optional(),
         mediaId: z.string().max(64).nullable().optional(),
         timerStart: z.enum(TIMER_STARTS).optional(),
+        shuffleAnswers: z.boolean().optional(),
         options: z
-          .array(z.object({ text: z.string().trim().max(200), isCorrect: z.boolean(), mediaId: z.string().max(64).nullable().optional() }))
+          .array(
+            z.object({
+              text: z.string().trim().max(200),
+              isCorrect: z.boolean(),
+              mediaId: z.string().max(64).nullable().optional(),
+              pinned: z.boolean().optional(),
+            }),
+          )
           .min(MIN_OPTIONS)
           .max(MAX_OPTIONS)
           .refine((opts) => opts.every((o) => o.text || o.mediaId), "Each answer needs text or a picture")
@@ -203,6 +212,7 @@ quizzesRouter.put(
           theme: input.theme as any,
           transition: input.transition,
           music: quizMusic as any,
+          shuffleQuestions: input.shuffleQuestions ?? false,
         },
       });
       for (const [i, q] of input.questions.entries()) {
@@ -221,8 +231,15 @@ quizzesRouter.put(
             eliminationValue: rule?.value ?? null,
             mediaId: questionMedia(q.mediaId),
             timerStart: q.timerStart ?? "with_question",
+            shuffleAnswers: q.shuffleAnswers ?? true,
             options: {
-              create: q.options.map((o, j) => ({ order: j, text: o.text, isCorrect: o.isCorrect, mediaId: optionMedia(o.mediaId) })),
+              create: q.options.map((o, j) => ({
+                order: j,
+                text: o.text,
+                isCorrect: o.isCorrect,
+                mediaId: optionMedia(o.mediaId),
+                pinned: o.pinned ?? false,
+              })),
             },
           },
         });

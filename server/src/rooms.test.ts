@@ -1,16 +1,17 @@
 // Engine test without a database: npx tsx src/rooms.test.ts
 import assert from "node:assert/strict";
 import { RoomRegistry } from "./rooms";
+import { shuffleForGame } from "./shuffle";
 import { DEFAULT_THEME, scoreFor, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
-  id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade",
+  id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
   createdAt: "", updatedAt: "",
   questions: [
-    { id: "q1", text: "2+2?", timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question",
-      options: [{ id: "a", text: "3", isCorrect: false, mediaId: null }, { id: "b", text: "4", isCorrect: true, mediaId: null }] },
-    { id: "q2", text: "Pick a vowel", timeLimitSec: 10, music: null, transition: "zoom", theme: { accent: "#fff" }, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question",
-      options: [{ id: "c", text: "A", isCorrect: true, mediaId: null }, { id: "d", text: "B", isCorrect: false, mediaId: null }, { id: "e", text: "E", isCorrect: true, mediaId: null }] },
+    { id: "q1", text: "2+2?", timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question", shuffleAnswers: false,
+      options: [{ id: "a", text: "3", isCorrect: false, mediaId: null, pinned: false }, { id: "b", text: "4", isCorrect: true, mediaId: null, pinned: false }] },
+    { id: "q2", text: "Pick a vowel", timeLimitSec: 10, music: null, transition: "zoom", theme: { accent: "#fff" }, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question", shuffleAnswers: false,
+      options: [{ id: "c", text: "A", isCorrect: true, mediaId: null, pinned: false }, { id: "d", text: "B", isCorrect: false, mediaId: null, pinned: false }, { id: "e", text: "E", isCorrect: true, mediaId: null, pinned: false }] },
   ],
 };
 
@@ -91,9 +92,9 @@ assert.equal(names(selectEliminated(field, { type: "bottom_n", value: 10 })), "b
 assert.equal(names(selectEliminated([P("a", 0), P("b", 0)], { type: "min_points", value: 10 })), "", "tied top players all survive");
 
 // ---------------- Battle Royale room flow ----------------
-const opt = (correct: boolean, id: string) => ({ id, text: id, isCorrect: correct, mediaId: null });
+const opt = (correct: boolean, id: string) => ({ id, text: id, isCorrect: correct, mediaId: null, pinned: false });
 const brq = (id: string, rule: QuizFull["questions"][number]["eliminationAfter"]) => ({
-  id, text: id, timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: rule, mediaId: null, mediaKind: null, timerStart: "with_question" as const,
+  id, text: id, timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: rule, mediaId: null, mediaKind: null, timerStart: "with_question" as const, shuffleAnswers: false,
   options: [opt(true, id + "y"), opt(false, id + "n")],
 });
 const brQuiz: QuizFull = {
@@ -319,6 +320,53 @@ mr.close();
   lr.hostSocketId = null;
   assert.equal(lr.playerState(a).hostConnected, false);
   lr.close();
+}
+
+// ---------------- shuffling ----------------
+{
+  const reverse = (n: number) => 0; // always swap with the first slot: a deterministic, non-identity order
+  const four = ["w", "x", "y", "z"].map((id) => opt(id === "y", id));
+  const sq = (id: string, over: Partial<QuizFull["questions"][number]> = {}) => ({ ...brq(id, null), shuffleAnswers: true, options: four, ...over });
+
+  // Answers shuffle; correctness travels with the answer.
+  const s1 = shuffleForGame({ ...quiz, questions: [sq("s1")] }, reverse);
+  assert.notDeepEqual(s1.questions[0].options.map((o) => o.id), ["w", "x", "y", "z"], "answers are shuffled");
+  assert.deepEqual([...s1.questions[0].options.map((o) => o.id)].sort(), ["w", "x", "y", "z"], "same answers after shuffling");
+  assert.equal(s1.questions[0].options.find((o) => o.isCorrect)!.id, "y", "the correct answer stays correct");
+
+  // A pinned answer keeps its place ("All of the above" last); shuffle off keeps the written order.
+  const pinnedLast = four.map((o) => (o.id === "z" ? { ...o, pinned: true } : o));
+  const s2 = shuffleForGame({ ...quiz, questions: [sq("s2", { options: pinnedLast }), sq("s3", { shuffleAnswers: false })] }, reverse);
+  assert.equal(s2.questions[0].options[3].id, "z", "pinned answer stays last");
+  assert.notDeepEqual(s2.questions[0].options.map((o) => o.id), ["w", "x", "y", "z"], "the others still shuffle");
+  assert.deepEqual(s2.questions[1].options.map((o) => o.id), ["w", "x", "y", "z"], "shuffle off keeps the order");
+
+  // Questions stay in order unless the quiz shuffles them.
+  const plain = { ...quiz, questions: ["a", "b", "c", "d"].map((id) => sq(id, { shuffleAnswers: false })) };
+  assert.deepEqual(shuffleForGame(plain, reverse).questions.map((q) => q.id), ["a", "b", "c", "d"]);
+  assert.notDeepEqual(shuffleForGame({ ...plain, shuffleQuestions: true }, reverse).questions.map((q) => q.id), ["a", "b", "c", "d"]);
+
+  // Battle Royale: questions shuffle only within their group; the elimination stays at the group's end.
+  const rule = { type: "bottom_n" as const, value: 1 };
+  const royale: QuizFull = {
+    ...quiz, mode: "battle_royale", shuffleQuestions: true,
+    questions: [
+      sq("g1a", { shuffleAnswers: false }), sq("g1b", { shuffleAnswers: false }),
+      sq("g1c", { shuffleAnswers: false, eliminationAfter: rule, music: { elimination: { mediaId: "boom", loop: false } } }),
+      sq("g2a", { shuffleAnswers: false }), sq("g2b", { shuffleAnswers: false }),
+    ],
+  };
+  const r = shuffleForGame(royale, reverse).questions;
+  assert.deepEqual(r.slice(0, 3).map((q) => q.id).sort(), ["g1a", "g1b", "g1c"], "group 1 stays together");
+  assert.deepEqual(r.slice(3).map((q) => q.id).sort(), ["g2a", "g2b"], "group 2 stays together");
+  assert.notEqual(r[2].id, "g1c", "group 1 was shuffled");
+  assert.deepEqual(r[2].eliminationAfter, rule, "the elimination stays after the third question");
+  assert.equal(r[2].music?.elimination?.mediaId, "boom", "its elimination music moves with it");
+  assert.ok(r.every((q, i) => i === 2 || (!q.eliminationAfter && !q.music?.elimination)), "no other question eliminates");
+
+  // Real randomness: over many games every answer lands first sometimes.
+  const firsts = new Set(Array.from({ length: 200 }, () => shuffleForGame({ ...quiz, questions: [sq("rnd")] }).questions[0].options[0].id));
+  assert.equal(firsts.size, 4, "every answer can come first");
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

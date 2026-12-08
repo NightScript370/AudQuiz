@@ -48,11 +48,12 @@ function newQuestion(): QuestionInput {
     eliminationAfter: null,
     mediaId: null,
     timerStart: "with_question",
+    shuffleAnswers: true,
     options: [
-      { text: "", isCorrect: true, mediaId: null },
-      { text: "", isCorrect: false, mediaId: null },
-      { text: "", isCorrect: false, mediaId: null },
-      { text: "", isCorrect: false, mediaId: null },
+      { text: "", isCorrect: true, mediaId: null, pinned: false },
+      { text: "", isCorrect: false, mediaId: null, pinned: false },
+      { text: "", isCorrect: false, mediaId: null, pinned: false },
+      { text: "", isCorrect: false, mediaId: null, pinned: false },
     ],
   };
 }
@@ -297,6 +298,16 @@ function QuizSettings(props: {
             Open a question and set "Elimination after this question" to end a group there. The game ends early when one player is left.
           </p>
         )}
+        <label className="row" style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
+          <input type="checkbox" checked={draft.shuffleQuestions} onChange={(e) => update({ shuffleQuestions: e.target.checked })} />
+          <span>
+            <strong>Shuffle questions</strong>{" "}
+            <span className="muted">
+              — play the questions in a new random order each game
+              {draft.mode === "battle_royale" ? ", mixed only within each group so every elimination still comes after the same number of questions" : ""}.
+            </span>
+          </span>
+        </label>
         <div className="row">
           <label className="field">
             Default transition
@@ -754,6 +765,17 @@ function QuestionEditor(props: {
 
         <div className="stack">
           <span className="muted">Options — tick every correct answer (any one of them scores). An answer can have a picture; with a picture, text is optional.</span>
+          <label className="row" style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
+            <input type="checkbox" checked={q.shuffleAnswers} onChange={(e) => onChange({ shuffleAnswers: e.target.checked })} />
+            <span>
+              <strong>Shuffle answers</strong>{" "}
+              <span className="muted">
+                {q.shuffleAnswers
+                  ? "— a new random order each game. Tick \"Keep in place\" on an answer like \"All of the above\" to keep it where it is."
+                  : "— off: the answers appear in the order written here."}
+              </span>
+            </span>
+          </label>
           {q.options.map((o, i) => (
             <div key={i} className="option-row">
               <div className="swatch" style={{ background: theme.optionColors[i] }}>{OPTION_LETTERS[i]}</div>
@@ -779,11 +801,16 @@ function QuestionEditor(props: {
                   onChange={(mediaId) => setOption(i, { mediaId })}
                   onUpload={props.onUpload}
                 />
+                {q.shuffleAnswers && (
+                  <label className="row" style={{ gap: 6 }} title="This answer keeps its position when the others are shuffled">
+                    <input type="checkbox" checked={o.pinned} onChange={(e) => setOption(i, { pinned: e.target.checked })} /> Keep in place
+                  </label>
+                )}
               </span>
             </div>
           ))}
           <div>
-            <button onClick={() => onChange({ options: [...q.options, { text: "", isCorrect: false, mediaId: null }] })} disabled={q.options.length >= MAX_OPTIONS}>
+            <button onClick={() => onChange({ options: [...q.options, { text: "", isCorrect: false, mediaId: null, pinned: false }] })} disabled={q.options.length >= MAX_OPTIONS}>
               ＋ Add option
             </button>
           </div>

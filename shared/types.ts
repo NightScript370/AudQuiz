@@ -70,6 +70,8 @@ export interface OptionInput {
   isCorrect: boolean;
   /** Picture for this answer (images only); shown on the projector only. */
   mediaId: string | null;
+  /** Keeps its written position when the answers are shuffled (e.g. "All of the above"). */
+  pinned: boolean;
 }
 
 // ---------- Question & answer media ----------
@@ -138,6 +140,8 @@ export interface QuestionInput {
   mediaId: string | null;
   /** Only matters for a video/audio clip: "after_media" opens answers when the clip ends. */
   timerStart: TimerStart;
+  /** Show the answers in a new random order each game; pinned answers keep their place. */
+  shuffleAnswers: boolean;
   options: OptionInput[];
 }
 
@@ -149,6 +153,8 @@ export interface QuizInput {
   theme: Theme;
   music: QuizMusic;
   transition: Transition;
+  /** Play the questions in a new random order each game (within elimination groups in Battle Royale). */
+  shuffleQuestions: boolean;
   questions: QuestionInput[];
 }
 

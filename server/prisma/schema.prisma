@@ -23,6 +23,8 @@ model Quiz {
   mode        String     @default("classic")
   /// Music per screen JSON (see shared/types.ts QuizMusic)
   music       Json       @default("{}")
+  /// Play the questions in a new random order each game (within elimination groups in Battle Royale)
+  shuffleQuestions Boolean @default(false)
   questions   Question[]
   media       MediaFile[] @relation("QuizMedia")
   createdAt   DateTime   @default(now())
@@ -53,6 +55,8 @@ model Question {
   media        MediaFile? @relation("QuestionMedia", fields: [mediaId], references: [id], onDelete: SetNull)
   /// "with_question" or "after_media" (answer timer starts when the clip ends)
   timerStart   String     @default("with_question")
+  /// Show the answers in a new random order each game (pinned answers keep their place)
+  shuffleAnswers Boolean  @default(true)
   options      Option[]
 
   @@index([quizId, order])
@@ -65,6 +69,8 @@ model Option {
   order      Int
   text       String
   isCorrect  Boolean  @default(false)
+  /// Keeps its written position when the question's answers are shuffled (e.g. "All of the above")
+  pinned     Boolean  @default(false)
   /// Picture shown on this answer (projector only)
   mediaId    String?
   media      MediaFile? @relation("OptionMedia", fields: [mediaId], references: [id], onDelete: SetNull)
