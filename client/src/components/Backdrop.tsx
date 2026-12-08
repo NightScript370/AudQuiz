@@ -115,6 +115,8 @@ interface Flake {
   phase: number;
   rot: number;
   spin: number;
+  /** Tumbling in 3D (coin/leaf flip): angle, speed and the tilt of the axis it turns around. */
+  tumble: { angle: number; speed: number; axis: number } | null;
 }
 
 /**
@@ -150,6 +152,7 @@ export function FallingLayerView({ layer, burst }: { layer: FallingLayer; burst?
     ro.observe(canvas);
 
     const down = layer.direction === "down";
+    const tumbleShare = layer.tumble ?? 0;
     const spawn = (anywhere: boolean): Flake => {
       const size = layer.size * (0.7 + Math.random() * 0.6);
       return {
@@ -163,6 +166,13 @@ export function FallingLayerView({ layer, burst }: { layer: FallingLayer; burst?
         phase: Math.random() * Math.PI * 2,
         rot: Math.random() * Math.PI * 2,
         spin: (Math.random() - 0.5) * 1.2,
+        tumble: Math.random() * 100 < tumbleShare
+          ? {
+              angle: Math.random() * Math.PI * 2,
+              speed: (1.5 + Math.random() * 2.5) * (Math.random() < 0.5 ? -1 : 1),
+              axis: (Math.random() - 0.5) * Math.PI, // anywhere from horizontal to vertical
+            }
+          : null,
       };
     };
     const flakes = burst
@@ -187,6 +197,7 @@ export function FallingLayerView({ layer, burst }: { layer: FallingLayer; burst?
         if (!still) {
           f.y += (down ? 1 : -1) * f.speed * dt;
           f.rot += f.spin * dt;
+          if (f.tumble) f.tumble.angle += f.tumble.speed * dt;
           if (!burst && (down ? f.y - f.size > height : f.y + f.size < 0)) flakes[i] = spawn(false);
         }
         const img = images[f.img];
@@ -195,9 +206,21 @@ export function FallingLayerView({ layer, burst }: { layer: FallingLayer; burst?
         const x = f.x + Math.sin(t * f.swayFreq + f.phase) * f.swayAmp;
         ctx.save();
         ctx.translate(x, f.y);
-        ctx.rotate(Math.sin(f.rot) * 0.5); // gentle rocking rather than full spins
+        if (f.tumble) {
+          // A 3D flip drawn in 2D: squash the picture along one axis by cos(angle). It narrows to an edge,
+          // then shows its (mirrored, slightly darker) back, like a turning coin or leaf.
+          const c = Math.cos(f.tumble.angle);
+          // Squash along the tilted axis, then turn back so the picture itself keeps its upright orientation.
+          ctx.rotate(f.tumble.axis);
+          ctx.scale(Math.abs(c) < 0.04 ? 0.04 * Math.sign(c || 1) : c, 1);
+          ctx.rotate(-f.tumble.axis + Math.sin(f.rot) * 0.3);
+          if (c < 0) ctx.globalAlpha = layer.opacity * 0.75;
+        } else {
+          ctx.rotate(Math.sin(f.rot) * 0.5); // gentle rocking rather than full spins
+        }
         ctx.drawImage(img, -f.size / 2, -h / 2, f.size, h);
         ctx.restore();
+        ctx.globalAlpha = layer.opacity;
       }
       const done = burst && flakes.every((f) => (down ? f.y - f.size > height : f.y + f.size < 0));
       if (done) ctx.clearRect(0, 0, width, height);
@@ -209,7 +232,7 @@ export function FallingLayerView({ layer, burst }: { layer: FallingLayer; burst?
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [images, layer.size, layer.speed, layer.direction, layer.density, layer.opacity, burst?.count, burst?.durationSec]);
+  }, [images, layer.size, layer.speed, layer.direction, layer.density, layer.opacity, layer.tumble, burst?.count, burst?.durationSec]);
 
   return <canvas ref={canvasRef} className="aq-falling" />;
 }

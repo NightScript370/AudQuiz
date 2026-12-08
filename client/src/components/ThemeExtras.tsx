@@ -85,7 +85,7 @@ export function Celebration({ config }: { config: CelebrationConfig | null | und
   return (
     <div className="aq-backdrop aq-celebration" aria-hidden="true">
       <FallingLayerView
-        layer={{ mediaIds: config.mediaIds, size: config.size, speed: config.speed, direction: "down", density: config.count, opacity: 1 }}
+        layer={{ mediaIds: config.mediaIds, size: config.size, speed: config.speed, direction: "down", density: config.count, opacity: 1, tumble: config.tumble }}
         burst={{ count: config.count, durationSec: config.durationSec }}
       />
     </div>

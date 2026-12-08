@@ -93,6 +93,8 @@ export interface Celebration {
   durationSec: number;
   /** Fall speed in pixels per second. */
   speed: number;
+  /** Percent (0–100) of the pictures that tumble in 3D. Missing = 0. */
+  tumble?: number;
 }
 
 export const CELEBRATION_LIMITS = {
@@ -106,7 +108,7 @@ export const CELEBRATION_LIMITS = {
 
 export const DEFAULT_PROGRESS: ProgressStyle = { kind: "text", count: 8, helper: true, color: "#fbbf24", baseColor: "#e2e8f0" };
 export const DEFAULT_REVEAL: RevealStyle = { kind: "outline", color: "#ffffff" };
-export const DEFAULT_CELEBRATION: Celebration = { mediaIds: [], count: 80, size: 48, durationSec: 6, speed: 220 };
+export const DEFAULT_CELEBRATION: Celebration = { mediaIds: [], count: 80, size: 48, durationSec: 6, speed: 220, tumble: 30 };
 
 /** How many candles are lit after `questionIndex` (0-based) of `total` questions. */
 export function litCandles(count: number, questionIndex: number, total: number): number {
@@ -154,6 +156,8 @@ export interface FallingLayer {
   density: number;
   /** 0–1. */
   opacity: number;
+  /** Percent (0–100) of the pictures that tumble in 3D like a coin or leaf; the rest rock gently. Missing = 0. */
+  tumble?: number;
 }
 
 export interface Backdrop {
@@ -205,7 +209,7 @@ export const DEFAULT_PATTERN: PatternLayer = {
   kind: "stripes", mediaId: null, size: 80, speed: 20, direction: "down-right", color: "#ffffff", opacity: 0.08,
 };
 export const DEFAULT_FALLING: FallingLayer = {
-  mediaIds: [], size: 36, speed: 60, direction: "down", density: 30, opacity: 0.8,
+  mediaIds: [], size: 36, speed: 60, direction: "down", density: 30, opacity: 0.8, tumble: 30,
 };
 
 export const DEFAULT_THEME: Theme = {

@@ -54,6 +54,7 @@ const fallingSchema = z.object({
   direction: z.enum(FALL_DIRECTIONS),
   density: z.number().int().min(BL.density.min).max(BL.density.max),
   opacity,
+  tumble: z.number().int().min(0).max(100).optional(),
 });
 const backdropSchema = z.object({ pattern: patternSchema.nullable(), falling: fallingSchema.nullable() });
 const progressSchema = z.object({
@@ -71,6 +72,7 @@ const celebrationSchema = z.object({
   size: z.number().min(CL.size.min).max(CL.size.max),
   durationSec: z.number().min(CL.durationSec.min).max(CL.durationSec.max),
   speed: z.number().min(CL.speed.min).max(CL.speed.max),
+  tumble: z.number().int().min(0).max(100).optional(),
 });
 const themeSchema = z.object({
   background: color,

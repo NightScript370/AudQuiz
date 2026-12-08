@@ -901,6 +901,7 @@ function BackdropFields({ value, accent, media, onUpload, onChange }: {
             <Slider label="Speed" value={f.speed} min={L.fallSpeed.min} max={L.fallSpeed.max} unit=" px/s" onChange={(speed) => setF({ speed })} />
             <Slider label="Amount" value={f.density} min={L.density.min} max={L.density.max} unit="" onChange={(density) => setF({ density })} />
             <Slider label="Opacity" value={Math.round(f.opacity * 100)} min={5} max={100} unit="%" onChange={(o) => setF({ opacity: o / 100 })} />
+            <Slider label="3D tumbling" value={f.tumble ?? 0} min={0} max={100} unit="%" onChange={(tumble) => setF({ tumble })} />
             <label className="field">
               Direction
               <select value={f.direction} onChange={(e) => setF({ direction: e.target.value as FallingLayer["direction"] })}>
@@ -1046,6 +1047,7 @@ function ScreensCard({ theme, media, onUpload, onChange }: {
             <Slider label="Size" value={c.size} min={L.size.min} max={L.size.max} unit=" px" onChange={(size) => setC({ size })} />
             <Slider label="Speed" value={c.speed} min={L.speed.min} max={L.speed.max} unit=" px/s" onChange={(speed) => setC({ speed })} />
             <Slider label="Released over" value={c.durationSec} min={L.durationSec.min} max={L.durationSec.max} unit=" s" onChange={(durationSec) => setC({ durationSec })} />
+            <Slider label="3D tumbling" value={c.tumble ?? 0} min={0} max={100} unit="%" onChange={(tumble) => setC({ tumble })} />
           </div>
         </>
       )}
