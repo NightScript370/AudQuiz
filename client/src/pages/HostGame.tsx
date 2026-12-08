@@ -173,6 +173,7 @@ function HostStage({
             text={state.question.text}
             options={state.question.options}
             secondsLeft={state.phase === "question" ? secondsLeft : null}
+            totalSeconds={state.question.timeLimitSec}
             reveal={state.phase === "reveal" ? { counts: state.answerCounts } : null}
             media={
               state.question.media ? (

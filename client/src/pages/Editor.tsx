@@ -997,6 +997,7 @@ function ThemePreview({ theme }: { theme: Theme }) {
               text="Which of these is correct?"
               options={[0, 1, 2, 3].map((i) => ({ text: `Option ${OPTION_LETTERS[i]}`, isCorrect: i === 0, mediaUrl: null }))}
               secondsLeft={reveal ? null : 20}
+              totalSeconds={30}
               reveal={reveal ? { counts: [7, 2, 1, 0] } : null}
               media={null}
             />
@@ -1302,6 +1303,7 @@ function QuestionEditor(props: {
                 text={q.text || "Your question here"}
                 options={q.options.map((o, i) => ({ ...o, text: o.text || (o.mediaId ? "" : `Option ${OPTION_LETTERS[i]}`), mediaUrl: urlOf(o.mediaId) }))}
                 secondsLeft={q.timeLimitSec}
+                totalSeconds={q.timeLimitSec}
                 media={qMedia && qKind ? <QuestionMedia media={{ url: qMedia.url, kind: qKind }} /> : null}
               />
             </div>
