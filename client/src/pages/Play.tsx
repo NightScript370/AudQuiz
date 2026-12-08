@@ -1,0 +1,307 @@
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { emit, getSocket, useCountdown, OPTION_LETTERS, OPTION_SHAPES } from "../lib";
+import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH, describeRule, type PlayerState } from "../../../shared/types";
+
+const SESSION = "audquiz.player";
+
+export default function Play() {
+  const [params] = useSearchParams();
+  const [step, setStep] = useState<"code" | "name" | "game" | "closed">("code");
+  const [code, setCode] = useState((params.get("code") ?? "").toUpperCase());
+  const [quizTitle, setQuizTitle] = useState("");
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<PlayerState | null>(null);
+
+  useEffect(() => {
+    const socket = getSocket();
+    const onState = (s: PlayerState) => {
+      setState(s);
+      setStep("game");
+    };
+    const onClosed = () => {
+      sessionStorage.removeItem(SESSION);
+      setStep("closed");
+    };
+    // Resume after reload / phone sleep.
+    const resume = async () => {
+      const saved = sessionStorage.getItem(SESSION);
+      if (!saved) return;
+      const ack = await emit("player:resume", JSON.parse(saved));
+      if (!ack.ok) sessionStorage.removeItem(SESSION);
+    };
+    socket.on("player:state", onState);
+    socket.on("room:closed", onClosed);
+    socket.on("connect", resume);
+    resume();
+    return () => {
+      socket.off("player:state", onState);
+      socket.off("room:closed", onClosed);
+      socket.off("connect", resume);
+    };
+  }, []);
+
+  async function checkCode(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const ack = await emit<{ code: string; quizTitle: string }>("player:check", { code });
+    setBusy(false);
+    if (!ack.ok) return setError(ack.error ?? "No game with that code");
+    setQuizTitle(ack.data!.quizTitle);
+    setStep("name");
+  }
+
+  async function join(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const ack = await emit<{ code: string; token: string }>("player:join", { code, name });
+    setBusy(false);
+    if (!ack.ok) return setError(ack.error ?? "Could not join");
+    sessionStorage.setItem(SESSION, JSON.stringify(ack.data));
+  }
+
+  if (step === "game" && state) return <PlayerGame state={state} />;
+
+  return (
+    <div className="phone">
+      <div className="phone-center">
+        <Link to="/" className="logo" style={{ fontSize: "2.2rem" }}>Aud<span>Quiz</span></Link>
+        {step === "closed" && (
+          <>
+            <p>The host closed this game. Thanks for playing!</p>
+            <button onClick={() => { setStep("code"); setState(null); setCode(""); }}>Join another game</button>
+          </>
+        )}
+        {step === "code" && (
+          <form className="join-form" onSubmit={checkCode}>
+            <input
+              className="code"
+              placeholder="Game code"
+              value={code}
+              maxLength={ROOM_CODE_LENGTH}
+              autoFocus
+              autoComplete="off"
+              onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+            />
+            <button className="primary big" disabled={busy || code.length !== ROOM_CODE_LENGTH} style={{ justifyContent: "center" }}>Enter</button>
+          </form>
+        )}
+        {step === "name" && (
+          <form className="join-form" onSubmit={join}>
+            <div className="muted">{quizTitle}</div>
+            <input placeholder="Your name" value={name} maxLength={MAX_NAME_LENGTH} autoFocus onChange={(e) => setName(e.target.value)} />
+            <button className="primary big" disabled={busy || !name.trim()} style={{ justifyContent: "center" }}>Join</button>
+            <button type="button" onClick={() => { setStep("code"); setError(""); }}>Back</button>
+          </form>
+        )}
+        {error && <div className="error">{error}</div>}
+      </div>
+    </div>
+  );
+}
+
+function PlayerGame({ state }: { state: PlayerState }) {
+  const secondsLeft = useCountdown(state.endsAt, state.serverNow);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState<number | null>(null);
+
+  useEffect(() => {
+    setPending(null);
+    setError("");
+  }, [state.questionIndex, state.phase]);
+
+  async function answer(i: number) {
+    if (pending !== null) return;
+    setPending(i);
+    const ack = await emit("player:answer", { optionIndex: i });
+    if (!ack.ok) {
+      setError(ack.error ?? "Could not send answer");
+      setPending(null);
+    }
+  }
+
+  const header = (
+    <div className="stage-bar" style={{ padding: "10px 14px" }}>
+      <span className="pill">{state.name}</span>
+      {state.team && (
+        <span className="pill phone-team" style={{ background: state.team.color, color: "#fff" }}>{state.team.name}</span>
+      )}
+      <div className="spacer" />
+      {state.phase === "question" && secondsLeft !== null && <span className="pill">⏱ {secondsLeft}</span>}
+      <span className="pill">{state.score} pts</span>
+    </div>
+  );
+
+  const center = (children: React.ReactNode) => (
+    <div className="phone" style={{ background: "#0f172a" }}>
+      {header}
+      <div className="phone-center">{children}</div>
+    </div>
+  );
+
+  const team = state.team;
+  const teamLine = team && team.teamCount > 1 && (
+    <p className="muted">{team.name} is #{team.rank} of {team.teamCount} teams ({team.score} avg)</p>
+  );
+
+  // "Players choose": pick a team (not during a question; anyone left over is placed when it starts).
+  if (state.teamChoice && state.phase !== "question") {
+    return center(<TeamPicker choices={state.teamChoice} />);
+  }
+
+  const royale = state.royale;
+  const royaleHint = royale?.nextRule && state.phase === "leaderboard" && (
+    <p style={{ color: "#fca5a5", fontWeight: 700 }}>⚔ Elimination next: {describeRule(royale.nextRule)}</p>
+  );
+
+  // Battle Royale: the moment of elimination, then spectating until the end.
+  if (royale && state.phase === "elimination") {
+    return royale.eliminatedNow
+      ? center(
+          <>
+            <div className="result-badge">💀</div>
+            <h2>Eliminated!</h2>
+            <p style={{ fontSize: "1.4rem", fontWeight: 800 }}>{state.score} points</p>
+            {state.rank && <p className="muted">You placed #{state.rank}</p>}
+          </>,
+        )
+      : royale.eliminated
+        ? center(<><h2>Spectating</h2><p className="muted">{royale.aliveCount} players remain.</p></>)
+        : center(
+            <>
+              <div className="result-badge">🛡️</div>
+              <h2>You survived!</h2>
+              <p className="muted">{royale.aliveCount === 1 ? "You're the last one standing!" : `${royale.aliveCount} players remain.`}</p>
+            </>,
+          );
+  }
+  if (royale?.eliminated && state.phase !== "final") {
+    return center(
+      <>
+        <div className="result-badge">👀</div>
+        <h2>Spectating</h2>
+        <p className="muted">You were eliminated{state.rank ? ` in place #${state.rank}` : ""}. Watch the big screen to see who wins.</p>
+      </>,
+    );
+  }
+
+  switch (state.phase) {
+    case "teams":
+      return center(
+        team ? (
+          <>
+            <p className="muted" style={{ margin: 0 }}>Your team is…</p>
+            <div className="team-badge" style={{ background: team.color }}>{team.name}</div>
+            <p className="muted">Look at the big screen to find your teammates.</p>
+          </>
+        ) : (
+          <><h2>Teams are being revealed</h2><p className="muted">Watch the big screen.</p></>
+        ),
+      );
+
+    case "lobby":
+      return center(
+        <>
+          <h2>You're in!</h2>
+          {team && <p style={{ fontSize: "1.3rem", fontWeight: 800 }}>Your team: <span style={{ color: team.color }}>{team.name}</span></p>}
+          <p className="muted">Watch the big screen. The game starts soon.</p>
+        </>,
+      );
+
+    case "question": {
+      const chosen = state.answeredOption ?? pending;
+      if (chosen !== null) {
+        return center(
+          <>
+            <div className="phone-btn" style={{ background: state.optionColors[chosen], width: 140, height: 140 }}>{OPTION_SHAPES[chosen]}</div>
+            <h2>Answer locked in</h2>
+            <p className="muted">Waiting for the others…</p>
+          </>,
+        );
+      }
+      if (state.awaitingMedia) {
+        return center(<><div className="result-badge">🎬</div><h2>Watch the big screen</h2><p className="muted">Answers open when the clip ends.</p></>);
+      }
+      if (!state.canAnswer) {
+        return center(<><h2>Get ready</h2><p className="muted">You joined during this question. You can play from the next one.</p></>);
+      }
+      return (
+        <div className="phone" style={{ background: "#0f172a" }}>
+          {header}
+          <div className={`phone-buttons n${state.optionCount}`}>
+            {Array.from({ length: state.optionCount }, (_, i) => (
+              <button key={i} className="phone-btn" style={{ background: state.optionColors[i] }} onClick={() => answer(i)} aria-label={`Option ${OPTION_LETTERS[i]}`}>
+                <span>{OPTION_SHAPES[i]}</span>
+                <span style={{ fontSize: "1.4rem" }}>{OPTION_LETTERS[i]}</span>
+              </button>
+            ))}
+          </div>
+          {error && <div className="error" style={{ textAlign: "center", padding: 8 }}>{error}</div>}
+        </div>
+      );
+    }
+
+    case "reveal":
+    case "leaderboard": {
+      const r = state.result;
+      return center(
+        r ? (
+          <>
+            <div className="result-badge">{r.correct ? "✅" : "❌"}</div>
+            <h2>{r.correct ? "Correct!" : state.answeredOption === null ? "No answer" : "Not quite"}</h2>
+            {r.correct && <p style={{ fontSize: "1.6rem", fontWeight: 800 }}>+{r.points}</p>}
+            {state.rank && <p className="muted">You're #{state.rank}</p>}
+            {teamLine}
+            {royaleHint}
+          </>
+        ) : (
+          <><h2>Next question is yours</h2><p className="muted">You'll score from the next question.</p>{royaleHint}</>
+        ),
+      );
+    }
+
+    case "final":
+      return center(
+        <>
+          <div className="result-badge">🏁</div>
+          <h2>Game over</h2>
+          <p style={{ fontSize: "1.6rem", fontWeight: 800 }}>{state.score} points</p>
+          {state.rank && <p className="muted">Final place: #{state.rank}</p>}
+          {team && team.teamCount > 1 && (
+            <p style={{ fontWeight: 700 }}>{team.name} finished #{team.rank} of {team.teamCount} teams</p>
+          )}
+        </>,
+      );
+  }
+}
+
+function TeamPicker({ choices }: { choices: NonNullable<PlayerState["teamChoice"]> }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function pick(teamId: string) {
+    setBusy(true);
+    setError("");
+    const ack = await emit("player:team", { teamId });
+    setBusy(false);
+    if (!ack.ok) setError(ack.error ?? "Could not join that team");
+  }
+  return (
+    <>
+      <h2>Pick your team</h2>
+      <p className="muted">You can't change it afterwards.</p>
+      <div className="team-pick">
+        {choices.map((t) => (
+          <button key={t.id} disabled={busy || t.full} onClick={() => pick(t.id)} style={{ borderLeftColor: t.color }}>
+            <span>{t.name}</span>
+            <span className="muted">{t.full ? "Full" : `${t.members} player${t.members === 1 ? "" : "s"}`}</span>
+          </button>
+        ))}
+      </div>
+      {error && <div className="error">{error}</div>}
+    </>
+  );
+}

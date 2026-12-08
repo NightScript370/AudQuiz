@@ -1,0 +1,504 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import QuestionStage from "../components/QuestionStage";
+import QuestionMedia from "../components/QuestionMedia";
+import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
+import { api, emit, getSocket, keyFromHash, themeStyle, useCountdown, usePublicOrigin } from "../lib";
+import JoinQr from "../components/JoinQr";
+import { describeRule, type HostState, type QuizSummary } from "../../../shared/types";
+
+const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
+
+export default function HostGame() {
+  const { id = "" } = useParams();
+  const key = useMemo(keyFromHash, []);
+  const [summary, setSummary] = useState<QuizSummary | null>(null);
+  const [state, setState] = useState<HostState | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // Load quiz info; resume a room after a page reload if this tab already hosted one.
+  useEffect(() => {
+    api.summary(id, key).then(setSummary).catch((e) => setError(e.message));
+    const socket = getSocket();
+    const onState = (s: HostState) => setState(s);
+    socket.on("host:state", onState);
+
+    const resume = async () => {
+      const saved = sessionStorage.getItem(SESSION_KEY(id));
+      if (!saved) return;
+      const ack = await emit("host:resume", JSON.parse(saved));
+      if (!ack.ok) sessionStorage.removeItem(SESSION_KEY(id));
+    };
+    resume();
+    socket.on("connect", resume); // re-attach after a network drop
+    return () => {
+      socket.off("host:state", onState);
+      socket.off("connect", resume);
+    };
+  }, [id, key]);
+
+  async function openRoom() {
+    setBusy(true);
+    setError("");
+    const ack = await emit<{ code: string; hostToken: string }>("host:create", { quizId: id, key });
+    setBusy(false);
+    if (!ack.ok) return setError(ack.error ?? "Could not open a room");
+    sessionStorage.setItem(SESSION_KEY(id), JSON.stringify(ack.data));
+  }
+
+  async function endGame() {
+    if (!confirm("End the game and close the room?")) return;
+    await emit("host:end");
+    sessionStorage.removeItem(SESSION_KEY(id));
+    setState(null);
+  }
+
+  if (!state) {
+    return (
+      <div className="page">
+        <div className="topbar">
+          <Link to="/" className="logo">Aud<span>Quiz</span></Link>
+        </div>
+        <div className="card stack" style={{ maxWidth: 560, margin: "40px auto", textAlign: "center" }}>
+          {summary ? (
+            <>
+              <h1>{summary.title}</h1>
+              {summary.description && <p className="muted">{summary.description}</p>}
+              <p className="muted">{summary.questionCount} question{summary.questionCount === 1 ? "" : "s"}</p>
+              <button className="primary big" onClick={openRoom} disabled={busy || summary.questionCount === 0}>
+                Open a room
+              </button>
+            </>
+          ) : (
+            !error && <p className="muted">Loading…</p>
+          )}
+          {error && <p className="error">{error}</p>}
+          <Link to="/host">← Choose another quiz</Link>
+        </div>
+      </div>
+    );
+  }
+
+  // The separate Teams window authenticates with this room's host token (in the URL fragment).
+  function openTeamsWindow(hidden: boolean) {
+    const saved = sessionStorage.getItem(SESSION_KEY(id));
+    if (!saved) return;
+    const { code, hostToken } = JSON.parse(saved);
+    const hash = new URLSearchParams({ code, token: hostToken, ...(hidden ? { hidden: "1" } : {}) });
+    const win = window.open(`/host-teams#${hash}`, `audquiz-teams-${code}`, "popup,width=1000,height=760");
+    if (!win) alert("Your browser blocked the Teams window. Allow pop-ups for this site and try again.");
+    else win.focus();
+  }
+
+  return <HostStage state={state} onNext={() => emit("host:next")} onEnd={endGame} onTeamsWindow={openTeamsWindow} />;
+}
+
+function HostStage({
+  state, onNext, onEnd, onTeamsWindow,
+}: { state: HostState; onNext: () => void; onEnd: () => void; onTeamsWindow: (hidden: boolean) => void }) {
+  const secondsLeft = useCountdown(state.endsAt, state.serverNow);
+  const theme = state.question && ["question", "reveal", "leaderboard"].includes(state.phase) ? state.question.theme : state.quizTheme;
+  const royale = state.royale;
+  const transition = state.question?.transition ?? "fade";
+  const origin = usePublicOrigin();
+  const joinUrl = `${origin.replace(/^https?:\/\//, "")}/play`;
+  const qrUrl = `${origin}/play?code=${state.code}`;
+  const [teamsOpen, setTeamsOpen] = useState(false);
+  // A question clip is playing: the background music pauses meanwhile.
+  const [clipPlaying, setClipPlaying] = useState(false);
+  const onClipPlaying = useCallback((p: boolean) => setClipPlaying(p), []);
+  const awaitingMedia = state.phase === "question" && !!state.question?.awaitingMedia;
+
+  const nextLabel: Record<HostState["phase"], string> = {
+    lobby: "Start", // no hint on the projector that hidden teams exist
+    teams: "First question",
+    question: awaitingMedia ? "Open answers" : "End question",
+    reveal: state.questionIndex + 1 < state.totalQuestions ? "Leaderboard" : "Final results",
+    leaderboard: royale?.nextRule ? "Eliminate ⚔" : "Next question",
+    elimination: royale && royale.aliveCount <= 1 ? "Final results" : "Next question",
+    final: "",
+  };
+
+  // Space / Enter / → advance the game (handy with a presentation clicker).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (state.phase === "final" || teamsOpen) return;
+      const t = e.target as HTMLElement | null;
+      if (t && ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
+      if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight" || e.key === "PageDown") {
+        e.preventDefault();
+        onNext();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [state.phase, onNext, teamsOpen]);
+
+  return (
+    <div className="stage" style={themeStyle(theme)}>
+      <div className="stage-bar">
+        <span className="pill">{state.quizTitle}</span>
+        {state.questionIndex >= 0 && state.phase !== "final" && (
+          <span className="pill">Question {state.questionIndex + 1} / {state.totalQuestions}</span>
+        )}
+        {royale && <span className="pill">⚔ Battle Royale{state.phase !== "lobby" ? ` · ${royale.aliveCount} left` : ""}</span>}
+        <div className="spacer" />
+        <span className="pill">Join at {joinUrl} · <strong style={{ color: "var(--aq-accent)" }}>{state.code}</strong></span>
+        <Music track={state.music} paused={clipPlaying} />
+        <div className="host-controls">
+          {state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
+          {state.phase !== "final" && <button className="primary" onClick={onNext}>{nextLabel[state.phase]} ▶</button>}
+          <button onClick={onEnd}>End game</button>
+        </div>
+      </div>
+
+      <div key={`${state.phase}-${state.questionIndex}`} className={`stage-body aq-enter-${state.phase === "question" ? transition : "fade"} ${state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
+        {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} />}
+        {state.phase === "teams" && <TeamReveal state={state} />}
+
+        {(state.phase === "question" || state.phase === "reveal") && state.question && (
+          <QuestionStage
+            text={state.question.text}
+            options={state.question.options}
+            secondsLeft={state.phase === "question" ? secondsLeft : null}
+            reveal={state.phase === "reveal" ? { counts: state.answerCounts } : null}
+            media={
+              state.question.media ? (
+                <QuestionMedia
+                  media={state.question.media}
+                  autoPlay={state.phase === "question"}
+                  onPlayingChange={onClipPlaying}
+                  onEnded={() => awaitingMedia && emit("host:mediaEnded", { questionIndex: state.questionIndex })}
+                />
+              ) : null
+            }
+            sideInfo={
+              awaitingMedia ? (
+                <div className="pill" style={{ fontSize: "1.4rem", background: "var(--aq-surface)", padding: "10px 20px", borderRadius: 999 }}>
+                  Answers open when the clip ends
+                </div>
+              ) : state.phase === "question" ? (
+                <div className="pill" style={{ fontSize: "1.6rem", background: "var(--aq-surface)", padding: "10px 20px", borderRadius: 999 }}>
+                  {state.answeredCount} / {state.eligibleCount} answered
+                </div>
+              ) : null
+            }
+          />
+        )}
+
+        {state.phase === "leaderboard" && <Leaderboard state={state} />}
+        {state.phase === "elimination" && <Elimination state={state} />}
+        {state.phase === "final" && <Final state={state} />}
+      </div>
+      {/* Small QR in the corner during the game, for late joiners. */}
+      {state.phase !== "lobby" && state.phase !== "final" && (
+        <div className="corner-qr">
+          <JoinQr url={qrUrl} size={110} />
+          <div>{state.code}</div>
+        </div>
+      )}
+      {teamsOpen && (
+        <TeamsDialog
+          state={state}
+          onClose={() => setTeamsOpen(false)}
+          onPopOut={(hidden) => { setTeamsOpen(false); onTeamsWindow(hidden); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Lobby({ state, joinUrl, qrUrl }: { state: HostState; joinUrl: string; qrUrl: string }) {
+  return (
+    <>
+      <div className="join-banner with-qr">
+        <JoinQr url={qrUrl} size={220} />
+        <div>
+          <div className="url">Scan the code, or go to <strong>{joinUrl}</strong> and enter</div>
+          <div className="code">{state.code}</div>
+        </div>
+      </div>
+      <div style={{ textAlign: "center", fontSize: "1.4rem" }}>
+        {state.players.length === 0 ? "Waiting for players…" : `${state.players.length} player${state.players.length === 1 ? "" : "s"}`}
+      </div>
+      {state.teams && !state.teams.secret ? (
+        <div className="team-columns lobby">
+          {[...state.teams.teams, null].map((t) => {
+            const members = state.players.filter((p) => p.teamId === (t?.id ?? null));
+            if (!t && members.length === 0) return null;
+            return (
+              <div key={t?.id ?? "none"} className="team-col" style={{ borderTopColor: t?.color ?? "#475569" }}>
+                <div className="team-col-head">
+                  <strong>{t?.name ?? (state.teams!.config.assignment === "choose" ? "Choosing a team…" : "No team yet")}</strong>
+                  <span>{members.length}{t?.capacity != null ? ` / ${t.capacity}` : ""}</span>
+                </div>
+                {members.map((p) => (
+                  <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}</span>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="player-cloud">
+          {state.players.map((p) => (
+            <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}</span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Hidden teams: revealed after Start, before the first question. */
+function TeamReveal({ state }: { state: HostState }) {
+  const teams = (state.teams?.teams ?? []).filter((t) => t.memberIds.length > 0);
+  return (
+    <>
+      <h1 style={{ textAlign: "center", fontSize: "3.5rem", marginBottom: 0 }}>👥 The teams</h1>
+      <div className="team-columns lobby reveal">
+        {teams.map((t, i) => (
+          <div key={t.id} className="team-col" style={{ borderTopColor: t.color, animationDelay: `${i * 0.35}s` }}>
+            <div className="team-col-head">
+              <span className="team-dot" style={{ background: t.color }} />
+              <strong>{t.name}</strong>
+              <span>{t.memberIds.length}</span>
+            </div>
+            {state.players.filter((p) => p.teamId === t.id).map((p) => (
+              <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}</span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Leaderboard({ state }: { state: HostState }) {
+  return (
+    <>
+      <h1 style={{ textAlign: "center", fontSize: "3rem", marginBottom: 0 }}>Leaderboard</h1>
+      {state.royale?.nextRule && (
+        <div style={{ textAlign: "center", fontSize: "1.6rem", fontWeight: 800, color: "#fca5a5" }}>
+          ⚔ End of group: {describeRule(state.royale.nextRule)}
+        </div>
+      )}
+      <div className={state.teams ? "board-split" : ""}>
+        {state.teams && (
+          <div>
+            <h2 className="board-title">Teams</h2>
+            <TeamStandings state={state} limit={10} />
+          </div>
+        )}
+        <div>
+          {state.teams && <h2 className="board-title">Players</h2>}
+          <div className="leaderboard">
+            {state.leaderboard.slice(0, 10).map((e, i) => (
+              <div key={e.playerId} className={`lb-row ${e.eliminated ? "out" : ""}`} style={{ animationDelay: `${i * 60}ms` }}>
+                <span>#{e.rank}</span>
+                <span><TeamDot state={state} teamId={e.teamId} />{e.name}</span>
+                <span className="gain">{e.lastPoints > 0 ? `+${e.lastPoints}` : ""}</span>
+                <span>{e.score}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Elimination({ state }: { state: HostState }) {
+  const last = state.royale?.lastElimination;
+  if (!last) return null;
+  const alive = state.royale!.aliveCount;
+  return (
+    <>
+      <h1 style={{ textAlign: "center", fontSize: "3.5rem", marginBottom: 0 }}>⚔ Elimination</h1>
+      <div style={{ textAlign: "center", fontSize: "1.5rem" }}>{describeRule(last.rule)}</div>
+      {last.eliminated.length === 0 ? (
+        <div style={{ textAlign: "center", fontSize: "2rem", fontWeight: 800 }}>Nobody is out this round!</div>
+      ) : (
+        <div className="elim-list">
+          {last.eliminated.map((e, i) => (
+            <span key={e.id} className="elim-chip" style={{ animationDelay: `${0.3 + i * 0.12}s` }}>{e.name}</span>
+          ))}
+        </div>
+      )}
+      <div className="alive-count">{alive} {alive === 1 ? "survivor — we have a winner!" : "players remain"}</div>
+    </>
+  );
+}
+
+function Final({ state }: { state: HostState }) {
+  const top = state.leaderboard.slice(0, 3);
+  const order = [top[1], top[0], top[2]]; // 2nd, 1st, 3rd
+  // Shorter podium when team standings share the screen.
+  const heights = state.teams ? [90, 130, 70] : [160, 230, 120];
+  return (
+    <>
+      <h1 style={{ textAlign: "center", fontSize: state.teams ? "2.6rem" : "3.5rem", marginBottom: 0 }}>🏆 Final results</h1>
+      {state.teams && (
+        <>
+          <h2 className="board-title">Teams</h2>
+          <TeamStandings state={state} limit={5} compact />
+          <h2 className="board-title">Players</h2>
+        </>
+      )}
+      <div className="podium" style={state.teams ? { marginTop: 0 } : undefined}>
+        {order.map((e, i) =>
+          e ? (
+            <div key={e.playerId} className="place" style={{ animation: `slide-up-in 0.6s ${[0.4, 0.9, 0][i]}s both` }}>
+              <div className="name"><TeamDot state={state} teamId={e.teamId} />{e.name}</div>
+              <div>{e.score} pts</div>
+              <div className="block" style={{ height: heights[i] }}>{e.rank}</div>
+            </div>
+          ) : (
+            <div key={i} className="place" />
+          ),
+        )}
+      </div>
+      {state.leaderboard.length > 3 && (
+        <div className="leaderboard">
+          {state.leaderboard.slice(3, 15).map((e) => (
+            <div key={e.playerId} className="lb-row" style={{ fontSize: "1.1rem" }}>
+              <span>#{e.rank}</span>
+              <span><TeamDot state={state} teamId={e.teamId} />{e.name}</span>
+              <span />
+              <span>{e.score}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+const CROSSFADE_MS = 1000;
+
+/** Fully stops a player (also cancels a play() that is still starting). */
+function stop(el: HTMLAudioElement) {
+  el.pause();
+  el.removeAttribute("src");
+  el.load();
+}
+
+/**
+ * Ramps an element's volume; returns a cancel function. Uses a timer rather than
+ * requestAnimationFrame, which stops in background tabs and would leave music silent.
+ */
+function fade(el: HTMLAudioElement, to: number, onDone?: () => void): () => void {
+  const from = el.volume;
+  const start = performance.now();
+  const timer = setInterval(() => {
+    const t = Math.min(1, (performance.now() - start) / CROSSFADE_MS);
+    el.volume = from + (to - from) * t;
+    if (t >= 1) {
+      clearInterval(timer);
+      onDone?.();
+    }
+  }, 40);
+  return () => clearInterval(timer);
+}
+
+/**
+ * Background music for the current screen. Two players crossfade (~1 s) when the track
+ * changes; the same track on the next screen keeps playing without restarting.
+ * Browsers may block autoplay until the host interacts with the page.
+ */
+function Music({ track, paused = false }: { track: HostState["music"]; paused?: boolean }) {
+  const players = useRef<[HTMLAudioElement | null, HTMLAudioElement | null]>([null, null]);
+  const active = useRef(0); // index of the player carrying the current track
+  const currentUrl = useRef<string | null>(null);
+  const cancels = useRef<(() => void)[]>([() => {}, () => {}]);
+  const [muted, setMuted] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const pausedRef = useRef(paused);
+
+  const url = track?.url ?? null;
+  const loop = track?.loop ?? true;
+
+  useEffect(() => {
+    const cur = players.current[active.current];
+    if (!cur) return;
+    if (url === currentUrl.current) {
+      cur.loop = loop; // same track: keep playing, just follow the loop setting
+      return;
+    }
+    // Fade out whatever is playing.
+    const outIdx = active.current;
+    const out = players.current[outIdx]!;
+    cancels.current[outIdx]();
+    if (currentUrl.current) cancels.current[outIdx] = fade(out, 0, () => stop(out));
+    else stop(out);
+    currentUrl.current = url;
+    if (!url) return;
+    // Fade the new track in on the other player.
+    const inIdx = 1 - outIdx;
+    const next = players.current[inIdx]!;
+    cancels.current[inIdx]();
+    next.src = url;
+    next.loop = loop;
+    next.volume = 0;
+    active.current = inIdx;
+    if (pausedRef.current) return; // a question clip is playing: start when it ends
+    next
+      .play()
+      .then(() => setBlocked(false))
+      // NotAllowedError = autoplay blocked; AbortError just means we stopped it ourselves.
+      .catch((e: DOMException) => e.name === "NotAllowedError" && setBlocked(true));
+    cancels.current[inIdx] = fade(next, 1);
+  }, [url, loop]);
+
+  useEffect(() => {
+    for (const p of players.current) if (p) p.muted = muted;
+  }, [muted]);
+
+  // Fade out and pause while a question clip plays; resume afterwards.
+  useEffect(() => {
+    pausedRef.current = paused;
+    const idx = active.current;
+    const cur = players.current[idx];
+    if (!cur || !currentUrl.current || cur.ended) return; // a finished "play once" track stays finished
+    cancels.current[idx]();
+    if (paused) {
+      cancels.current[idx] = fade(cur, 0, () => cur.pause());
+    } else {
+      cur.play().then(() => setBlocked(false)).catch((e: DOMException) => e.name === "NotAllowedError" && setBlocked(true));
+      cancels.current[idx] = fade(cur, 1);
+    }
+  }, [paused]);
+
+  // On unmount, stop everything and forget the current track, so a remount starts it afresh.
+  useEffect(
+    () => () => {
+      cancels.current.forEach((c) => c());
+      for (const p of players.current) if (p) stop(p);
+      currentUrl.current = null;
+    },
+    [],
+  );
+
+  return (
+    <>
+      <audio ref={(el) => { players.current[0] = el; }} preload="auto" />
+      <audio ref={(el) => { players.current[1] = el; }} preload="auto" />
+      {url && (
+        <button
+          className="pill"
+          style={{ background: "var(--aq-surface)", color: "var(--aq-text)" }}
+          onClick={() => {
+            const cur = players.current[active.current];
+            if (blocked && cur) {
+              cur.volume = 1;
+              cur.play().then(() => setBlocked(false)).catch(() => {});
+            } else setMuted((m) => !m);
+          }}
+        >
+          {blocked ? "🔈 Enable sound" : muted ? "🔇" : "🔊"}
+        </button>
+      )}
+    </>
+  );
+}

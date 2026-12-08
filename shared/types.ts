@@ -1,0 +1,412 @@
+// Types and constants shared by the AudQuiz server and client.
+
+export const MIN_OPTIONS = 2;
+export const MAX_OPTIONS = 6;
+export const MIN_TIME_LIMIT_SEC = 5;
+export const MAX_TIME_LIMIT_SEC = 240;
+
+/** Points for a correct answer decay linearly from MAX to MIN over the time limit. */
+export const MAX_POINTS = 1000;
+export const MIN_POINTS = 500;
+
+export function scoreFor(correct: boolean, elapsedMs: number, limitMs: number): number {
+  if (!correct) return 0;
+  const t = Math.min(Math.max(elapsedMs / limitMs, 0), 1);
+  return Math.round(MAX_POINTS - (MAX_POINTS - MIN_POINTS) * t);
+}
+
+export const TRANSITIONS = ["none", "fade", "slide-left", "slide-up", "zoom", "flip"] as const;
+export type Transition = (typeof TRANSITIONS)[number];
+
+/** Theme = CSS custom properties applied to the host screen (and option colors on phones). */
+export interface Theme {
+  background: string;
+  surface: string;
+  text: string;
+  accent: string;
+  fontFamily: string;
+  optionColors: string[]; // up to MAX_OPTIONS colors
+}
+
+export const DEFAULT_THEME: Theme = {
+  background: "#1e1b4b",
+  surface: "#312e81",
+  text: "#ffffff",
+  accent: "#facc15",
+  fontFamily: "system-ui, sans-serif",
+  optionColors: ["#e11d48", "#2563eb", "#ca8a04", "#16a34a", "#9333ea", "#ea580c"],
+};
+
+/** A question-level theme overrides only the fields it sets. */
+export type ThemeOverride = Partial<Theme>;
+
+export function mergeTheme(base: Theme, override?: ThemeOverride | null): Theme {
+  if (!override) return base;
+  const out: Theme = { ...base };
+  for (const [k, v] of Object.entries(override)) {
+    if (v !== undefined && v !== null && v !== "") (out as any)[k] = v;
+  }
+  return out;
+}
+
+export function themeToCssVars(theme: Theme): Record<string, string> {
+  const vars: Record<string, string> = {
+    "--aq-bg": theme.background,
+    "--aq-surface": theme.surface,
+    "--aq-text": theme.text,
+    "--aq-accent": theme.accent,
+    "--aq-font": theme.fontFamily,
+  };
+  theme.optionColors.forEach((c, i) => (vars[`--aq-option-${i + 1}`] = c));
+  return vars;
+}
+
+// ---------- Quiz content (as edited by creators) ----------
+
+export interface OptionInput {
+  id?: string;
+  /** May be empty when the answer has a picture. */
+  text: string;
+  isCorrect: boolean;
+  /** Picture for this answer (images only); shown on the projector only. */
+  mediaId: string | null;
+}
+
+// ---------- Question & answer media ----------
+
+export type MediaKind = "image" | "video" | "audio";
+
+/** Upload types accepted for each kind (SVG is excluded: it can carry scripts). */
+export const MEDIA_MIME: Record<MediaKind, readonly string[]> = {
+  image: ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"],
+  video: ["video/mp4", "video/webm", "video/ogg"],
+  audio: ["audio/"], // any audio type (prefix)
+};
+
+export function mediaKindOf(mime: string): MediaKind | null {
+  for (const kind of ["image", "video", "audio"] as const) {
+    if (MEDIA_MIME[kind].some((m) => (m.endsWith("/") ? mime.startsWith(m) : mime === m))) return kind;
+  }
+  return null;
+}
+
+/** When the answer timer of a question with a video/audio clip starts. */
+export const TIMER_STARTS = ["with_question", "after_media"] as const;
+export type TimerStart = (typeof TIMER_STARTS)[number];
+
+// ---------- Music ----------
+
+/** One music choice: an uploaded track, looping or played once. */
+export interface MusicSlot {
+  mediaId: string;
+  loop: boolean;
+}
+
+/** Screens of a live game that can have their own music. */
+export const MUSIC_SCREENS = ["lobby", "question", "reveal", "leaderboard", "elimination", "final"] as const;
+export type MusicScreen = (typeof MUSIC_SCREENS)[number];
+
+/** Screens a single question can override (elimination only on a question that ends a group). */
+export const QUESTION_MUSIC_SCREENS = ["question", "reveal", "leaderboard", "elimination"] as const;
+export type QuestionMusicScreen = (typeof QUESTION_MUSIC_SCREENS)[number];
+
+/** Quiz-wide music: a general default plus one optional slot per screen. */
+export type QuizMusic = Partial<Record<"default" | MusicScreen, MusicSlot>>;
+export type QuestionMusic = Partial<Record<QuestionMusicScreen, MusicSlot>>;
+
+/**
+ * Picks the track for a screen: question override → quiz slot for that screen → quiz default.
+ * Returns null for silence (nothing set anywhere).
+ */
+export function resolveMusic(screen: MusicScreen, quiz: QuizMusic, question?: QuestionMusic | null): MusicSlot | null {
+  const fromQuestion = question && (QUESTION_MUSIC_SCREENS as readonly string[]).includes(screen)
+    ? question[screen as QuestionMusicScreen]
+    : undefined;
+  return fromQuestion ?? quiz[screen] ?? quiz.default ?? null;
+}
+
+export interface QuestionInput {
+  id?: string;
+  text: string;
+  timeLimitSec: number;
+  music: QuestionMusic | null;
+  transition: Transition | null; // null = use quiz default
+  theme: ThemeOverride | null;
+  /** Battle Royale only: elimination after this question (ends a group). */
+  eliminationAfter: EliminationRule | null;
+  /** Picture, video or audio clip shown with the question on the projector. */
+  mediaId: string | null;
+  /** Only matters for a video/audio clip: "after_media" opens answers when the clip ends. */
+  timerStart: TimerStart;
+  options: OptionInput[];
+}
+
+export interface QuizInput {
+  title: string;
+  description: string;
+  isPublic: boolean;
+  mode: QuizMode;
+  theme: Theme;
+  music: QuizMusic;
+  transition: Transition;
+  questions: QuestionInput[];
+}
+
+// ---------- Battle Royale ----------
+
+export const QUIZ_MODES = ["classic", "battle_royale"] as const;
+export type QuizMode = (typeof QUIZ_MODES)[number];
+
+export const ELIMINATION_TYPES = ["percent", "min_points", "bottom_n"] as const;
+export type EliminationType = (typeof ELIMINATION_TYPES)[number];
+
+/** Applied after the question that carries it; that question ends a group. */
+export interface EliminationRule {
+  type: EliminationType;
+  value: number; // percent 1–99, minimum total points, or number of players
+}
+
+export const ELIMINATION_LIMITS: Record<EliminationType, { min: number; max: number }> = {
+  percent: { min: 1, max: 99 },
+  min_points: { min: 1, max: 1_000_000 },
+  bottom_n: { min: 1, max: 10_000 },
+};
+
+export function describeRule(r: EliminationRule): string {
+  switch (r.type) {
+    case "percent": return `Bottom ${r.value}% eliminated`;
+    case "min_points": return `Under ${r.value} points eliminated`;
+    case "bottom_n": return `Bottom ${r.value} player${r.value === 1 ? "" : "s"} eliminated`;
+  }
+}
+
+/** Ranking key for players: higher score first, then lower total time on correct answers. */
+export interface Rankable {
+  score: number;
+  correctTimeMs: number;
+}
+
+export function compareRank(a: Rankable, b: Rankable): number {
+  return b.score - a.score || a.correctTimeMs - b.correctTimeMs;
+}
+
+/**
+ * Returns the players to eliminate under `rule`, given the players still in the game.
+ * - Ties at the cutoff are broken by speed; players still exactly tied are all kept.
+ * - Never eliminates everyone: the best player (and anyone exactly tied with them) survives.
+ */
+export function selectEliminated<T extends Rankable>(alive: T[], rule: EliminationRule): T[] {
+  const sorted = alive.slice().sort(compareRank);
+  let out: T[];
+  if (rule.type === "min_points") {
+    out = sorted.filter((p) => p.score < rule.value);
+  } else {
+    const count = rule.type === "percent" ? Math.floor((sorted.length * rule.value) / 100) : rule.value;
+    const keep = Math.max(0, sorted.length - count);
+    out = sorted.slice(keep);
+    // A player exactly tied with the last survivor is kept too.
+    if (keep > 0) {
+      const last = sorted[keep - 1];
+      out = out.filter((p) => compareRank(p, last) !== 0);
+    }
+  }
+  if (out.length >= sorted.length && sorted.length > 0) {
+    const best = sorted[0];
+    out = out.filter((p) => compareRank(p, best) !== 0);
+  }
+  return out;
+}
+
+export type SavedOption = OptionInput & { id: string };
+export type SavedQuestion = Omit<QuestionInput, "options"> & {
+  id: string;
+  options: SavedOption[];
+  /** Kind of the question's media, resolved when loaded. */
+  mediaKind: MediaKind | null;
+};
+
+export interface QuizFull extends Omit<QuizInput, "questions"> {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  questions: SavedQuestion[];
+}
+
+export interface QuizSummary {
+  id: string;
+  title: string;
+  description: string;
+  isPublic: boolean;
+  questionCount: number;
+  updatedAt: string;
+}
+
+export interface MediaInfo {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  url: string;
+}
+
+// ---------- Teams (set up by the host during a live game) ----------
+
+/** How many teams: a fixed number of teams, or a number of people per team. */
+export const TEAM_SIZING = ["count", "size"] as const;
+export type TeamSizingBy = (typeof TEAM_SIZING)[number];
+export const TEAM_SIZING_LIMITS: Record<TeamSizingBy, { min: number; max: number }> = {
+  count: { min: 2, max: 50 },
+  size: { min: 2, max: 100 },
+};
+
+/** shuffle = random even split; manual = host places players; choose = players pick on their phone. */
+export const TEAM_ASSIGNMENTS = ["shuffle", "manual", "choose"] as const;
+export type TeamAssignment = (typeof TEAM_ASSIGNMENTS)[number];
+
+export const TEAM_NAME_STYLES = ["colors", "numbers"] as const;
+export type TeamNameStyle = (typeof TEAM_NAME_STYLES)[number];
+
+export interface TeamConfig {
+  by: TeamSizingBy;
+  value: number;
+  assignment: TeamAssignment;
+  nameStyle: TeamNameStyle;
+  /**
+   * Hidden teams: set up in a separate window, kept off the projector and phones until
+   * the host presses Start, which shows a team reveal screen first. Not with "choose".
+   */
+  hidden: boolean;
+}
+
+export const TEAM_COLORS: { name: string; hex: string }[] = [
+  { name: "Red", hex: "#ef4444" },
+  { name: "Blue", hex: "#3b82f6" },
+  { name: "Green", hex: "#22c55e" },
+  { name: "Yellow", hex: "#eab308" },
+  { name: "Purple", hex: "#a855f7" },
+  { name: "Orange", hex: "#f97316" },
+  { name: "Pink", hex: "#ec4899" },
+  { name: "Teal", hex: "#14b8a6" },
+  { name: "Lime", hex: "#84cc16" },
+  { name: "Brown", hex: "#a16207" },
+  { name: "Gray", hex: "#6b7280" },
+  { name: "Navy", hex: "#1e40af" },
+];
+
+/** Default name and color for the team at `index` (0-based). */
+export function defaultTeam(index: number, style: TeamNameStyle): { name: string; color: string } {
+  const c = TEAM_COLORS[index % TEAM_COLORS.length];
+  const round = Math.floor(index / TEAM_COLORS.length);
+  const name = style === "numbers" ? `Team ${index + 1}` : round === 0 ? c.name : `${c.name} ${round + 1}`;
+  return { name, color: c.hex };
+}
+
+export const MAX_TEAM_NAME_LENGTH = 24;
+
+/** A team's standing: score is the average of all its members' points (eliminated ones included). */
+export interface TeamStanding {
+  id: string;
+  name: string;
+  color: string;
+  memberIds: string[];
+  score: number;
+  rank: number;
+  /** Only with "people per team" sizing. */
+  capacity: number | null;
+}
+
+export interface TeamsState {
+  config: TeamConfig;
+  /** True while hidden teams are still secret (lobby). The projector must not show them. */
+  secret: boolean;
+  teams: TeamStanding[];
+}
+
+// ---------- Live game ----------
+
+/** "teams" = the hidden-teams reveal screen between the lobby and the first question. */
+export type Phase = "lobby" | "teams" | "question" | "reveal" | "leaderboard" | "elimination" | "final";
+
+export interface LeaderboardEntry {
+  playerId: string;
+  name: string;
+  score: number;
+  rank: number;
+  lastPoints: number;
+  eliminated: boolean;
+  teamId: string | null;
+}
+
+/** Battle Royale info shared with host and players. */
+export interface RoyaleState {
+  aliveCount: number;
+  /** Rule applied after the current question, if it ends a group. */
+  nextRule: EliminationRule | null;
+  /** Set during the "elimination" phase. */
+  lastElimination: { rule: EliminationRule; eliminated: { id: string; name: string }[] } | null;
+}
+
+/** What the projector (host) sees. Includes question text and correct answers. */
+export interface HostState {
+  code: string;
+  phase: Phase;
+  quizTitle: string;
+  questionIndex: number; // -1 in lobby
+  totalQuestions: number;
+  question: {
+    text: string;
+    options: { id: string; text: string; isCorrect: boolean; mediaUrl: string | null }[];
+    timeLimitSec: number;
+    media: { url: string; kind: MediaKind } | null;
+    /** True while the clip plays and answers are not open yet ("after_media"). */
+    awaitingMedia: boolean;
+    theme: Theme;
+    transition: Transition;
+  } | null;
+  quizTheme: Theme;
+  /** Track for the current screen, already resolved; null = silence. */
+  music: { url: string; loop: boolean } | null;
+  endsAt: number | null; // server epoch ms
+  serverNow: number;
+  players: { id: string; name: string; connected: boolean; teamId: string | null }[];
+  answeredCount: number;
+  eligibleCount: number;
+  answerCounts: number[] | null; // per option, shown at reveal
+  leaderboard: LeaderboardEntry[];
+  royale: RoyaleState | null; // null in classic mode
+  teams: TeamsState | null; // null when the host hasn't set up teams
+}
+
+/** What an attendee's device sees. No question text, no correct answers until reveal. */
+export interface PlayerState {
+  code: string;
+  phase: Phase;
+  name: string;
+  questionIndex: number;
+  totalQuestions: number;
+  optionCount: number;
+  optionColors: string[];
+  endsAt: number | null;
+  serverNow: number;
+  canAnswer: boolean; // false if joined mid-question or already answered
+  /** The question's clip is playing on the big screen; answers open when it ends. */
+  awaitingMedia: boolean;
+  answeredOption: number | null; // index
+  result: { correct: boolean; points: number } | null; // set at reveal
+  score: number;
+  rank: number | null;
+  royale: (RoyaleState & { eliminated: boolean; eliminatedNow: boolean }) | null;
+  /** The player's team, if teams are on and they have one. */
+  team: { id: string; name: string; color: string; score: number; rank: number; teamCount: number } | null;
+  /** Set when the player must pick a team themselves ("players choose"). */
+  teamChoice: { id: string; name: string; color: string; members: number; full: boolean }[] | null;
+}
+
+export interface Ack<T = {}> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
+
+export const ROOM_CODE_LENGTH = 6;
+export const MAX_NAME_LENGTH = 24;

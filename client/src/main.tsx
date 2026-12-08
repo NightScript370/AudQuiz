@@ -1,0 +1,28 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import "./styles.css";
+import Home from "./pages/Home";
+import Create from "./pages/Create";
+import Editor from "./pages/Editor";
+import HostSelect from "./pages/HostSelect";
+import HostGame from "./pages/HostGame";
+import Play from "./pages/Play";
+import HostTeamsWindow from "./pages/HostTeamsWindow";
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/create" element={<Create />} />
+        <Route path="/edit/:id" element={<Editor />} />
+        <Route path="/host" element={<HostSelect />} />
+        <Route path="/host/:id" element={<HostGame />} />
+        <Route path="/host-teams" element={<HostTeamsWindow />} />
+        <Route path="/play" element={<Play />} />
+        <Route path="*" element={<Home />} />
+      </Routes>
+    </BrowserRouter>
+  </StrictMode>,
+);

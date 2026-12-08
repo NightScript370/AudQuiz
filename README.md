@@ -1,0 +1,89 @@
+# AudQuiz
+
+Live audience quizzes: a **creator** builds a quiz, a **host** runs it on the projector, and **attendees** play from their phones with a room code.
+
+## Stack
+
+- `server/`: Node + TypeScript, Express (REST + media), Socket.IO (live game), Prisma on PostgreSQL
+- `client/`: React + Vite (creator editor, host screen, attendee screen)
+- `shared/`: types and scoring rules used by both sides
+
+Live rooms are kept in server memory. Quizzes and uploaded music are stored in PostgreSQL and `UPLOAD_DIR`.
+
+## Product rules (as decided)
+
+| Topic | Rule |
+| --- | --- |
+| Accounts | None yet. A quiz has a secret **edit link** (edit, delete, host) and a **host link** (host only). The browser that creates a quiz remembers it. |
+| Public / private | Public quizzes are listed for every host. Private quizzes need the host link. |
+| Structure | A quiz is an ordered list of questions, each with its own time limit (5–240 s). |
+| Options | 2–6 per question, one or more correct (any correct one scores). |
+| Joining | The lobby shows a QR code beside the room code. Scanning it opens the join page with the code filled in; the player taps Enter, then types a name. During the game a small QR code stays in the corner for late joiners. The QR address comes from `PUBLIC_URL` in `.env`, or from the host's browser address when that is empty. |
+| Media library | One library per quiz for music, pictures (PNG, JPEG, GIF, WebP, AVIF), videos (MP4, WebM, Ogg) and audio clips, up to `MAX_UPLOAD_MB` (20 MB) per file. SVG is refused for safety. Files can also be uploaded straight from a question or answer. |
+| Question media | A question can have one picture, video or audio clip, shown on the projector only. Clips play once by themselves, have a replay button, and pause the background music while they play. For a clip, the creator chooses when the answer timer starts: **with the question**, or **when the clip ends** (phones show "Watch the big screen" until then). If the clip can't autoplay, the host can press **Open answers**. |
+| Answer media | Each answer can have a picture (images only), shown on the projector only; phones keep the plain color/shape buttons. With a picture, the answer's text is optional. |
+| Scoring | Correct answers get 1000 points if given instantly, falling linearly to 500 at the time limit. Wrong or no answer = 0. |
+| Flow | Lobby → question → (timer ends or everyone answered) → reveal → leaderboard → host clicks Next → … → final podium. |
+| Names | Unique per room (case-insensitive). |
+| Late join | Allowed. A player who joins mid-question scores from the next question. |
+| Music | Uploaded audio. Quiz-wide slots for the default track, lobby, question, answer reveal, leaderboard, elimination and final results. Each slot loops or plays once. A question can override its question, reveal and leaderboard music, plus the elimination music if it ends a Battle Royale group. Lookup order: question override → quiz slot → default track. Tracks crossfade (~1 s), and the same track continues across screens without restarting. Plays on the host screen only. |
+| Theme | CSS-variable theme (colors, font, answer colors) at quiz level, overridable per question. |
+| Transitions | Preset picker: none, fade, slide-left, slide-up, zoom, flip. Quiz default, overridable per question. |
+
+### Battle Royale mode (optional, per quiz)
+
+| Topic | Rule |
+| --- | --- |
+| Groups | A question can carry an "elimination after this question" rule, which ends a group. Rules are set per group, and the last question never has one. |
+| Rules | Bottom X% of remaining players (rounded down), players with a **total** score under N, or the bottom N players. |
+| Ties | Ties at the cutoff go to the faster player (lower total time on correct answers). Players still exactly tied all survive. |
+| Wipeout guard | A rule never eliminates everyone: the top player (and anyone exactly tied with them) survives. |
+| Flow | … → leaderboard (shows the upcoming rule) → elimination screen (who is out, how many remain) → next question. |
+| Eliminated players | Spectate only: their phone shows their place and they can no longer answer. |
+| Ending | When one survivor remains, or when all questions are played, whichever comes first. |
+| Late join | Allowed at any time, same as classic. |
+| Ranking | Survivors first (score, then speed). Eliminated players below them, with later eliminations ranked higher. |
+
+### Teams (optional, set by the host during a live game)
+
+| Topic | Rule |
+| --- | --- |
+| Setup | The host opens the **Teams** pop-up at any time before the final results. Teams are made by **number of teams** (2–50) or **people per team** (2–100). With people per team, enough teams are opened to fit the players already in the room. |
+| Who places players | The host chooses: **Shuffle** (random, even split), **Place by hand** (the host places everyone), or **Players choose** (each player picks once on their phone and can't change it afterwards). The host can always move anyone. |
+| Moving players | The pop-up has two tabs for this: **Drag & drop** (team columns; drag a name, or tap a name and then tap a team) and **List** (a team picker beside each player). |
+| Names | Default style chosen by the host: colors (Red, Blue, …) or numbers (Team 1, Team 2, …). Any team can be renamed. |
+| Size cap | With people per team, a team at its size is shown as full when players choose. The host may still go over the size. |
+| Late join | A player who joins after teams exist goes into the smallest team. If every team is full (people per team), a new team opens. |
+| Unassigned | Anyone still without a team when a question starts is placed into the smallest team. |
+| Team score | The **average** of all members' points, eliminated Battle Royale members included. Teams with equal averages share a rank. |
+| Changes | The host can move players, rename teams, re-create teams or turn teams off at any time. Team scores follow the players, because points belong to players. |
+| Display | The leaderboard and final results show team standings first, then the individual ranking. Phones show the player's team, and the team's place during reveals and at the end. |
+| Battle Royale | Players are still eliminated one by one; teams just shrink. |
+| Hidden teams | An option in Setup, available only in the lobby and not with "Players choose". Hidden teams are set up in a **separate Teams window** (a pop-out the host can drag to a second monitor). The projector pop-up only points to that window. Until Start, the projector lobby shows a plain player list with no hint of teams, and phones show no team. Late joiners are still placed in the smallest team, silently. **Start** fills any unassigned players and shows a **team reveal** screen (projector: team columns; phones: "Your team is…"), with the lobby music. **Next** then starts question 1. |
+
+## Setup (Windows and Linux)
+
+Requires Node 20+ and PostgreSQL.
+
+1. Create a database and user, e.g. in `psql` as the postgres superuser:
+   ```sql
+   CREATE USER audquiz WITH PASSWORD 'choose-a-password';
+   CREATE DATABASE audquiz OWNER audquiz;
+   ```
+2. Copy `.env.example` to `.env` in the project root and set `DATABASE_URL`.
+3. Install and prepare:
+   ```
+   npm install
+   npm run db:generate -w server
+   npm run db:deploy
+   ```
+
+## Run
+
+- Development: `npm run dev`. The client is at http://localhost:5173 (also reachable from phones on your LAN at your PC's IP), and the API/websocket is on `PORT` (default 3000).
+- Production: `npm run build`, then `npm start`. One port serves everything at http://localhost:3000.
+
+## Deploying to a VPS
+
+See [DEPLOY.md](DEPLOY.md): clone the repository on the server and run `./deploy.sh`, which sets up and later updates
+everything (Node, database, service, nginx and HTTPS). Back up the database and the `UPLOAD_DIR` folder.

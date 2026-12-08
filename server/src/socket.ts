@@ -1,0 +1,191 @@
+import type { Server, Socket } from "socket.io";
+import { prisma, quizInclude, toQuizFull, keyMatches } from "./db";
+import { RoomRegistry, type Room } from "./rooms";
+import { MAX_NAME_LENGTH, type Ack } from "../../shared/types";
+
+type Reply = (ack: Ack<any>) => void;
+
+/** Wraps a handler so a missing callback or a thrown error never crashes the server. */
+function on(socket: Socket, event: string, fn: (payload: any, reply: Reply) => Promise<void> | void) {
+  socket.on(event, async (payload: unknown, cb: unknown) => {
+    const reply: Reply = typeof cb === "function" ? (cb as Reply) : () => {};
+    try {
+      await fn(payload ?? {}, reply);
+    } catch (e) {
+      console.error(`[socket] ${event} failed`, e);
+      reply({ ok: false, error: "Server error" });
+    }
+  });
+}
+
+export function attachSocketHandlers(io: Server) {
+  const rooms = new RoomRegistry({ toSocket: (id, event, payload) => io.to(id).emit(event, payload) });
+
+  function hostRoomOf(socket: Socket): Room | undefined {
+    for (const r of rooms.all()) if (r.hostSocketId === socket.id) return r;
+    return undefined;
+  }
+
+  /** The main host screen or a separate Teams window of the room. */
+  function teamControllerRoomOf(socket: Socket): Room | undefined {
+    for (const r of rooms.all()) if (r.hostSocketId === socket.id || r.controllerSockets.has(socket.id)) return r;
+    return undefined;
+  }
+
+  io.on("connection", (socket) => {
+    // ---------------- host ----------------
+
+    on(socket, "host:create", async ({ quizId, key }, reply) => {
+      if (typeof quizId !== "string") return reply({ ok: false, error: "Missing quiz" });
+      const quiz = await prisma.quiz.findUnique({ where: { id: quizId }, include: quizInclude });
+      if (!quiz || (!quiz.isPublic && !keyMatches(key, quiz.hostKey) && !keyMatches(key, quiz.editKey))) {
+        return reply({ ok: false, error: "Quiz not found or you don't have access to it" });
+      }
+      if (quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
+      const room = rooms.create(toQuizFull(quiz));
+      room.hostSocketId = socket.id;
+      reply({ ok: true, data: { code: room.code, hostToken: room.hostToken } });
+      room.broadcast();
+    });
+
+    on(socket, "host:resume", ({ code, hostToken }, reply) => {
+      const room = rooms.get(code);
+      if (!room || typeof hostToken !== "string" || !keyMatches(hostToken, room.hostToken)) {
+        return reply({ ok: false, error: "Room not found" });
+      }
+      room.hostSocketId = socket.id;
+      room.hostLeftAt = null;
+      reply({ ok: true, data: { code: room.code } });
+      room.broadcast();
+    });
+
+    // A separate Teams window joins the room as a controller (does not replace the main screen).
+    on(socket, "host:attach", ({ code, hostToken }, reply) => {
+      const room = rooms.get(code);
+      if (!room || typeof hostToken !== "string" || !keyMatches(hostToken, room.hostToken)) {
+        return reply({ ok: false, error: "Room not found" });
+      }
+      room.controllerSockets.add(socket.id);
+      reply({ ok: true });
+      room.broadcast();
+    });
+
+    on(socket, "host:next", (_p, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      room.next();
+      reply({ ok: true });
+    });
+
+    on(socket, "host:mediaEnded", ({ questionIndex }, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      room.openAnswers(Number(questionIndex));
+      reply({ ok: true });
+    });
+
+    on(socket, "host:end", (_p, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      room.close();
+      reply({ ok: true });
+    });
+
+    on(socket, "host:teams:setup", (config, reply) => {
+      const room = teamControllerRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      const err = room.setupTeams(config);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
+    on(socket, "host:teams:off", (_p, reply) => {
+      const room = teamControllerRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      room.clearTeams();
+      reply({ ok: true });
+    });
+
+    on(socket, "host:teams:move", ({ playerId, teamId }, reply) => {
+      const room = teamControllerRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      const err = room.moveToTeam(playerId, teamId ?? null);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
+    on(socket, "host:teams:rename", ({ teamId, name }, reply) => {
+      const room = teamControllerRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      const err = room.renameTeam(teamId, name);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
+    // ---------------- attendee ----------------
+
+    on(socket, "player:check", ({ code }, reply) => {
+      const room = rooms.get(code);
+      if (!room) return reply({ ok: false, error: "No game with that code" });
+      reply({ ok: true, data: { code: room.code, quizTitle: room.quiz.title } });
+    });
+
+    on(socket, "player:join", ({ code, name }, reply) => {
+      const room = rooms.get(code);
+      if (!room) return reply({ ok: false, error: "No game with that code" });
+      if (room.phase === "final") return reply({ ok: false, error: "This game has finished" });
+      const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+      if (!clean) return reply({ ok: false, error: "Please enter a name" });
+      if (clean.length > MAX_NAME_LENGTH) return reply({ ok: false, error: `Name must be at most ${MAX_NAME_LENGTH} characters` });
+      if (room.nameTaken(clean)) return reply({ ok: false, error: "That name is already taken in this room" });
+      const player = room.addPlayer(clean, socket.id);
+      reply({ ok: true, data: { code: room.code, token: player.token } });
+      room.broadcast();
+    });
+
+    on(socket, "player:resume", ({ code, token }, reply) => {
+      const room = rooms.get(code);
+      const player = room?.findPlayerByToken(token);
+      if (!room || !player) return reply({ ok: false, error: "Session expired" });
+      player.socketId = socket.id;
+      reply({ ok: true, data: { code: room.code } });
+      room.broadcast();
+    });
+
+    on(socket, "player:answer", ({ optionIndex }, reply) => {
+      for (const room of rooms.all()) {
+        const player = room.findPlayerBySocket(socket.id);
+        if (player) {
+          const err = room.answer(player, Number(optionIndex));
+          return reply(err ? { ok: false, error: err } : { ok: true });
+        }
+      }
+      reply({ ok: false, error: "Not in a game" });
+    });
+
+    on(socket, "player:team", ({ teamId }, reply) => {
+      for (const room of rooms.all()) {
+        const player = room.findPlayerBySocket(socket.id);
+        if (player) {
+          const err = room.chooseTeam(player, teamId);
+          return reply(err ? { ok: false, error: err } : { ok: true });
+        }
+      }
+      reply({ ok: false, error: "Not in a game" });
+    });
+
+    // ---------------- disconnect ----------------
+
+    socket.on("disconnect", () => {
+      for (const room of rooms.all()) {
+        room.controllerSockets.delete(socket.id);
+        if (room.hostSocketId === socket.id) {
+          room.hostSocketId = null;
+          room.hostLeftAt = Date.now();
+        }
+        const player = room.findPlayerBySocket(socket.id);
+        if (player) {
+          player.socketId = null;
+          room.broadcast();
+        }
+      }
+    });
+  });
+}

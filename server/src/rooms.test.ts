@@ -1,0 +1,306 @@
+// Engine test without a database: npx tsx src/rooms.test.ts
+import assert from "node:assert/strict";
+import { RoomRegistry } from "./rooms";
+import { DEFAULT_THEME, scoreFor, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+
+const quiz: QuizFull = {
+  id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade",
+  createdAt: "", updatedAt: "",
+  questions: [
+    { id: "q1", text: "2+2?", timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question",
+      options: [{ id: "a", text: "3", isCorrect: false, mediaId: null }, { id: "b", text: "4", isCorrect: true, mediaId: null }] },
+    { id: "q2", text: "Pick a vowel", timeLimitSec: 10, music: null, transition: "zoom", theme: { accent: "#fff" }, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question",
+      options: [{ id: "c", text: "A", isCorrect: true, mediaId: null }, { id: "d", text: "B", isCorrect: false, mediaId: null }, { id: "e", text: "E", isCorrect: true, mediaId: null }] },
+  ],
+};
+
+const sent: { id: string; event: string; payload: any }[] = [];
+const reg = new RoomRegistry({ toSocket: (id, event, payload) => sent.push({ id, event, payload }) });
+const room = reg.create(quiz);
+room.hostSocketId = "host";
+
+assert.equal(scoreFor(true, 0, 10000), 1000);
+assert.equal(scoreFor(true, 10000, 10000), 500);
+assert.equal(scoreFor(true, 5000, 10000), 750);
+assert.equal(scoreFor(false, 0, 10000), 0);
+
+const alice = room.addPlayer("Alice", "s1");
+const bob = room.addPlayer("Bob", "s2");
+assert.ok(room.nameTaken(" alice "), "names are unique case-insensitively");
+
+room.next(); // lobby -> Q1
+assert.equal(room.phase, "question");
+assert.equal(room.hostState().question!.options.some((o) => o.isCorrect), false, "host must not show the answer during the question");
+await new Promise((r) => setTimeout(r, 30)); // ensure late joiner is strictly after question start
+const carol = room.addPlayer("Carol", "s3"); // late join
+assert.match(room.answer(carol, 1)!, /joined during/);
+assert.equal(room.answer(alice, 1), null);
+assert.equal(room.answer(alice, 0), "Already answered");
+assert.equal(room.phase, "question");
+assert.equal(room.answer(bob, 0), null); // everyone eligible answered -> reveal
+assert.equal(room.phase, "reveal");
+assert.ok(alice.score > 990, `fast correct answer near 1000, got ${alice.score}`);
+assert.equal(bob.score, 0);
+assert.deepEqual(room.hostState().answerCounts, [1, 1]);
+assert.equal(room.playerState(alice).result!.correct, true);
+assert.equal(room.playerState(carol).result, null, "late joiner has no result for Q1");
+
+room.next(); // reveal -> leaderboard
+assert.equal(room.phase, "leaderboard");
+room.next(); // -> Q2
+assert.equal(room.phase, "question");
+assert.equal(room.hostState().question!.transition, "zoom");
+assert.equal(room.hostState().question!.theme.accent, "#fff");
+assert.equal(room.playerState(carol).canAnswer, true, "late joiner plays from the next question");
+assert.equal(room.answer(carol, 2), null); // second correct option also scores
+assert.equal(room.answer(bob, 0), null);
+room.next(); // host ends early (alice didn't answer)
+assert.equal(room.phase, "reveal");
+assert.ok(carol.score > 990 && bob.score > 990);
+const board = room.leaderboard();
+assert.equal(board.length, 3);
+for (let i = 1; i < board.length; i++) assert.ok(board[i - 1].score >= board[i].score, "leaderboard sorted by score");
+assert.equal(board[0].rank, 1);
+room.next(); // last reveal -> final
+assert.equal(room.phase, "final");
+
+// Timer expiry path
+const room2 = reg.create(quiz);
+const dave = room2.addPlayer("Dave", "s9");
+room2.next();
+(room2 as any).endsAt = Date.now() - 1000; // simulate time past the grace period
+assert.equal(room2.answer(dave, 1), "Time is up");
+room2.close();
+room.close();
+
+// ---------------- selectEliminated (pure rules) ----------------
+const P = (name: string, score: number, correctTimeMs = 0) => ({ name, score, correctTimeMs });
+const names = (xs: { name: string }[]) => xs.map((x) => x.name).sort().join(",");
+const field = [P("a", 3000, 100), P("b", 2000, 100), P("c", 1000, 100), P("d", 500, 100)];
+assert.equal(names(selectEliminated(field, { type: "percent", value: 50 })), "c,d");
+assert.equal(names(selectEliminated(field, { type: "percent", value: 30 })), "d", "30% of 4 rounds down to 1");
+assert.equal(names(selectEliminated(field, { type: "bottom_n", value: 1 })), "d");
+assert.equal(names(selectEliminated(field, { type: "min_points", value: 1500 })), "c,d", "min points uses total score");
+// Ties at the cutoff: the faster player survives
+assert.equal(names(selectEliminated([P("a", 1000, 900), P("b", 1000, 400), P("c", 3000)], { type: "bottom_n", value: 1 })), "a");
+// Exactly tied at the cutoff: all survive
+assert.equal(names(selectEliminated([P("a", 1000, 500), P("b", 1000, 500), P("c", 3000)], { type: "bottom_n", value: 1 })), "");
+// Wipeout guard: the top player always survives
+assert.equal(names(selectEliminated(field, { type: "min_points", value: 999999 })), "b,c,d");
+assert.equal(names(selectEliminated(field, { type: "bottom_n", value: 10 })), "b,c,d");
+assert.equal(names(selectEliminated([P("a", 0), P("b", 0)], { type: "min_points", value: 10 })), "", "tied top players all survive");
+
+// ---------------- Battle Royale room flow ----------------
+const opt = (correct: boolean, id: string) => ({ id, text: id, isCorrect: correct, mediaId: null });
+const brq = (id: string, rule: QuizFull["questions"][number]["eliminationAfter"]) => ({
+  id, text: id, timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: rule, mediaId: null, mediaKind: null, timerStart: "with_question" as const,
+  options: [opt(true, id + "y"), opt(false, id + "n")],
+});
+const brQuiz: QuizFull = {
+  ...quiz, mode: "battle_royale",
+  questions: [brq("g1", { type: "bottom_n", value: 1 }), brq("g2", { type: "percent", value: 50 }), brq("g3", null), brq("last", { type: "bottom_n", value: 1 })],
+};
+const br = reg.create(brQuiz);
+br.hostSocketId = "host";
+const [w, x, y, z] = ["W", "X", "Y", "Z"].map((n, i) => br.addPlayer(n, "b" + i));
+br.next(); // Q g1
+assert.equal(br.hostState().royale!.nextRule!.type, "bottom_n");
+br.answer(w, 0); br.answer(x, 0); br.answer(y, 0); br.answer(z, 1); // Z wrong -> reveal
+assert.equal(br.phase, "reveal");
+br.next(); assert.equal(br.phase, "leaderboard");
+br.next(); assert.equal(br.phase, "elimination");
+assert.deepEqual(br.hostState().royale!.lastElimination!.eliminated.map((e) => e.name), ["Z"]);
+assert.equal(br.playerState(z).royale!.eliminatedNow, true);
+assert.equal(br.playerState(w).royale!.eliminatedNow, false);
+assert.equal(br.hostState().royale!.aliveCount, 3);
+br.next(); // Q g2
+assert.equal(br.phase, "question");
+assert.equal(br.playerState(z).canAnswer, false);
+assert.equal(br.answer(z, 0), "You have been eliminated");
+await new Promise((r) => setTimeout(r, 30));
+const late = br.addPlayer("Late", "b9"); // joins mid-question, alive, plays from next
+assert.equal(br.answer(late, 0), "You joined during this question; you can answer from the next one");
+br.answer(w, 0); br.answer(x, 1); br.answer(y, 1); // W, X, Y answered (Late not eligible, Z out) -> reveal
+assert.equal(br.phase, "reveal");
+assert.equal(br.playerState(z).result, null, "eliminated player gets no result");
+br.next(); br.next(); // leaderboard -> elimination: 50% of 4 alive (W,X,Y,Late) = 2
+assert.equal(br.phase, "elimination");
+// 50% of 4 cuts X/Y/Late's bottom two, but X and Y answered in the same instant, so they are
+// exactly tied at the cutoff and both survive: only Late goes.
+assert.equal(br.hostState().royale!.aliveCount, 3);
+assert.deepEqual(br.hostState().royale!.lastElimination!.eliminated.map((e) => e.name), ["Late"]);
+const board2 = br.leaderboard();
+assert.equal(board2[0].name, "W");
+assert.equal(board2.at(-1)!.name, "Z", "earliest eliminated ranks last");
+assert.ok(board2.slice(0, 3).every((e) => !e.eliminated) && board2.slice(3).every((e) => e.eliminated), "survivors ranked above eliminated");
+// Remaining: W and whichever of X/Y/Late was fastest; force the end-early path:
+br.next(); // Q g3 (no rule)
+for (const p of br.alivePlayers()) br.answer(p, p === w ? 0 : 1);
+br.next(); br.next(); // reveal -> leaderboard -> (no rule) Q last
+assert.equal(br.phase, "question");
+assert.equal(br.questionIndex, 3);
+assert.equal(br.hostState().royale!.nextRule, null, "no elimination after the last question");
+br.close();
+
+// One survivor ends the game early
+const solo = reg.create({ ...brQuiz, questions: [brq("s1", { type: "bottom_n", value: 1 }), brq("s2", null), brq("s3", null)] });
+const s1 = solo.addPlayer("S1", "c1"); const s2 = solo.addPlayer("S2", "c2");
+solo.next(); solo.answer(s1, 0); solo.answer(s2, 1);
+solo.next(); solo.next(); assert.equal(solo.phase, "elimination");
+solo.next(); assert.equal(solo.phase, "final", "game ends when one survivor is left");
+assert.equal(solo.leaderboard()[0].name, "S1");
+solo.close();
+
+// ---------------- music per screen ----------------
+const S = (mediaId: string, loop = true) => ({ mediaId, loop });
+const qm = { default: S("def"), lobby: S("lob"), reveal: S("rev", false), final: S("fin", false) };
+assert.equal(resolveMusic("lobby", qm)!.mediaId, "lob");
+assert.equal(resolveMusic("question", qm)!.mediaId, "def", "empty slot falls back to default");
+assert.equal(resolveMusic("question", qm, { question: S("q1") })!.mediaId, "q1", "question override wins");
+assert.equal(resolveMusic("reveal", qm, { question: S("q1") })!.mediaId, "rev");
+assert.equal(resolveMusic("reveal", qm, { reveal: S("q1rev") })!.mediaId, "q1rev");
+assert.equal(resolveMusic("final", qm, { reveal: S("x") })!.loop, false);
+assert.equal(resolveMusic("leaderboard", {}), null, "nothing set = silence");
+
+const mq: QuizFull = {
+  ...brQuiz,
+  music: qm,
+  questions: [{ ...brq("m1", { type: "bottom_n", value: 1 }), music: { elimination: S("boom", false) } }, brq("m2", null)],
+};
+const mr = reg.create(mq);
+const ma = mr.addPlayer("A", "m-a"); const mb = mr.addPlayer("B", "m-b");
+const url = () => mr.hostState().music?.url ?? null;
+assert.equal(url(), "/media/lob");
+mr.next(); assert.equal(url(), "/media/def"); // question
+mr.answer(ma, 0); mr.answer(mb, 1);
+assert.equal(url(), "/media/rev"); assert.equal(mr.hostState().music!.loop, false); // reveal, play once
+mr.next(); assert.equal(url(), "/media/def"); // leaderboard -> default
+mr.next(); assert.equal(url(), "/media/boom", "per-group elimination music"); // elimination
+mr.next(); assert.equal(mr.phase, "final"); assert.equal(url(), "/media/fin");
+mr.close();
+
+// ---------------- teams ----------------
+{
+  const tr = reg.create(quiz);
+  const ps = ["P1", "P2", "P3", "P4", "P5"].map((n, i) => tr.addPlayer(n, `t${i}`));
+  assert.match(tr.setupTeams({ by: "count", value: 1, assignment: "shuffle", nameStyle: "colors", hidden: false })!, /between/);
+  assert.equal(tr.setupTeams({ by: "count", value: 2, assignment: "shuffle", nameStyle: "colors", hidden: false }), null);
+  assert.deepEqual(tr.teams.map((t) => t.name), ["Red", "Blue"]);
+  assert.deepEqual(tr.teams.map((t) => tr.teamMembers(t.id).length).sort(), [2, 3], "shuffle splits evenly");
+  const late = tr.addPlayer("Late", "t-late");
+  assert.deepEqual(tr.teams.map((t) => tr.teamMembers(t.id).length), [3, 3], "late joiner goes to the smallest team");
+
+  // People per team, players choose, with a cap; full teams open a new one.
+  assert.equal(tr.setupTeams({ by: "size", value: 3, assignment: "choose", nameStyle: "numbers", hidden: false }), null);
+  assert.deepEqual(tr.teams.map((t) => t.name), ["Team 1", "Team 2"]);
+  assert.ok(ps.every((p) => p.teamId === null), "choose mode leaves players unassigned");
+  assert.equal(tr.playerState(ps[0]).teamChoice!.length, 2);
+  const [t1, t2] = tr.teams;
+  for (const p of ps.slice(0, 3)) assert.equal(tr.chooseTeam(p, t1.id), null);
+  assert.equal(tr.chooseTeam(ps[3], t1.id), "That team is full");
+  assert.equal(tr.playerState(ps[3]).teamChoice!.find((t) => t.id === t1.id)!.full, true);
+  assert.equal(tr.chooseTeam(ps[0], t2.id), "You already have a team");
+  assert.equal(tr.playerState(ps[0]).teamChoice, null);
+  assert.equal(tr.chooseTeam(ps[3], t2.id), null);
+  const x = tr.addPlayer("X", "t-x"); tr.addPlayer("W", "t-w"); const y = tr.addPlayer("Y", "t-y");
+  assert.equal(x.teamId, t2.id, "late joiner fills the open team");
+  assert.equal(tr.teams.length, 3, "all teams full -> a new team is opened");
+  assert.equal(y.teamId, tr.teams[2].id);
+  assert.equal(tr.teams[2].name, "Team 3");
+
+  // Host moves and renames; unassigned players are filled in at Start.
+  assert.equal(tr.moveToTeam(y.id, t1.id), null, "host may go over the size");
+  assert.equal(tr.renameTeam(t1.id, "  The   Owls "), null);
+  assert.equal(t1.name, "The Owls");
+  assert.equal(tr.renameTeam(t1.id, "  "), "Please enter a name");
+  // ps[4] and Late never picked a team.
+  tr.next(); // Start
+  assert.ok([...tr.players.values()].every((p) => p.teamId !== null), "everyone has a team once the game starts");
+
+  // Team score is the average of members' points.
+  for (const p of tr.players.values()) p.score = 0;
+  ps[0].score = 900; ps[1].score = 300; // both in The Owls
+  const owls = tr.teamStandings().find((t) => t.id === t1.id)!;
+  assert.equal(owls.score, Math.round(1200 / owls.memberIds.length));
+  assert.equal(owls.rank, 1);
+  assert.equal(tr.playerState(ps[0]).team!.name, "The Owls");
+  assert.equal(tr.hostState().leaderboard.find((e) => e.playerId === ps[0].id)!.teamId, t1.id);
+
+  tr.clearTeams();
+  assert.equal(tr.hostState().teams, null);
+  assert.equal(tr.playerState(ps[0]).team, null);
+  tr.close();
+}
+
+// ---------------- hidden teams ----------------
+{
+  const hr = reg.create(quiz);
+  const a = hr.addPlayer("A", "h-a"); const b = hr.addPlayer("B", "h-b"); const c = hr.addPlayer("C", "h-c");
+  assert.match(hr.setupTeams({ by: "count", value: 2, assignment: "choose", nameStyle: "colors", hidden: true })!, /Hidden/);
+  assert.equal(hr.setupTeams({ by: "count", value: 2, assignment: "manual", nameStyle: "colors", hidden: true }), null);
+  assert.equal(hr.moveToTeam(a.id, hr.teams[0].id), null);
+  assert.equal(hr.hostState().teams!.secret, true);
+  assert.equal(hr.playerState(a).team, null, "phones don't learn hidden teams in the lobby");
+  const late = hr.addPlayer("D", "h-d");
+  assert.notEqual(late.teamId, null, "late joiner is placed, silently");
+  assert.equal(hr.playerState(late).team, null);
+  hr.controllerSockets.add("teams-window");
+  const before = sent.length;
+  hr.broadcast();
+  assert.ok(sent.slice(before).some((m) => m.id === "teams-window" && m.event === "host:state"), "Teams window gets host state");
+  hr.next(); // Start -> team reveal
+  assert.equal(hr.phase, "teams");
+  assert.ok([b, c].every((p) => p.teamId !== null), "unassigned players are placed at the reveal");
+  assert.equal(hr.hostState().teams!.secret, false);
+  assert.equal(hr.playerState(a).team!.name, "Red");
+  hr.next();
+  assert.equal(hr.phase, "question");
+  assert.equal(hr.questionIndex, 0);
+  hr.close();
+}
+
+// ---------------- question media ----------------
+{
+  const clipQ = (id: string, timerStart: "with_question" | "after_media") => ({
+    ...quiz.questions[0], id, mediaId: `m-${id}`, mediaKind: "video" as const, timerStart,
+    options: quiz.questions[0].options.map((o, i) => ({ ...o, mediaId: i === 0 ? "pic" : null })),
+  });
+  const cr = reg.create({ ...quiz, questions: [clipQ("c1", "after_media"), clipQ("c2", "with_question")] });
+  const a = cr.addPlayer("A", "c-a");
+  cr.next(); // Q1: clip first
+  let hs = cr.hostState();
+  assert.equal(hs.question!.awaitingMedia, true);
+  assert.equal(hs.endsAt, null, "no timer while the clip plays");
+  assert.deepEqual(hs.question!.media, { url: "/media/m-c1", kind: "video" });
+  assert.equal(hs.question!.options[0].mediaUrl, "/media/pic");
+  assert.equal(cr.playerState(a).awaitingMedia, true);
+  assert.equal(cr.playerState(a).canAnswer, false);
+  assert.equal(cr.answer(a, 1), "Answers open after the clip");
+  const late = cr.addPlayer("L", "c-l"); // joins during the clip: may answer once it opens
+  cr.openAnswers(5); // stale index is ignored
+  assert.equal(cr.hostState().question!.awaitingMedia, true);
+  cr.openAnswers(0);
+  hs = cr.hostState();
+  assert.equal(hs.question!.awaitingMedia, false);
+  assert.ok(hs.endsAt !== null);
+  assert.equal(cr.playerState(late).canAnswer, true);
+  assert.equal(cr.answer(a, 1), null);
+  cr.next(); // end -> reveal
+  cr.next(); // leaderboard
+  cr.next(); // Q2: timer with the question
+  assert.equal(cr.hostState().question!.awaitingMedia, false);
+  assert.ok(cr.hostState().endsAt !== null);
+  cr.close();
+
+  // Host Next while the clip plays opens answering (e.g. autoplay blocked).
+  const nr = reg.create({ ...quiz, questions: [clipQ("n1", "after_media")] });
+  nr.addPlayer("A", "n-a");
+  nr.next();
+  nr.next();
+  assert.equal(nr.phase, "question");
+  assert.equal(nr.hostState().question!.awaitingMedia, false);
+  nr.close();
+}
+
+console.log("rooms engine: all assertions passed; events sent:", sent.length);
+process.exit(0);

@@ -1,0 +1,87 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Quiz {
+  id          String     @id @default(cuid())
+  title       String
+  description String     @default("")
+  isPublic    Boolean    @default(false)
+  /// Secret that allows editing (and hosting) the quiz
+  editKey     String     @unique
+  /// Secret that allows hosting a private quiz
+  hostKey     String     @unique
+  /// Theme JSON (see shared/types.ts Theme)
+  theme       Json
+  transition  String     @default("fade")
+  /// "classic" or "battle_royale"
+  mode        String     @default("classic")
+  /// Music per screen JSON (see shared/types.ts QuizMusic)
+  music       Json       @default("{}")
+  questions   Question[]
+  media       MediaFile[] @relation("QuizMedia")
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([isPublic, updatedAt])
+}
+
+model Question {
+  id           String     @id @default(cuid())
+  quizId       String
+  quiz         Quiz       @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  order        Int
+  text         String
+  timeLimitSec Int        @default(20)
+  /// null = use quiz default
+  transition   String?
+  /// Partial theme override JSON, null = use quiz theme
+  theme        Json?
+  /// Per-question music overrides JSON (see shared/types.ts QuestionMusic), null = none
+  music        Json?
+  /// Battle Royale: elimination applied after this question ends a group.
+  /// "percent" | "min_points" | "bottom_n", or null for no elimination here.
+  eliminationType  String?
+  eliminationValue Int?
+  /// Picture, video or audio clip shown with the question (projector only)
+  mediaId      String?
+  media        MediaFile? @relation("QuestionMedia", fields: [mediaId], references: [id], onDelete: SetNull)
+  /// "with_question" or "after_media" (answer timer starts when the clip ends)
+  timerStart   String     @default("with_question")
+  options      Option[]
+
+  @@index([quizId, order])
+}
+
+model Option {
+  id         String   @id @default(cuid())
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  order      Int
+  text       String
+  isCorrect  Boolean  @default(false)
+  /// Picture shown on this answer (projector only)
+  mediaId    String?
+  media      MediaFile? @relation("OptionMedia", fields: [mediaId], references: [id], onDelete: SetNull)
+
+  @@index([questionId, order])
+}
+
+model MediaFile {
+  id           String     @id @default(cuid())
+  quizId       String
+  quiz         Quiz       @relation("QuizMedia", fields: [quizId], references: [id], onDelete: Cascade)
+  originalName String
+  /// File name inside UPLOAD_DIR
+  storedName   String     @unique
+  mimeType     String
+  size         Int
+  createdAt    DateTime   @default(now())
+  questions    Question[] @relation("QuestionMedia")
+  options      Option[]   @relation("OptionMedia")
+}

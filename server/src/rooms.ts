@@ -1,0 +1,594 @@
+import crypto from "node:crypto";
+import { mediaUrl } from "./db";
+import {
+  mergeTheme,
+  scoreFor,
+  selectEliminated,
+  compareRank,
+  resolveMusic,
+  defaultTeam,
+  TEAM_ASSIGNMENTS,
+  TEAM_NAME_STYLES,
+  TEAM_SIZING_LIMITS,
+  MAX_TEAM_NAME_LENGTH,
+  type TeamConfig,
+  type TeamStanding,
+  type TeamsState,
+  type RoyaleState,
+  ROOM_CODE_LENGTH,
+  type HostState,
+  type LeaderboardEntry,
+  type Phase,
+  type PlayerState,
+  type QuizFull,
+} from "../../shared/types";
+
+/** Answers are accepted this long after the timer, to absorb network latency. */
+const ANSWER_GRACE_MS = 500;
+/** A room whose host has been gone this long is closed. */
+const HOST_ABANDON_MS = 15 * 60 * 1000;
+
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I
+
+export interface Player {
+  id: string;
+  token: string;
+  name: string;
+  socketId: string | null;
+  joinedAt: number;
+  score: number;
+  lastPoints: number;
+  /** Total time spent on correct answers; lower wins Battle Royale ties. */
+  correctTimeMs: number;
+  /** Battle Royale: question index after which the player was eliminated. */
+  eliminatedAfter: number | null;
+  teamId: string | null;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  color: string;
+}
+
+interface Answer {
+  optionIndex: number;
+  elapsedMs: number;
+  correct: boolean;
+  points: number;
+}
+
+export interface Emitter {
+  toSocket(socketId: string, event: string, payload: unknown): void;
+}
+
+export class Room {
+  readonly code: string;
+  readonly hostToken = crypto.randomBytes(18).toString("base64url");
+  hostSocketId: string | null = null;
+  /** Extra host windows (the separate Teams window); they receive host state and may manage teams. */
+  controllerSockets = new Set<string>();
+  hostLeftAt: number | null = null;
+
+  phase: Phase = "lobby";
+  questionIndex = -1;
+  questionStartedAt = 0;
+  endsAt: number | null = null;
+  /** The question's clip is playing on the projector; answers open when it ends ("after_media"). */
+  awaitingMedia = false;
+  private timer: NodeJS.Timeout | null = null;
+
+  players = new Map<string, Player>();
+  answers = new Map<string, Answer>(); // current question, by player id
+
+  constructor(code: string, readonly quiz: QuizFull, private emitter: Emitter, private onClose: (r: Room) => void) {
+    this.code = code;
+  }
+
+  // ---------- players ----------
+
+  nameTaken(name: string) {
+    const n = name.trim().toLocaleLowerCase();
+    return [...this.players.values()].some((p) => p.name.toLocaleLowerCase() === n);
+  }
+
+  addPlayer(name: string, socketId: string): Player {
+    const p: Player = {
+      id: crypto.randomUUID(),
+      token: crypto.randomBytes(18).toString("base64url"),
+      name: name.trim(),
+      socketId,
+      joinedAt: Date.now(),
+      score: 0,
+      lastPoints: 0,
+      correctTimeMs: 0,
+      eliminatedAfter: null,
+      teamId: null,
+    };
+    this.players.set(p.id, p);
+    // Anyone joining after teams were set up goes straight into the smallest team.
+    if (this.teamConfig) this.placeInSmallest(p);
+    return p;
+  }
+
+  findPlayerByToken(token: unknown): Player | undefined {
+    if (typeof token !== "string") return undefined;
+    return [...this.players.values()].find((p) => p.token === token);
+  }
+
+  findPlayerBySocket(socketId: string): Player | undefined {
+    return [...this.players.values()].find((p) => p.socketId === socketId);
+  }
+
+  get royale() {
+    return this.quiz.mode === "battle_royale";
+  }
+
+  alivePlayers() {
+    return [...this.players.values()].filter((p) => p.eliminatedAfter === null);
+  }
+
+  /** A player may answer the current question only if they joined before it started and are still in. */
+  isEligible(p: Player) {
+    return this.phase === "question" && !this.awaitingMedia && p.joinedAt <= this.questionStartedAt && p.eliminatedAfter === null;
+  }
+
+  /** Elimination rule that ends the group at the current question, if any. */
+  currentRule() {
+    if (!this.royale || this.questionIndex < 0) return null;
+    if (this.questionIndex >= this.quiz.questions.length - 1) return null;
+    return this.quiz.questions[this.questionIndex].eliminationAfter ?? null;
+  }
+
+  // ---------- teams ----------
+
+  teamConfig: TeamConfig | null = null;
+  teams: Team[] = [];
+
+  private newTeam(): Team {
+    const t: Team = { id: crypto.randomUUID(), ...defaultTeam(this.teams.length, this.teamConfig!.nameStyle) };
+    this.teams.push(t);
+    return t;
+  }
+
+  teamMembers(teamId: string) {
+    return [...this.players.values()].filter((p) => p.teamId === teamId);
+  }
+
+  /** Maximum members per team; only with "people per team" sizing. */
+  teamCapacity() {
+    return this.teamConfig?.by === "size" ? this.teamConfig.value : null;
+  }
+
+  private teamFull(teamId: string) {
+    const cap = this.teamCapacity();
+    return cap !== null && this.teamMembers(teamId).length >= cap;
+  }
+
+  /** Smallest team with room; opens a new team when every team is full. */
+  private placeInSmallest(p: Player) {
+    const open = this.teams
+      .filter((t) => !this.teamFull(t.id))
+      .map((t) => ({ t, n: this.teamMembers(t.id).length }))
+      .sort((a, b) => a.n - b.n);
+    p.teamId = open.length ? open[0].t.id : this.newTeam().id;
+  }
+
+  /** (Re)creates the teams. Shuffle assigns everyone now; manual/choose leave them unassigned. */
+  setupTeams(raw: unknown): string | null {
+    const c = raw as Partial<TeamConfig> | null;
+    if (!c || typeof c !== "object") return "Invalid team setup";
+    const limits = c.by === "count" || c.by === "size" ? TEAM_SIZING_LIMITS[c.by] : null;
+    if (!limits) return "Choose a number of teams or people per team";
+    const value = Number(c.value);
+    if (!Number.isInteger(value) || value < limits.min || value > limits.max) {
+      return `Must be between ${limits.min} and ${limits.max}`;
+    }
+    if (!TEAM_ASSIGNMENTS.includes(c.assignment as any)) return "Choose how players are assigned";
+    if (!TEAM_NAME_STYLES.includes(c.nameStyle as any)) return "Choose a naming style";
+    const hidden = c.hidden === true;
+    if (hidden && c.assignment === "choose") return "Hidden teams can't be chosen by players";
+
+    this.teamConfig = { by: c.by!, value, assignment: c.assignment!, nameStyle: c.nameStyle!, hidden };
+    this.teams = [];
+    const players = [...this.players.values()];
+    const count = c.by === "count" ? value : Math.max(1, Math.ceil(players.length / value));
+    for (let i = 0; i < count; i++) this.newTeam();
+    for (const p of players) p.teamId = null;
+    if (c.assignment === "shuffle") {
+      for (let i = players.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(i + 1);
+        [players[i], players[j]] = [players[j], players[i]];
+      }
+      players.forEach((p, i) => (p.teamId = this.teams[i % count].id));
+    }
+    this.broadcast();
+    return null;
+  }
+
+  clearTeams() {
+    this.teamConfig = null;
+    this.teams = [];
+    for (const p of this.players.values()) p.teamId = null;
+    this.broadcast();
+  }
+
+  /** Host moves a player; null leaves them without a team (filled in at the next question). */
+  moveToTeam(playerId: unknown, teamId: unknown): string | null {
+    if (!this.teamConfig) return "Teams are off";
+    const p = typeof playerId === "string" ? this.players.get(playerId) : undefined;
+    if (!p) return "Player not found";
+    if (teamId !== null && !this.teams.some((t) => t.id === teamId)) return "Team not found";
+    p.teamId = teamId as string | null;
+    this.broadcast();
+    return null;
+  }
+
+  renameTeam(teamId: unknown, name: unknown): string | null {
+    const t = this.teams.find((t) => t.id === teamId);
+    if (!t) return "Team not found";
+    const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+    if (!clean) return "Please enter a name";
+    if (clean.length > MAX_TEAM_NAME_LENGTH) return `Team names are at most ${MAX_TEAM_NAME_LENGTH} characters`;
+    t.name = clean;
+    this.broadcast();
+    return null;
+  }
+
+  /** "Players choose": a player without a team picks one once; afterwards only the host can move them. */
+  chooseTeam(p: Player, teamId: unknown): string | null {
+    if (this.teamConfig?.assignment !== "choose") return "Teams are assigned by the host";
+    if (p.teamId !== null) return "You already have a team";
+    const t = this.teams.find((t) => t.id === teamId);
+    if (!t) return "Team not found";
+    if (this.teamFull(t.id)) return "That team is full";
+    p.teamId = t.id;
+    this.broadcast();
+    return null;
+  }
+
+  /** Average of every member's points (eliminated players included). Equal averages share a rank. */
+  teamStandings(): TeamStanding[] {
+    const capacity = this.teamCapacity();
+    const rows = this.teams.map((t) => {
+      const members = this.teamMembers(t.id);
+      const score = members.length ? Math.round(members.reduce((sum, p) => sum + p.score, 0) / members.length) : 0;
+      return { ...t, memberIds: members.map((p) => p.id), score, rank: 0, capacity };
+    });
+    const ranked = rows.filter((r) => r.memberIds.length > 0);
+    for (const r of rows) r.rank = r.memberIds.length ? 1 + ranked.filter((o) => o.score > r.score).length : ranked.length + 1;
+    return rows;
+  }
+
+  /** Hidden teams stay secret until the game leaves the lobby. */
+  teamsSecret() {
+    return !!this.teamConfig?.hidden && this.phase === "lobby";
+  }
+
+  private fillUnassigned() {
+    if (!this.teamConfig) return;
+    const waiting = [...this.players.values()].filter((p) => p.teamId === null).sort((a, b) => a.joinedAt - b.joinedAt);
+    for (const p of waiting) this.placeInSmallest(p);
+  }
+
+  teamsState(): TeamsState | null {
+    return this.teamConfig && { config: this.teamConfig, secret: this.teamsSecret(), teams: this.teamStandings() };
+  }
+
+  // ---------- game flow ----------
+
+  /**
+   * Host "Next": lobby → Q1 → reveal → leaderboard → [elimination] → Q2 ... → final.
+   * Battle Royale ends early once one player is left.
+   */
+  next() {
+    const hasMore = this.questionIndex + 1 < this.quiz.questions.length;
+    switch (this.phase) {
+      case "lobby":
+        // Hidden teams: reveal them on their own screen before the first question.
+        if (this.teamConfig?.hidden) {
+          this.fillUnassigned();
+          this.phase = "teams";
+        } else this.startQuestion(0);
+        break;
+      case "teams":
+        this.startQuestion(0);
+        break;
+      case "question":
+        // While a clip plays, Next opens answering early (e.g. autoplay was blocked).
+        if (this.awaitingMedia) this.openAnswers();
+        else this.endQuestion();
+        return; // both broadcast
+      case "reveal":
+        this.phase = hasMore ? "leaderboard" : "final";
+        break;
+      case "leaderboard":
+        if (this.currentRule()) {
+          this.applyElimination();
+          this.phase = "elimination";
+        } else {
+          this.startQuestion(this.questionIndex + 1);
+        }
+        break;
+      case "elimination":
+        if (this.alivePlayers().length <= 1) this.phase = "final";
+        else this.startQuestion(this.questionIndex + 1);
+        break;
+      case "final":
+        return;
+    }
+    this.broadcast();
+  }
+
+  lastElimination: { ruleIndex: number; ids: string[] } | null = null;
+
+  private applyElimination() {
+    const rule = this.currentRule()!;
+    const out = selectEliminated(this.alivePlayers(), rule);
+    for (const p of out) p.eliminatedAfter = this.questionIndex;
+    this.lastElimination = { ruleIndex: this.questionIndex, ids: out.map((p) => p.id) };
+  }
+
+  private startQuestion(index: number) {
+    const q = this.quiz.questions[index];
+    // Players still without a team are dropped into the smallest teams.
+    this.fillUnassigned();
+    this.phase = "question";
+    this.questionIndex = index;
+    this.answers.clear();
+    for (const p of this.players.values()) p.lastPoints = 0;
+    this.clearTimer();
+    const clip = q.mediaKind === "video" || q.mediaKind === "audio";
+    if (clip && q.timerStart === "after_media") {
+      this.awaitingMedia = true;
+      this.questionStartedAt = Date.now();
+      this.endsAt = null;
+    } else {
+      this.awaitingMedia = false;
+      this.startTimer();
+    }
+  }
+
+  private startTimer() {
+    const q = this.quiz.questions[this.questionIndex];
+    this.questionStartedAt = Date.now();
+    this.endsAt = this.questionStartedAt + q.timeLimitSec * 1000;
+    this.timer = setTimeout(() => this.endQuestion(), q.timeLimitSec * 1000 + ANSWER_GRACE_MS);
+  }
+
+  /** The clip finished on the projector (or the host pressed Next): start the answer timer. */
+  openAnswers(questionIndex = this.questionIndex) {
+    if (this.phase !== "question" || !this.awaitingMedia || questionIndex !== this.questionIndex) return;
+    this.awaitingMedia = false;
+    this.startTimer();
+    this.broadcast();
+  }
+
+  private endQuestion() {
+    if (this.phase !== "question") return;
+    this.clearTimer();
+    this.awaitingMedia = false;
+    for (const [playerId, a] of this.answers) {
+      const p = this.players.get(playerId);
+      if (p) {
+        p.score += a.points;
+        p.lastPoints = a.points;
+        if (a.correct) p.correctTimeMs += a.elapsedMs;
+      }
+    }
+    this.phase = "reveal";
+    this.endsAt = null;
+    this.broadcast();
+  }
+
+  answer(player: Player, optionIndex: number): string | null {
+    if (this.phase !== "question") return "No question is open";
+    if (this.awaitingMedia) return "Answers open after the clip";
+    if (player.eliminatedAfter !== null) return "You have been eliminated";
+    if (!this.isEligible(player)) return "You joined during this question; you can answer from the next one";
+    if (this.answers.has(player.id)) return "Already answered";
+    const q = this.quiz.questions[this.questionIndex];
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= q.options.length) return "Invalid option";
+    const now = Date.now();
+    if (this.endsAt !== null && now > this.endsAt + ANSWER_GRACE_MS) return "Time is up";
+    const elapsedMs = now - this.questionStartedAt;
+    const correct = q.options[optionIndex].isCorrect;
+    const points = scoreFor(correct, elapsedMs, q.timeLimitSec * 1000);
+    this.answers.set(player.id, { optionIndex, elapsedMs, correct, points });
+
+    // End early once every connected, eligible player has answered.
+    const eligible = [...this.players.values()].filter((p) => p.socketId && this.isEligible(p));
+    if (eligible.length > 0 && eligible.every((p) => this.answers.has(p.id))) this.endQuestion();
+    else this.broadcast();
+    return null;
+  }
+
+  private clearTimer() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  close() {
+    this.clearTimer();
+    this.onClose(this);
+  }
+
+  // ---------- state ----------
+
+  /**
+   * Classic: by score, equal scores share a rank.
+   * Battle Royale: survivors first (by score, then speed); eliminated players below,
+   * later eliminations ranked higher. Fully equal players share a rank.
+   */
+  leaderboard(): LeaderboardEntry[] {
+    const out = (p: Player) => (p.eliminatedAfter === null ? Infinity : p.eliminatedAfter);
+    const cmp = this.royale
+      ? (a: Player, b: Player) => out(b) - out(a) || compareRank(a, b)
+      : (a: Player, b: Player) => b.score - a.score;
+    const sorted = [...this.players.values()].sort((a, b) => cmp(a, b) || a.name.localeCompare(b.name));
+    let rank = 0;
+    return sorted.map((p, i) => {
+      if (i === 0 || cmp(sorted[i - 1], p) !== 0) rank = i + 1;
+      return {
+        playerId: p.id, name: p.name, score: p.score, rank, lastPoints: p.lastPoints,
+        eliminated: p.eliminatedAfter !== null,
+        teamId: p.teamId,
+      };
+    });
+  }
+
+  hostState(): HostState {
+    const q = this.questionIndex >= 0 ? this.quiz.questions[this.questionIndex] : null;
+    const showResults = this.phase === "reveal";
+    const players = [...this.players.values()];
+    return {
+      code: this.code,
+      phase: this.phase,
+      quizTitle: this.quiz.title,
+      questionIndex: this.questionIndex,
+      totalQuestions: this.quiz.questions.length,
+      question: q && {
+        text: q.text,
+        options: q.options.map((o) => ({
+          id: o.id, text: o.text, isCorrect: showResults || this.phase === "leaderboard" ? o.isCorrect : false,
+          mediaUrl: mediaUrl(o.mediaId),
+        })),
+        media: q.mediaId && q.mediaKind ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
+        awaitingMedia: this.awaitingMedia,
+        timeLimitSec: q.timeLimitSec,
+        theme: mergeTheme(this.quiz.theme, q.theme),
+        transition: q.transition ?? this.quiz.transition,
+      },
+      quizTheme: this.quiz.theme,
+      music: this.currentMusic(),
+      endsAt: this.endsAt,
+      serverNow: Date.now(),
+      players: players.map((p) => ({ id: p.id, name: p.name, connected: !!p.socketId, teamId: p.teamId })),
+      answeredCount: this.answers.size,
+      // Same rule as the early end: only connected, eligible players are waited for.
+      eligibleCount: this.phase === "question" ? players.filter((p) => p.socketId && this.isEligible(p)).length : 0,
+      answerCounts: showResults && q
+        ? q.options.map((_, i) => [...this.answers.values()].filter((a) => a.optionIndex === i).length)
+        : null,
+      leaderboard: this.leaderboard(),
+      royale: this.royaleState(),
+      teams: this.teamsState(),
+    };
+  }
+
+  /** Every phase is a music screen; question-level overrides apply while a question is current. */
+  currentMusic(): HostState["music"] {
+    const q = this.questionIndex >= 0 && this.phase !== "lobby" && this.phase !== "final" ? this.quiz.questions[this.questionIndex] : null;
+    // The team reveal screen keeps the lobby music.
+    const slot = resolveMusic(this.phase === "teams" ? "lobby" : this.phase, this.quiz.music, q?.music);
+    return slot ? { url: mediaUrl(slot.mediaId)!, loop: slot.loop } : null;
+  }
+
+  royaleState(): RoyaleState | null {
+    if (!this.royale) return null;
+    const last = this.phase === "elimination" && this.lastElimination ? this.lastElimination : null;
+    return {
+      aliveCount: this.alivePlayers().length,
+      nextRule: this.currentRule(),
+      lastElimination: last && {
+        rule: this.quiz.questions[last.ruleIndex].eliminationAfter!,
+        eliminated: last.ids.map((id) => ({ id, name: this.players.get(id)?.name ?? "?" })),
+      },
+    };
+  }
+
+  playerState(p: Player, board = this.leaderboard(), royale = this.royaleState(), teams = this.teamsState()): PlayerState {
+    const myTeam = teams && !teams.secret ? teams.teams.find((t) => t.id === p.teamId) : undefined;
+    const q = this.questionIndex >= 0 ? this.quiz.questions[this.questionIndex] : null;
+    const a = this.answers.get(p.id);
+    const theme = q ? mergeTheme(this.quiz.theme, q.theme) : this.quiz.theme;
+    const revealed = this.phase === "reveal" || this.phase === "leaderboard" || this.phase === "final";
+    return {
+      code: this.code,
+      phase: this.phase,
+      name: p.name,
+      questionIndex: this.questionIndex,
+      totalQuestions: this.quiz.questions.length,
+      optionCount: q ? q.options.length : 0,
+      optionColors: theme.optionColors,
+      endsAt: this.endsAt,
+      serverNow: Date.now(),
+      canAnswer: this.isEligible(p) && !a,
+      awaitingMedia: this.awaitingMedia,
+      answeredOption: a ? a.optionIndex : null,
+      // No result for a question the player didn't take part in (joined late or already out).
+      result: revealed && q && p.joinedAt <= this.questionStartedAt && (p.eliminatedAfter === null || p.eliminatedAfter >= this.questionIndex)
+        ? { correct: a?.correct ?? false, points: a?.points ?? 0 }
+        : null,
+      score: p.score,
+      rank: board.find((e) => e.playerId === p.id)?.rank ?? null,
+      royale: royale && {
+        ...royale,
+        eliminated: p.eliminatedAfter !== null,
+        eliminatedNow: !!royale.lastElimination?.eliminated.some((e) => e.id === p.id),
+      },
+      team: myTeam
+        ? {
+            id: myTeam.id, name: myTeam.name, color: myTeam.color, score: myTeam.score, rank: myTeam.rank,
+            teamCount: teams!.teams.filter((t) => t.memberIds.length > 0).length,
+          }
+        : null,
+      teamChoice: teams && teams.config.assignment === "choose" && p.teamId === null
+        ? teams.teams.map((t) => ({
+            id: t.id, name: t.name, color: t.color, members: t.memberIds.length,
+            full: t.capacity !== null && t.memberIds.length >= t.capacity,
+          }))
+        : null,
+    };
+  }
+
+  broadcast() {
+    if (this.hostSocketId || this.controllerSockets.size) {
+      const hs = this.hostState();
+      if (this.hostSocketId) this.emitter.toSocket(this.hostSocketId, "host:state", hs);
+      for (const id of this.controllerSockets) this.emitter.toSocket(id, "host:state", hs);
+    }
+    const board = this.leaderboard();
+    const royale = this.royaleState();
+    const teams = this.teamsState();
+    for (const p of this.players.values()) {
+      if (p.socketId) this.emitter.toSocket(p.socketId, "player:state", this.playerState(p, board, royale, teams));
+    }
+  }
+}
+
+export class RoomRegistry {
+  private rooms = new Map<string, Room>();
+
+  constructor(private emitter: Emitter) {
+    // Close rooms whose host left long ago.
+    setInterval(() => {
+      const now = Date.now();
+      for (const room of this.rooms.values()) {
+        if (!room.hostSocketId && room.hostLeftAt && now - room.hostLeftAt > HOST_ABANDON_MS) room.close();
+      }
+    }, 60 * 1000).unref();
+  }
+
+  create(quiz: QuizFull): Room {
+    let code: string;
+    do {
+      code = Array.from(crypto.randomBytes(ROOM_CODE_LENGTH), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+    } while (this.rooms.has(code));
+    const room = new Room(code, quiz, this.emitter, (r) => {
+      for (const p of r.players.values()) if (p.socketId) this.emitter.toSocket(p.socketId, "room:closed", {});
+      for (const id of r.controllerSockets) this.emitter.toSocket(id, "room:closed", {});
+      this.rooms.delete(r.code);
+    });
+    this.rooms.set(code, room);
+    return room;
+  }
+
+  get(code: unknown): Room | undefined {
+    return typeof code === "string" ? this.rooms.get(code.trim().toUpperCase()) : undefined;
+  }
+
+  all() {
+    return this.rooms.values();
+  }
+}
