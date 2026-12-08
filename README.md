@@ -26,6 +26,9 @@ Live rooms are kept in server memory. Quizzes and uploaded music are stored in P
 | Flow | Lobby → question → (timer ends or everyone answered) → reveal → leaderboard → host clicks Next → … → final podium. |
 | Names | Unique per room (case-insensitive). |
 | Late join | Allowed. A player who joins mid-question scores from the next question. |
+| Leaving | Phones have a **Leave** button (with a confirmation). A player who leaves stays on the leaderboard with their points, marked "left", can't rejoin with that session, and their name stays taken in that room. |
+| Host disconnects | Phones show a notice while the host's screen is away. The room closes if the host doesn't return within 2 minutes. A phone whose room no longer exists says so instead of showing the old game. |
+| Countdown sync | Each device measures its clock offset from the server (shortest of several round trips, rechecked every 30 s), so the projector and phones count down together. |
 | Music | Uploaded audio. Quiz-wide slots for the default track, lobby, question, answer reveal, leaderboard, elimination and final results. Each slot loops or plays once. A question can override its question, reveal and leaderboard music, plus the elimination music if it ends a Battle Royale group. Lookup order: question override → quiz slot → default track. Tracks crossfade (~1 s), and the same track continues across screens without restarting. Plays on the host screen only. |
 | Theme | CSS-variable theme (colors, font, answer colors) at quiz level, overridable per question. |
 | Transitions | Preset picker: none, fade, slide-left, slide-up, zoom, flip. Quiz default, overridable per question. |

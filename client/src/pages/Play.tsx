@@ -8,6 +8,8 @@ const SESSION = "audquiz.player";
 export default function Play() {
   const [params] = useSearchParams();
   const [step, setStep] = useState<"code" | "name" | "game" | "closed">("code");
+  // Why the game screen went away (shown on the "closed" screen).
+  const [closedReason, setClosedReason] = useState("");
   const [code, setCode] = useState((params.get("code") ?? "").toUpperCase());
   const [quizTitle, setQuizTitle] = useState("");
   const [name, setName] = useState("");
@@ -23,6 +25,7 @@ export default function Play() {
     };
     const onClosed = () => {
       sessionStorage.removeItem(SESSION);
+      setClosedReason("The game was closed. Thanks for playing!");
       setStep("closed");
     };
     // Resume after reload / phone sleep.
@@ -30,7 +33,16 @@ export default function Play() {
       const saved = sessionStorage.getItem(SESSION);
       if (!saved) return;
       const ack = await emit("player:resume", JSON.parse(saved));
-      if (!ack.ok) sessionStorage.removeItem(SESSION);
+      if (!ack.ok) {
+        // The room is gone (closed, or the server restarted): don't leave the old game on screen.
+        sessionStorage.removeItem(SESSION);
+        setState(null);
+        setStep((s) => {
+          if (s !== "game") return s;
+          setClosedReason("This game is no longer running.");
+          return "closed";
+        });
+      }
     };
     socket.on("player:state", onState);
     socket.on("room:closed", onClosed);
@@ -64,7 +76,18 @@ export default function Play() {
     sessionStorage.setItem(SESSION, JSON.stringify(ack.data));
   }
 
-  if (step === "game" && state) return <PlayerGame state={state} />;
+  async function leave() {
+    if (!confirm("Leave this game? Your points stay on the leaderboard, but you can't come back to this game.")) return;
+    await emit("player:leave");
+    sessionStorage.removeItem(SESSION);
+    setState(null);
+    setCode("");
+    setName("");
+    setError("");
+    setStep("code");
+  }
+
+  if (step === "game" && state) return <PlayerGame state={state} onLeave={leave} />;
 
   return (
     <div className="phone">
@@ -72,7 +95,7 @@ export default function Play() {
         <Link to="/" className="logo" style={{ fontSize: "2.2rem" }}>Aud<span>Quiz</span></Link>
         {step === "closed" && (
           <>
-            <p>The host closed this game. Thanks for playing!</p>
+            <p>{closedReason}</p>
             <button onClick={() => { setStep("code"); setState(null); setCode(""); }}>Join another game</button>
           </>
         )}
@@ -104,7 +127,7 @@ export default function Play() {
   );
 }
 
-function PlayerGame({ state }: { state: PlayerState }) {
+function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => void }) {
   const secondsLeft = useCountdown(state.endsAt, state.serverNow);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<number | null>(null);
@@ -133,12 +156,17 @@ function PlayerGame({ state }: { state: PlayerState }) {
       <div className="spacer" />
       {state.phase === "question" && secondsLeft !== null && <span className="pill">⏱ {secondsLeft}</span>}
       <span className="pill">{state.score} pts</span>
+      <button className="leave-btn" onClick={onLeave} aria-label="Leave game">Leave</button>
     </div>
+  );
+  const hostAway = !state.hostConnected && state.phase !== "final" && (
+    <div className="host-away">The host disconnected. Waiting for them to come back… (the game closes if they don't return within 2 minutes)</div>
   );
 
   const center = (children: React.ReactNode) => (
     <div className="phone" style={{ background: "#0f172a" }}>
       {header}
+      {hostAway}
       <div className="phone-center">{children}</div>
     </div>
   );
@@ -232,6 +260,7 @@ function PlayerGame({ state }: { state: PlayerState }) {
       return (
         <div className="phone" style={{ background: "#0f172a" }}>
           {header}
+          {hostAway}
           <div className={`phone-buttons n${state.optionCount}`}>
             {Array.from({ length: state.optionCount }, (_, i) => (
               <button key={i} className="phone-btn" style={{ background: state.optionColors[i] }} onClick={() => answer(i)} aria-label={`Option ${OPTION_LETTERS[i]}`}>

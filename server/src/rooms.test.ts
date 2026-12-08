@@ -302,5 +302,24 @@ mr.close();
   nr.close();
 }
 
+// ---------------- leaving / host away ----------------
+{
+  const lr = reg.create(quiz);
+  lr.hostSocketId = "lhost";
+  const a = lr.addPlayer("A", "l-a"); const b = lr.addPlayer("B", "l-b");
+  lr.next(); // Q1
+  assert.equal(lr.answer(a, 1), null);
+  lr.leave(b); // B was the last one missing: the question ends
+  assert.equal(lr.phase, "reveal");
+  const entry = lr.leaderboard().find((e) => e.playerId === b.id)!;
+  assert.equal(entry.left, true, "a player who left stays on the board");
+  assert.equal(lr.findPlayerByToken(b.token), undefined, "a player who left can't resume");
+  assert.ok(lr.nameTaken("b"), "their name stays taken");
+  assert.equal(lr.playerState(a).hostConnected, true);
+  lr.hostSocketId = null;
+  assert.equal(lr.playerState(a).hostConnected, false);
+  lr.close();
+}
+
 console.log("rooms engine: all assertions passed; events sent:", sent.length);
 process.exit(0);

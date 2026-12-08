@@ -26,7 +26,7 @@ import {
 /** Answers are accepted this long after the timer, to absorb network latency. */
 const ANSWER_GRACE_MS = 500;
 /** A room whose host has been gone this long is closed. */
-const HOST_ABANDON_MS = 15 * 60 * 1000;
+export const HOST_ABANDON_MS = 2 * 60 * 1000;
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I
 
@@ -43,6 +43,8 @@ export interface Player {
   /** Battle Royale: question index after which the player was eliminated. */
   eliminatedAfter: number | null;
   teamId: string | null;
+  /** Pressed "Leave game": can't come back with this session, but keeps their points on the board. */
+  left: boolean;
 }
 
 export interface Team {
@@ -104,6 +106,7 @@ export class Room {
       correctTimeMs: 0,
       eliminatedAfter: null,
       teamId: null,
+      left: false,
     };
     this.players.set(p.id, p);
     // Anyone joining after teams were set up goes straight into the smallest team.
@@ -113,7 +116,7 @@ export class Room {
 
   findPlayerByToken(token: unknown): Player | undefined {
     if (typeof token !== "string") return undefined;
-    return [...this.players.values()].find((p) => p.token === token);
+    return [...this.players.values()].find((p) => p.token === token && !p.left);
   }
 
   findPlayerBySocket(socketId: string): Player | undefined {
@@ -130,7 +133,7 @@ export class Room {
 
   /** A player may answer the current question only if they joined before it started and are still in. */
   isEligible(p: Player) {
-    return this.phase === "question" && !this.awaitingMedia && p.joinedAt <= this.questionStartedAt && p.eliminatedAfter === null;
+    return this.phase === "question" && !this.awaitingMedia && !p.left && p.joinedAt <= this.questionStartedAt && p.eliminatedAfter === null;
   }
 
   /** Elimination rule that ends the group at the current question, if any. */
@@ -381,6 +384,16 @@ export class Room {
     this.broadcast();
   }
 
+  /** "Leave game": the player keeps their points but is out of the room for good. */
+  leave(p: Player) {
+    p.left = true;
+    p.socketId = null;
+    // Leaving can be the last missing answer of a question.
+    const eligible = [...this.players.values()].filter((x) => x.socketId && this.isEligible(x));
+    if (this.phase === "question" && eligible.length > 0 && eligible.every((x) => this.answers.has(x.id))) this.endQuestion();
+    else this.broadcast();
+  }
+
   answer(player: Player, optionIndex: number): string | null {
     if (this.phase !== "question") return "No question is open";
     if (this.awaitingMedia) return "Answers open after the clip";
@@ -433,6 +446,7 @@ export class Room {
         playerId: p.id, name: p.name, score: p.score, rank, lastPoints: p.lastPoints,
         eliminated: p.eliminatedAfter !== null,
         teamId: p.teamId,
+        left: p.left,
       };
     });
   }
@@ -463,7 +477,7 @@ export class Room {
       music: this.currentMusic(),
       endsAt: this.endsAt,
       serverNow: Date.now(),
-      players: players.map((p) => ({ id: p.id, name: p.name, connected: !!p.socketId, teamId: p.teamId })),
+      players: players.map((p) => ({ id: p.id, name: p.name, connected: !!p.socketId, teamId: p.teamId, left: p.left })),
       answeredCount: this.answers.size,
       // Same rule as the early end: only connected, eligible players are waited for.
       eligibleCount: this.phase === "question" ? players.filter((p) => p.socketId && this.isEligible(p)).length : 0,
@@ -507,6 +521,7 @@ export class Room {
       code: this.code,
       phase: this.phase,
       name: p.name,
+      hostConnected: !!this.hostSocketId,
       questionIndex: this.questionIndex,
       totalQuestions: this.quiz.questions.length,
       optionCount: q ? q.options.length : 0,
@@ -567,7 +582,7 @@ export class RoomRegistry {
       for (const room of this.rooms.values()) {
         if (!room.hostSocketId && room.hostLeftAt && now - room.hostLeftAt > HOST_ABANDON_MS) room.close();
       }
-    }, 60 * 1000).unref();
+    }, 10 * 1000).unref();
   }
 
   create(quiz: QuizFull): Room {

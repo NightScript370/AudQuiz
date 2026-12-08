@@ -335,6 +335,8 @@ export interface LeaderboardEntry {
   lastPoints: number;
   eliminated: boolean;
   teamId: string | null;
+  /** The player pressed "Leave game"; their points stay on the board. */
+  left: boolean;
 }
 
 /** Battle Royale info shared with host and players. */
@@ -368,7 +370,7 @@ export interface HostState {
   music: { url: string; loop: boolean } | null;
   endsAt: number | null; // server epoch ms
   serverNow: number;
-  players: { id: string; name: string; connected: boolean; teamId: string | null }[];
+  players: { id: string; name: string; connected: boolean; teamId: string | null; left: boolean }[];
   answeredCount: number;
   eligibleCount: number;
   answerCounts: number[] | null; // per option, shown at reveal
@@ -382,6 +384,8 @@ export interface PlayerState {
   code: string;
   phase: Phase;
   name: string;
+  /** False while the host's screen is disconnected (the room closes if it stays away). */
+  hostConnected: boolean;
   questionIndex: number;
   totalQuestions: number;
   optionCount: number;

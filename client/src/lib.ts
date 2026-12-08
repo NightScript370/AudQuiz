@@ -100,9 +100,50 @@ export const api = {
 
 let socket: Socket | null = null;
 export function getSocket(): Socket {
-  if (!socket) socket = io({ transports: ["websocket", "polling"] });
+  if (!socket) {
+    socket = io({ transports: ["websocket", "polling"] });
+    socket.on("connect", syncClock);
+  }
   return socket;
 }
+
+// ---------- clock sync ----------
+// Every device estimates (server clock - its own clock) from a few round trips, keeping the one with
+// the shortest round trip, so countdowns agree across the projector and phones regardless of network delay.
+
+let clockOffset: number | null = null; // ms to add to Date.now() to get server time
+let bestRtt = Infinity;
+const offsetListeners = new Set<() => void>();
+
+function sampleClock(): Promise<void> {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    getSocket().timeout(3000).emit("time", (err: unknown, serverTime: number) => {
+      const t1 = Date.now();
+      if (!err && typeof serverTime === "number") {
+        const rtt = t1 - t0;
+        // A fresher sample replaces a much older one even if slightly slower (clocks drift).
+        if (rtt <= bestRtt + 20 || clockOffset === null) {
+          bestRtt = Math.min(bestRtt, rtt);
+          clockOffset = serverTime + rtt / 2 - t1;
+          offsetListeners.forEach((f) => f());
+        }
+      }
+      resolve();
+    });
+  });
+}
+
+async function syncClock() {
+  bestRtt = Infinity; // new connection, maybe a new network path
+  for (let i = 0; i < 5; i++) {
+    await sampleClock();
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+// Re-check now and then (phones sleep, clocks drift).
+setInterval(() => socket?.connected && sampleClock(), 30_000);
 
 export function emit<T = any>(event: string, payload: unknown = {}): Promise<Ack<T>> {
   return new Promise((resolve) => {
@@ -112,18 +153,30 @@ export function emit<T = any>(event: string, payload: unknown = {}): Promise<Ack
   });
 }
 
-/** Seconds left until a server deadline, corrected for clock difference. */
+/**
+ * Seconds left until a server deadline. Uses the measured clock offset; until the first
+ * measurement arrives, falls back to the timestamp of the latest state update.
+ */
 export function useCountdown(endsAt: number | null, serverNow: number): number | null {
-  // serverNow arrives with every state update; recompute the clock offset each time.
-  const offset = useMemo(() => serverNow - Date.now(), [serverNow]);
-  const [now, setNow] = useState(Date.now());
+  const fallback = useMemo(() => serverNow - Date.now(), [serverNow]);
+  const [, setVersion] = useState(0);
   useEffect(() => {
+    const f = () => setVersion((v) => v + 1);
+    offsetListeners.add(f);
+    return () => void offsetListeners.delete(f);
+  }, []);
+  const offset = clockOffset ?? fallback;
+  const compute = () => (endsAt === null ? null : Math.max(0, Math.ceil((endsAt - (Date.now() + offset)) / 1000)));
+  const [seconds, setSeconds] = useState(compute);
+  useEffect(() => {
+    setSeconds(compute());
     if (endsAt === null) return;
-    const t = setInterval(() => setNow(Date.now()), 200);
+    // Checked often so devices flip seconds together; React only re-renders when the number changes.
+    const t = setInterval(() => setSeconds(compute()), 50);
     return () => clearInterval(t);
-  }, [endsAt]);
-  if (endsAt === null) return null;
-  return Math.max(0, Math.ceil((endsAt - (now + offset)) / 1000));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endsAt, offset]);
+  return endsAt === null ? null : seconds;
 }
 
 export function themeStyle(theme: Theme): React.CSSProperties {

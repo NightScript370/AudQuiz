@@ -33,6 +33,9 @@ export function attachSocketHandlers(io: Server) {
   }
 
   io.on("connection", (socket) => {
+    // Clock sync: devices measure their offset from the server clock (see client lib.ts).
+    socket.on("time", (cb: unknown) => typeof cb === "function" && cb(Date.now()));
+
     // ---------------- host ----------------
 
     on(socket, "host:create", async ({ quizId, key }, reply) => {
@@ -149,6 +152,17 @@ export function attachSocketHandlers(io: Server) {
       room.broadcast();
     });
 
+    on(socket, "player:leave", (_p, reply) => {
+      for (const room of rooms.all()) {
+        const player = room.findPlayerBySocket(socket.id);
+        if (player) {
+          room.leave(player);
+          return reply({ ok: true });
+        }
+      }
+      reply({ ok: true }); // not in a game: nothing to leave
+    });
+
     on(socket, "player:answer", ({ optionIndex }, reply) => {
       for (const room of rooms.all()) {
         const player = room.findPlayerBySocket(socket.id);
@@ -179,6 +193,7 @@ export function attachSocketHandlers(io: Server) {
         if (room.hostSocketId === socket.id) {
           room.hostSocketId = null;
           room.hostLeftAt = Date.now();
+          room.broadcast(); // phones show "the host disconnected"
         }
         const player = room.findPlayerBySocket(socket.id);
         if (player) {

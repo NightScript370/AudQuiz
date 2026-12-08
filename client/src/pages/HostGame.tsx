@@ -234,7 +234,7 @@ function Lobby({ state, joinUrl, qrUrl }: { state: HostState; joinUrl: string; q
                   <span>{members.length}{t?.capacity != null ? ` / ${t.capacity}` : ""}</span>
                 </div>
                 {members.map((p) => (
-                  <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}</span>
+                  <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}{p.left ? " · left" : ""}</span>
                 ))}
               </div>
             );
@@ -243,7 +243,7 @@ function Lobby({ state, joinUrl, qrUrl }: { state: HostState; joinUrl: string; q
       ) : (
         <div className="player-cloud">
           {state.players.map((p) => (
-            <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}</span>
+            <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}{p.left ? " · left" : ""}</span>
           ))}
         </div>
       )}
@@ -297,7 +297,7 @@ function Leaderboard({ state }: { state: HostState }) {
             {state.leaderboard.slice(0, 10).map((e, i) => (
               <div key={e.playerId} className={`lb-row ${e.eliminated ? "out" : ""}`} style={{ animationDelay: `${i * 60}ms` }}>
                 <span>#{e.rank}</span>
-                <span><TeamDot state={state} teamId={e.teamId} />{e.name}</span>
+                <span><TeamDot state={state} teamId={e.teamId} />{e.name}{e.left && <span className="left-tag"> left</span>}</span>
                 <span className="gain">{e.lastPoints > 0 ? `+${e.lastPoints}` : ""}</span>
                 <span>{e.score}</span>
               </div>
@@ -364,7 +364,7 @@ function Final({ state }: { state: HostState }) {
           {state.leaderboard.slice(3, 15).map((e) => (
             <div key={e.playerId} className="lb-row" style={{ fontSize: "1.1rem" }}>
               <span>#{e.rank}</span>
-              <span><TeamDot state={state} teamId={e.teamId} />{e.name}</span>
+              <span><TeamDot state={state} teamId={e.teamId} />{e.name}{e.left && <span className="left-tag"> left</span>}</span>
               <span />
               <span>{e.score}</span>
             </div>
