@@ -468,7 +468,7 @@ export class Room {
           id: o.id, text: o.text, isCorrect: showResults || this.phase === "leaderboard" ? o.isCorrect : false,
           mediaUrl: mediaUrl(o.mediaId),
         })),
-        media: q.mediaId && q.mediaKind ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
+        media: q.mediaId && q.mediaKind && q.mediaKind !== "font" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
         awaitingMedia: this.awaitingMedia,
         timeLimitSec: q.timeLimitSec,
         theme: mergeTheme(this.quiz.theme, q.theme),

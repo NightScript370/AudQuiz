@@ -26,13 +26,87 @@ export interface Theme {
   accent: string;
   fontFamily: string;
   optionColors: string[]; // up to MAX_OPTIONS colors
+  /** Uploaded font (a media file) used before `fontFamily`; null = just `fontFamily`. */
+  fontMediaId?: string | null;
   /** Animated background behind the projector screen; missing/null = plain background color. */
   backdrop?: Backdrop | null;
+  /** How the question counter in the top bar looks. */
+  progress?: ProgressStyle | null;
+  /** How the correct answer is highlighted at the reveal. */
+  reveal?: RevealStyle | null;
+  /** Quiz-wide only (ignored in question overrides): greeting on the lobby screen. */
+  lobby?: LobbyGreeting | null;
+  /** Quiz-wide only (ignored in question overrides): pictures that pour down on the final results. */
+  celebration?: Celebration | null;
+}
+
+// ---------- Question counter, reveal highlight, lobby greeting, final celebration ----------
+
+export const PROGRESS_KINDS = ["text", "bar", "candles"] as const;
+export type ProgressKind = (typeof PROGRESS_KINDS)[number];
+
+/** "candles": a row of candles (like a menorah) that light up as the game goes on. */
+export interface ProgressStyle {
+  kind: ProgressKind;
+  /** Number of candles ("candles" only). */
+  count: number;
+  /** A raised helper candle in the middle, lit from the start (like a shamash). */
+  helper: boolean;
+  /** Flame / filled-bar color. */
+  color: string;
+  /** Candle and holder color. */
+  baseColor: string;
+}
+
+export const REVEAL_KINDS = ["outline", "glow", "pulse", "flicker"] as const;
+export type RevealKind = (typeof REVEAL_KINDS)[number];
+
+export interface RevealStyle {
+  kind: RevealKind;
+  color: string;
+}
+
+export interface LobbyGreeting {
+  /** Shown above the join code; empty = none. */
+  message: string;
+  /** Picture shown beside the message. */
+  mediaId: string | null;
+}
+
+export interface Celebration {
+  /** Pictures that pour down once when the final results appear (mixed at random). */
+  mediaIds: string[];
+  /** How many fall in total. */
+  count: number;
+  size: number;
+  /** Seconds over which they are released. */
+  durationSec: number;
+  /** Fall speed in pixels per second. */
+  speed: number;
+}
+
+export const CELEBRATION_LIMITS = {
+  count: { min: 5, max: 300 },
+  size: { min: 8, max: 200 },
+  durationSec: { min: 1, max: 30 },
+  speed: { min: 20, max: 800 },
+  candles: { min: 2, max: 12 },
+  messageLength: 200,
+} as const;
+
+export const DEFAULT_PROGRESS: ProgressStyle = { kind: "text", count: 8, helper: true, color: "#fbbf24", baseColor: "#e2e8f0" };
+export const DEFAULT_REVEAL: RevealStyle = { kind: "outline", color: "#ffffff" };
+export const DEFAULT_CELEBRATION: Celebration = { mediaIds: [], count: 80, size: 48, durationSec: 6, speed: 220 };
+
+/** How many candles are lit after `questionIndex` (0-based) of `total` questions. */
+export function litCandles(count: number, questionIndex: number, total: number): number {
+  if (questionIndex < 0 || total <= 0) return 0;
+  return Math.min(count, Math.ceil((count * (questionIndex + 1)) / total));
 }
 
 // ---------- Background effects (projector only) ----------
 
-export const PATTERN_KINDS = ["stripes", "squares", "diamonds", "dots", "image"] as const;
+export const PATTERN_KINDS = ["stripes", "squares", "diamonds", "dots", "stars", "flames", "image"] as const;
 export type PatternKind = (typeof PATTERN_KINDS)[number];
 
 export const PATTERN_DIRECTIONS = ["up", "down", "left", "right", "up-left", "up-right", "down-left", "down-right"] as const;
@@ -90,18 +164,31 @@ export const BACKDROP_LIMITS = {
  * Drops background-effect pictures that are not (or no longer) among the quiz's own images.
  * A pattern left without its picture, or a falling layer left with none, is removed.
  */
-export function cleanThemeMedia<T extends Partial<Theme> | null | undefined>(theme: T, images: Set<string>): T {
-  const b = theme?.backdrop;
-  if (!theme || !b) return theme;
-  let pattern = b.pattern ?? null;
-  if (pattern?.kind === "image" && !(pattern.mediaId && images.has(pattern.mediaId))) pattern = null;
-  else if (pattern && pattern.kind !== "image") pattern = { ...pattern, mediaId: null };
-  let falling = b.falling ?? null;
-  if (falling) {
-    const ids = falling.mediaIds.filter((id) => images.has(id));
-    falling = ids.length ? { ...falling, mediaIds: ids } : null;
+export function cleanThemeMedia<T extends Partial<Theme> | null | undefined>(theme: T, images: Set<string>, fonts?: Set<string>): T {
+  if (!theme) return theme;
+  const out: Partial<Theme> = { ...theme };
+  const b = theme.backdrop;
+  if (b) {
+    let pattern = b.pattern ?? null;
+    if (pattern?.kind === "image" && !(pattern.mediaId && images.has(pattern.mediaId))) pattern = null;
+    else if (pattern && pattern.kind !== "image") pattern = { ...pattern, mediaId: null };
+    let falling = b.falling ?? null;
+    if (falling) {
+      const ids = falling.mediaIds.filter((id) => images.has(id));
+      falling = ids.length ? { ...falling, mediaIds: ids } : null;
+    }
+    out.backdrop = { pattern, falling };
   }
-  return { ...theme, backdrop: { pattern, falling } };
+  if (theme.lobby) {
+    const mediaId = theme.lobby.mediaId && images.has(theme.lobby.mediaId) ? theme.lobby.mediaId : null;
+    out.lobby = theme.lobby.message || mediaId ? { ...theme.lobby, mediaId } : null;
+  }
+  if (theme.celebration) {
+    const ids = theme.celebration.mediaIds.filter((id) => images.has(id));
+    out.celebration = ids.length ? { ...theme.celebration, mediaIds: ids } : null;
+  }
+  if (theme.fontMediaId !== undefined && fonts) out.fontMediaId = theme.fontMediaId && fonts.has(theme.fontMediaId) ? theme.fontMediaId : null;
+  return out as T;
 }
 
 export const DEFAULT_PATTERN: PatternLayer = {
@@ -123,13 +210,24 @@ export const DEFAULT_THEME: Theme = {
 /** A question-level theme overrides only the fields it sets. */
 export type ThemeOverride = Partial<Theme>;
 
+/** Theme fields that only the quiz-wide theme sets (lobby and final screens). */
+export const QUIZ_ONLY_THEME_KEYS: readonly (keyof Theme)[] = ["lobby", "celebration"];
+
 export function mergeTheme(base: Theme, override?: ThemeOverride | null): Theme {
   if (!override) return base;
   const out: Theme = { ...base };
   for (const [k, v] of Object.entries(override)) {
+    if (QUIZ_ONLY_THEME_KEYS.includes(k as keyof Theme)) continue;
     if (v !== undefined && v !== null && v !== "") (out as any)[k] = v;
   }
+  // The font is one choice: overriding the family drops the quiz's uploaded font unless the override sets its own.
+  if (override.fontFamily && override.fontMediaId === undefined) out.fontMediaId = null;
   return out;
+}
+
+/** CSS family name under which an uploaded font is registered (see the client's FontLoader). */
+export function uploadedFontFamily(mediaId: string): string {
+  return `aq-font-${mediaId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 }
 
 export function themeToCssVars(theme: Theme): Record<string, string> {
@@ -138,7 +236,8 @@ export function themeToCssVars(theme: Theme): Record<string, string> {
     "--aq-surface": theme.surface,
     "--aq-text": theme.text,
     "--aq-accent": theme.accent,
-    "--aq-font": theme.fontFamily,
+    "--aq-font": theme.fontMediaId ? `"${uploadedFontFamily(theme.fontMediaId)}", ${theme.fontFamily}` : theme.fontFamily,
+    "--aq-reveal": theme.reveal?.color ?? "#ffffff",
   };
   theme.optionColors.forEach((c, i) => (vars[`--aq-option-${i + 1}`] = c));
   return vars;
@@ -159,17 +258,21 @@ export interface OptionInput {
 
 // ---------- Question & answer media ----------
 
-export type MediaKind = "image" | "video" | "audio";
+export type MediaKind = "image" | "video" | "audio" | "font";
 
 /** Upload types accepted for each kind (SVG is excluded: it can carry scripts). */
 export const MEDIA_MIME: Record<MediaKind, readonly string[]> = {
   image: ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"],
   video: ["video/mp4", "video/webm", "video/ogg"],
   audio: ["audio/"], // any audio type (prefix)
+  font: ["font/woff2", "font/woff", "font/ttf", "font/otf"],
 };
 
+/** Font files by extension (browsers often send no useful type for them). */
+export const FONT_EXTENSIONS: Record<string, string> = { ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf" };
+
 export function mediaKindOf(mime: string): MediaKind | null {
-  for (const kind of ["image", "video", "audio"] as const) {
+  for (const kind of ["image", "video", "audio", "font"] as const) {
     if (MEDIA_MIME[kind].some((m) => (m.endsWith("/") ? mime.startsWith(m) : mime === m))) return kind;
   }
   return null;

@@ -23,7 +23,12 @@ import {
   PATTERN_DIRECTIONS,
   FALL_DIRECTIONS,
   BACKDROP_LIMITS as BL,
+  CELEBRATION_LIMITS as CL,
+  PROGRESS_KINDS,
+  REVEAL_KINDS,
+  FONT_EXTENSIONS,
   mediaKindOf,
+  QUIZ_ONLY_THEME_KEYS,
   type MediaInfo,
 } from "../../../shared/types";
 
@@ -51,6 +56,22 @@ const fallingSchema = z.object({
   opacity,
 });
 const backdropSchema = z.object({ pattern: patternSchema.nullable(), falling: fallingSchema.nullable() });
+const progressSchema = z.object({
+  kind: z.enum(PROGRESS_KINDS),
+  count: z.number().int().min(CL.candles.min).max(CL.candles.max),
+  helper: z.boolean(),
+  color,
+  baseColor: color,
+});
+const revealSchema = z.object({ kind: z.enum(REVEAL_KINDS), color });
+const lobbySchema = z.object({ message: z.string().max(CL.messageLength), mediaId: z.string().max(64).nullable() });
+const celebrationSchema = z.object({
+  mediaIds: z.array(z.string().max(64)).max(BL.maxFallingImages),
+  count: z.number().int().min(CL.count.min).max(CL.count.max),
+  size: z.number().min(CL.size.min).max(CL.size.max),
+  durationSec: z.number().min(CL.durationSec.min).max(CL.durationSec.max),
+  speed: z.number().min(CL.speed.min).max(CL.speed.max),
+});
 const themeSchema = z.object({
   background: color,
   surface: color,
@@ -58,7 +79,12 @@ const themeSchema = z.object({
   accent: color,
   fontFamily: z.string().max(200),
   optionColors: z.array(color).max(MAX_OPTIONS),
+  fontMediaId: z.string().max(64).nullable().optional(),
   backdrop: backdropSchema.nullable().optional(),
+  progress: progressSchema.nullable().optional(),
+  reveal: revealSchema.nullable().optional(),
+  lobby: lobbySchema.nullable().optional(),
+  celebration: celebrationSchema.nullable().optional(),
 });
 const transition = z.enum(TRANSITIONS);
 
@@ -133,6 +159,14 @@ function questionMusic(raw: unknown, ownMedia: Set<string>, endsGroup: boolean) 
   const keys = QUESTION_MUSIC_SCREENS.filter((k) => k !== "elimination" || endsGroup);
   const m = cleanMusic(raw, keys, ownMedia);
   return Object.keys(m).length ? m : undefined; // undefined = column stays NULL
+}
+
+/** A question's theme override: quiz-only fields dropped, media checked; null when nothing is left. */
+function questionTheme(theme: Record<string, unknown> | null | undefined, images: Set<string>, fonts: Set<string>) {
+  if (!theme) return null;
+  const rest = Object.fromEntries(Object.entries(theme).filter(([k]) => !(QUIZ_ONLY_THEME_KEYS as readonly string[]).includes(k)));
+  const cleaned = cleanThemeMedia(rest as any, images, fonts);
+  return cleaned && Object.keys(cleaned).length ? cleaned : null;
 }
 
 function toMediaInfo(m: { id: string; originalName: string; mimeType: string; size: number }): MediaInfo {
@@ -216,9 +250,13 @@ quizzesRouter.put(
     );
     const ownMedia = new Set([...kinds].filter(([, k]) => k === "audio").map(([id]) => id)); // music = audio only
     const quizMusic = cleanMusic(input.music, QUIZ_MUSIC_KEYS, ownMedia);
-    const questionMedia = (id: string | null | undefined) => (id && kinds.get(id) ? id : null);
+    const questionMedia = (id: string | null | undefined) => {
+      const k = id ? kinds.get(id) : undefined;
+      return k === "image" || k === "video" || k === "audio" ? id! : null;
+    };
     const optionMedia = (id: string | null | undefined) => (id && kinds.get(id) === "image" ? id : null);
     const ownImages = new Set([...kinds].filter(([, k]) => k === "image").map(([id]) => id));
+    const ownFonts = new Set([...kinds].filter(([, k]) => k === "font").map(([id]) => id));
     for (const [i, q] of input.questions.entries()) {
       if (q.options.some((o) => !o.text && !optionMedia(o.mediaId))) {
         return res.status(400).json({ error: `Question ${i + 1}: each answer needs text or a picture` });
@@ -234,7 +272,7 @@ quizzesRouter.put(
           description: input.description,
           isPublic: input.isPublic,
           mode: input.mode,
-          theme: cleanThemeMedia(input.theme, ownImages) as any,
+          theme: cleanThemeMedia(input.theme, ownImages, ownFonts) as any,
           transition: input.transition,
           music: quizMusic as any,
           shuffleQuestions: input.shuffleQuestions ?? false,
@@ -250,7 +288,7 @@ quizzesRouter.put(
             text: q.text,
             timeLimitSec: q.timeLimitSec,
             transition: q.transition,
-            theme: (cleanThemeMedia(q.theme, ownImages) ?? undefined) as any,
+            theme: (questionTheme(q.theme, ownImages, ownFonts) ?? undefined) as any,
             music: questionMusic(q.music, ownMedia, !!rule) as any,
             eliminationType: rule?.type ?? null,
             eliminationValue: rule?.value ?? null,
@@ -290,6 +328,12 @@ quizzesRouter.delete(
 
 // ---------- media (music, question and answer media) ----------
 
+/** The file's type; font files are recognized by extension, since browsers often send none for them. */
+function uploadMime(file: { mimetype: string; originalname: string }) {
+  const font = FONT_EXTENSIONS[path.extname(file.originalname).toLowerCase()];
+  return font ?? file.mimetype;
+}
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: config.uploadDir,
@@ -299,7 +343,7 @@ const upload = multer({
     },
   }),
   limits: { fileSize: config.maxUploadBytes, files: 1 },
-  fileFilter: (_req, file, cb) => cb(null, mediaKindOf(file.mimetype) !== null),
+  fileFilter: (_req, file, cb) => cb(null, mediaKindOf(uploadMime(file)) !== null),
 });
 
 quizzesRouter.post(
@@ -316,13 +360,13 @@ quizzesRouter.post(
           return res.status(400).json({ error: msg });
         }
         const file = req.file;
-        if (!file) return res.status(400).json({ error: "Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg) or an audio file" });
+        if (!file) return res.status(400).json({ error: "Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg), an audio file or a font (WOFF2, WOFF, TTF, OTF)" });
         const media = await prisma.mediaFile.create({
           data: {
             quizId: base.id,
             originalName: file.originalname.slice(0, 200),
             storedName: file.filename,
-            mimeType: file.mimetype,
+            mimeType: uploadMime(file),
             size: file.size,
           },
         });
@@ -343,14 +387,15 @@ quizzesRouter.delete(
     if (!media) return res.status(404).json({ error: "Media not found" });
     // Remove the track from every music slot that used it, then delete it
     // (questions and answers using it lose their media through the database's ON DELETE SET NULL).
-    const remaining = new Set(
-      (await prisma.mediaFile.findMany({ where: { quizId: base.id, NOT: { id: media.id } }, select: { id: true } })).map((m) => m.id),
-    );
+    const rest = await prisma.mediaFile.findMany({ where: { quizId: base.id, NOT: { id: media.id } }, select: { id: true, mimeType: true } });
+    const remaining = new Set(rest.map((m) => m.id));
+    const images = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "image").map((m) => m.id));
+    const fonts = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "font").map((m) => m.id));
     const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
     await prisma.$transaction([
       prisma.quiz.update({
         where: { id: base.id },
-        data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, remaining) as any },
+        data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, images, fonts) as any },
       }),
       ...questions
         .filter((q) => q.music || q.theme)
@@ -359,7 +404,7 @@ quizzesRouter.delete(
             where: { id: q.id },
             data: {
               music: (questionMusic(q.music, remaining, !!q.eliminationType) ?? Prisma.DbNull) as any,
-              theme: (q.theme ? cleanThemeMedia(q.theme as any, remaining) : Prisma.DbNull) as any,
+              theme: (questionTheme(q.theme as any, images, fonts) ?? Prisma.DbNull) as any,
             },
           }),
         ),

@@ -23,6 +23,23 @@ const safeColor = (c: string) => (/^#[0-9a-f]{3,8}$/i.test(c) ? c : "#ffffff");
 
 /** One seamless tile of the pattern, as an SVG data URL. */
 function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, color: string): string {
+  const flame = (cx: number, base: number, hgt: number, delay: number) => {
+    // Outer flame (translucent) with a curled tip, and a solid inner core: reads as fire, not a drop.
+    const w = hgt * 0.34;
+    const outer = `M${cx},${base} C${cx - w},${base} ${cx - w * 1.1},${base - hgt * 0.5} ${cx - w * 0.15},${base - hgt * 0.78} C${cx + w * 0.05},${base - hgt * 0.88} ${cx - w * 0.1},${base - hgt * 0.95} ${cx + w * 0.12},${base - hgt} C${cx + w * 1.05},${base - hgt * 0.6} ${cx + w},${base} ${cx},${base}Z`;
+    const cw = w * 0.5, ch = hgt * 0.55;
+    const core = `M${cx},${base - hgt * 0.04} C${cx - cw},${base - hgt * 0.04} ${cx - cw},${base - ch * 0.6} ${cx},${base - ch} C${cx + cw},${base - ch * 0.6} ${cx + cw},${base - hgt * 0.04} ${cx},${base - hgt * 0.04}Z`;
+    // SMIL keeps animating inside a background image, so each flame sways and flickers on its own.
+    const sway = `<animateTransform attributeName="transform" type="rotate" values="-5 ${cx} ${base};5 ${cx} ${base};-5 ${cx} ${base}" dur="${1.6 + delay}s" begin="-${delay}s" repeatCount="indefinite"/>`;
+    return `<g>${sway}<path d="${outer}" fill-opacity="0.55"><animate attributeName="fill-opacity" values="0.55;0.35;0.6;0.45;0.55" dur="${0.9 + delay}s" repeatCount="indefinite"/></path><path d="${core}"/></g>`;
+  };
+  const star = (cx: number, cy: number, r: number) => {
+    const tri = (rot: number) => [0, 1, 2].map((i) => {
+      const a = rot + (i * 2 * Math.PI) / 3;
+      return `${(cx + r * Math.sin(a)).toFixed(2)},${(cy - r * Math.cos(a)).toFixed(2)}`;
+    }).join(" ");
+    return `<polygon points="${tri(0)}" fill="none" stroke-width="${r * 0.14}" stroke-linejoin="round"/><polygon points="${tri(Math.PI)}" fill="none" stroke-width="${r * 0.14}" stroke-linejoin="round"/>`;
+  };
   const c = safeColor(color);
   const h = s / 2;
   const shapes: Record<typeof kind, string> = {
@@ -31,8 +48,10 @@ function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, co
     squares: `<rect width="${h}" height="${h}"/><rect x="${h}" y="${h}" width="${h}" height="${h}"/>`,
     diamonds: `<polygon points="${h},${s * 0.12} ${s * 0.88},${h} ${h},${s * 0.88} ${s * 0.12},${h}"/>`,
     dots: `<circle cx="${h}" cy="${h}" r="${s * 0.18}"/>`,
+    stars: star(s * 0.25, s * 0.27, s * 0.16) + star(s * 0.75, s * 0.77, s * 0.16),
+    flames: flame(s * 0.25, s * 0.45, s * 0.34, 0) + flame(s * 0.75, s * 0.95, s * 0.34, 0.5),
   };
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}"><g fill="${c}">${shapes[kind]}</g></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}"><g fill="${c}" stroke="${c}">${shapes[kind]}</g></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
@@ -98,7 +117,11 @@ interface Flake {
   spin: number;
 }
 
-function FallingLayerView({ layer }: { layer: FallingLayer }) {
+/**
+ * Pictures drifting across the canvas. Normally they keep coming (each one re-enters when it leaves);
+ * with `burst`, `burst.count` of them are released over `burst.durationSec` and fall through once.
+ */
+export function FallingLayerView({ layer, burst }: { layer: FallingLayer; burst?: { count: number; durationSec: number } }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const idsKey = layer.mediaIds.join(",");
   const images = useMemo(
@@ -142,7 +165,13 @@ function FallingLayerView({ layer }: { layer: FallingLayer }) {
         spin: (Math.random() - 0.5) * 1.2,
       };
     };
-    const flakes = Array.from({ length: layer.density }, () => spawn(true));
+    const flakes = burst
+      ? Array.from({ length: burst.count }, () => {
+          const f = spawn(false);
+          f.y -= Math.random() * f.speed * burst.durationSec; // staggered above the top: released over the duration
+          return f;
+        })
+      : Array.from({ length: layer.density }, () => spawn(true));
 
     let last = performance.now();
     let t = 0;
@@ -158,7 +187,7 @@ function FallingLayerView({ layer }: { layer: FallingLayer }) {
         if (!still) {
           f.y += (down ? 1 : -1) * f.speed * dt;
           f.rot += f.spin * dt;
-          if (down ? f.y - f.size > height : f.y + f.size < 0) flakes[i] = spawn(false);
+          if (!burst && (down ? f.y - f.size > height : f.y + f.size < 0)) flakes[i] = spawn(false);
         }
         const img = images[f.img];
         if (!img.complete || !img.naturalWidth) continue;
@@ -170,7 +199,9 @@ function FallingLayerView({ layer }: { layer: FallingLayer }) {
         ctx.drawImage(img, -f.size / 2, -h / 2, f.size, h);
         ctx.restore();
       }
-      if (!still) raf = requestAnimationFrame(frame);
+      const done = burst && flakes.every((f) => (down ? f.y - f.size > height : f.y + f.size < 0));
+      if (done) ctx.clearRect(0, 0, width, height);
+      else if (!still) raf = requestAnimationFrame(frame);
     };
     if (still) images.forEach((img) => img.addEventListener("load", () => frame(performance.now()), { once: true }));
     raf = requestAnimationFrame(frame);
@@ -178,7 +209,7 @@ function FallingLayerView({ layer }: { layer: FallingLayer }) {
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [images, layer.size, layer.speed, layer.direction, layer.density, layer.opacity]);
+  }, [images, layer.size, layer.speed, layer.direction, layer.density, layer.opacity, burst?.count, burst?.durationSec]);
 
   return <canvas ref={canvasRef} className="aq-falling" />;
 }

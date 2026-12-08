@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { TopBar } from "./Home";
 import Backdrop from "../components/Backdrop";
+import { ProgressCounter, useUploadedFont } from "../components/ThemeExtras";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { api, editLink, hostLink, keyFromHash, saveMyQuiz, forgetMyQuiz, themeStyle, OPTION_LETTERS } from "../lib";
@@ -16,6 +17,7 @@ import {
   describeRule,
   mergeTheme,
   cleanThemeMedia,
+  uploadedFontFamily,
   mediaKindOf,
   PATTERN_KINDS,
   PATTERN_DIRECTIONS,
@@ -27,6 +29,18 @@ import {
   type PatternDirection,
   type PatternLayer,
   type FallingLayer,
+  PROGRESS_KINDS,
+  REVEAL_KINDS,
+  CELEBRATION_LIMITS,
+  DEFAULT_PROGRESS,
+  DEFAULT_REVEAL,
+  DEFAULT_CELEBRATION,
+  type ProgressKind,
+  type ProgressStyle,
+  type RevealKind,
+  type RevealStyle,
+  type Celebration,
+  type LobbyGreeting,
   MEDIA_MIME,
   type MediaKind,
   type EliminationRule,
@@ -204,16 +218,17 @@ export default function Editor() {
                 // The server already removed a deleted track from saved slots; mirror that in the draft.
                 const ids = new Set(m.map((x) => x.id));
                 const images = new Set(m.filter((x) => mediaKindOf(x.mimeType) === "image").map((x) => x.id));
+                const fonts = new Set(m.filter((x) => mediaKindOf(x.mimeType) === "font").map((x) => x.id));
                 setDraft((d) => d && {
                   ...d,
-                  theme: cleanThemeMedia(d.theme, images),
+                  theme: cleanThemeMedia(d.theme, images, fonts),
                   music: scrubMusic(d.music, ids),
                   questions: d.questions.map((q) => {
                     const qm = q.music && scrubMusic(q.music, ids);
                     return {
                       ...q,
                       music: qm && Object.keys(qm).length ? qm : null,
-                      theme: cleanThemeMedia(q.theme, images),
+                      theme: cleanThemeMedia(q.theme, images, fonts),
                       mediaId: q.mediaId && ids.has(q.mediaId) ? q.mediaId : null,
                       options: q.options.map((o) => ({ ...o, mediaId: o.mediaId && ids.has(o.mediaId) ? o.mediaId : null })),
                     };
@@ -345,21 +360,20 @@ function QuizSettings(props: {
           }}
           onChange={(theme) => update({ theme: theme as Theme })}
         />
-        <div className="preview-frame">
-          <div className="stage" style={{ ...themeStyle(draft.theme), zoom: 0.5, height: "200%" }}>
-            <Backdrop backdrop={draft.theme.backdrop} />
-            <div className="stage-body" style={{ paddingTop: 32 }}>
-              <QuestionStage
-                text="Theme preview"
-                options={[0, 1, 2, 3].map((i) => ({ text: `Option ${OPTION_LETTERS[i]}`, isCorrect: i === 0, mediaId: null, pinned: false, mediaUrl: null }))}
-                secondsLeft={20}
-                media={null}
-              />
-            </div>
-          </div>
-        </div>
+        <ThemePreview theme={draft.theme} />
         <div><button onClick={() => update({ theme: DEFAULT_THEME })}>Reset to default theme</button></div>
       </div>
+
+      <ScreensCard
+        theme={draft.theme}
+        media={media}
+        onUpload={async (file) => {
+          const m = await api.uploadMedia(props.quizId, props.editKey, file);
+          props.onMedia([...media, m]);
+          return m;
+        }}
+        onChange={(patch) => update({ theme: { ...draft.theme, ...patch } })}
+      />
 
       <MediaManager {...props} />
 
@@ -437,8 +451,8 @@ function MediaManager({ quizId, editKey, media, onMedia }: { quizId: string; edi
     <div className="card stack">
       <h3>Media library</h3>
       <p className="muted" style={{ margin: 0 }}>
-        Upload music, pictures, videos and sound clips here. Music is picked for the screens below; pictures and clips are
-        picked on each question and answer.
+        Upload music, pictures, videos, sound clips and fonts here. Music is picked for the screens below; pictures and clips are
+        picked on each question and answer; fonts appear in the theme's font menu.
       </p>
       {media.map((m) => (
         <div key={m.id} className="row">
@@ -465,10 +479,11 @@ function MediaManager({ quizId, editKey, media, onMedia }: { quizId: string; edi
   );
 }
 
-const KIND_ICON: Record<MediaKind, string> = { image: "🖼️", video: "🎬", audio: "🎵" };
+const KIND_ICON: Record<MediaKind, string> = { image: "🖼️", video: "🎬", audio: "🎵", font: "🔤" };
+const FONT_ACCEPT = ".woff2,.woff,.ttf,.otf";
 
 const ACCEPT = {
-  all: [...MEDIA_MIME.image, ...MEDIA_MIME.video, "audio/*"].join(","),
+  all: [...MEDIA_MIME.image, ...MEDIA_MIME.video, "audio/*", FONT_ACCEPT].join(","),
   question: [...MEDIA_MIME.image, ...MEDIA_MIME.video, "audio/*"].join(","),
   image: MEDIA_MIME.image.join(","),
 };
@@ -477,7 +492,13 @@ function MediaThumb({ m }: { m: MediaInfo }) {
   const kind = mediaKindOf(m.mimeType);
   if (kind === "image") return <img src={m.url} alt="" className="media-thumb" />;
   if (kind === "video") return <video src={m.url} controls preload="metadata" className="media-thumb" />;
+  if (kind === "font") return <FontSample m={m} />;
   return <audio src={m.url} controls preload="none" style={{ height: 32 }} />;
+}
+
+function FontSample({ m }: { m: MediaInfo }) {
+  useUploadedFont(m.id);
+  return <span className="font-sample" style={{ fontFamily: `"${uploadedFontFamily(m.id)}", sans-serif` }}>Aa אב 123</span>;
 }
 
 /** Pick from the library (filtered to `kinds`) or upload a new file straight away. */
@@ -607,7 +628,8 @@ function ThemeFields({ theme, base, media, onUpload, onChange }: {
   const value = (k: keyof Theme) => (theme[k] ?? base?.[k]) as any;
   const set = (k: keyof Theme, v: any) => onChange({ ...theme, [k]: v });
   const unset = (k: keyof Theme) => {
-    const { [k]: _, ...rest } = theme;
+    const { [k]: _, ...rest } = theme as ThemeOverride;
+    if (k === "fontFamily") delete (rest as ThemeOverride).fontMediaId; // the font is one choice
     onChange(rest);
   };
   const OverrideToggle = ({ k }: { k: keyof Theme }) =>
@@ -616,11 +638,18 @@ function ThemeFields({ theme, base, media, onUpload, onChange }: {
         type="checkbox"
         title="Override the quiz default"
         checked={theme[k] !== undefined}
-        onChange={(e) => (e.target.checked ? set(k, value(k)) : unset(k))}
+        onChange={(e) => {
+          if (!e.target.checked) return unset(k);
+          // The font is one choice: start the override from the quiz's family and uploaded font together.
+          if (k === "fontFamily") return onChange({ ...theme, fontFamily: value("fontFamily"), fontMediaId: value("fontMediaId") ?? null });
+          set(k, value(k));
+        }}
       />
     ) : null;
 
   const optionColors: string[] = value("optionColors");
+  const fonts = media.filter((m) => mediaKindOf(m.mimeType) === "font");
+  useUploadedFont(value("fontMediaId"));
 
   return (
     <div className="stack">
@@ -637,7 +666,17 @@ function ThemeFields({ theme, base, media, onUpload, onChange }: {
           <span className="row" style={{ gap: 6 }}>
             <OverrideToggle k="fontFamily" /> Font
           </span>
-          <select value={value("fontFamily")} disabled={isOverride && theme.fontFamily === undefined} onChange={(e) => set("fontFamily", e.target.value)}>
+          <select
+            value={value("fontMediaId") ? `media:${value("fontMediaId")}` : value("fontFamily")}
+            disabled={isOverride && theme.fontFamily === undefined}
+            onChange={(e) => {
+              const v = e.target.value;
+              // An uploaded font keeps the current built-in family as its fallback.
+              if (v.startsWith("media:")) onChange({ ...theme, fontMediaId: v.slice(6), fontFamily: value("fontFamily") });
+              else onChange({ ...theme, fontMediaId: null, fontFamily: v });
+            }}
+          >
+            {fonts.map((m) => <option key={m.id} value={`media:${m.id}`}>🔤 {m.originalName.replace(/\.[^.]+$/, "")}</option>)}
             <option value="system-ui, sans-serif">System</option>
             <option value="Georgia, serif">Serif</option>
             <option value="'Trebuchet MS', sans-serif">Rounded</option>
@@ -667,6 +706,26 @@ function ThemeFields({ theme, base, media, onUpload, onChange }: {
       </div>
       <div className="stack backdrop-fields">
         <span className="row" style={{ gap: 6 }}>
+          <OverrideToggle k="progress" /> <strong>Question counter</strong>
+        </span>
+        {isOverride && theme.progress === undefined ? (
+          <span className="muted">Uses the quiz's question counter.</span>
+        ) : (
+          <ProgressFields value={value("progress") ?? DEFAULT_PROGRESS} onChange={(p) => set("progress", p)} />
+        )}
+      </div>
+      <div className="stack backdrop-fields">
+        <span className="row" style={{ gap: 6 }}>
+          <OverrideToggle k="reveal" /> <strong>Correct answer highlight</strong>
+        </span>
+        {isOverride && theme.reveal === undefined ? (
+          <span className="muted">Uses the quiz's highlight.</span>
+        ) : (
+          <RevealFields value={value("reveal") ?? DEFAULT_REVEAL} onChange={(r) => set("reveal", r)} />
+        )}
+      </div>
+      <div className="stack backdrop-fields">
+        <span className="row" style={{ gap: 6 }}>
           <OverrideToggle k="backdrop" /> <strong>Background effects</strong>
           <span className="muted">— shown on the projector only</span>
         </span>
@@ -693,6 +752,8 @@ const PATTERN_LABELS: Record<PatternKind, string> = {
   squares: "Checkered squares",
   diamonds: "Diamonds",
   dots: "Dots",
+  stars: "Six-pointed stars",
+  flames: "Flickering flames",
   image: "My picture, repeated",
 };
 
@@ -712,6 +773,65 @@ function Slider({ label, value, min, max, step = 1, unit, onChange }: {
   );
 }
 
+/** Tick up to BACKDROP_LIMITS.maxFallingImages pictures from the library, or upload one (ticked straight away). */
+function PicturePicks({ ids, media, onUpload, onChange }: {
+  ids: string[];
+  media: MediaInfo[];
+  onUpload: (file: File) => Promise<MediaInfo>;
+  onChange: (ids: string[]) => void;
+}) {
+  const max = BACKDROP_LIMITS.maxFallingImages;
+  const images = media.filter((m) => mediaKindOf(m.mimeType) === "image");
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <>
+      <div className="row falling-pics">
+        {images.map((m) => {
+          const on = ids.includes(m.id);
+          return (
+            <label key={m.id} className={`falling-pic ${on ? "on" : ""}`} title={m.originalName}>
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={!on && ids.length >= max}
+                onChange={() => onChange(on ? ids.filter((x) => x !== m.id) : [...ids, m.id])}
+              />
+              <img src={m.url} alt={m.originalName} />
+            </label>
+          );
+        })}
+        <button type="button" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Uploading…" : "⬆ Upload picture"}</button>
+        <input
+          ref={input}
+          type="file"
+          accept={ACCEPT.image}
+          hidden
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setBusy(true);
+            setError("");
+            try {
+              const m = await onUpload(file);
+              if (mediaKindOf(m.mimeType) !== "image") setError("Only pictures can be used here; the file was added to the library.");
+              else if (ids.length < max) onChange([...ids, m.id]);
+            } catch (err: any) {
+              setError(err.message);
+            } finally {
+              setBusy(false);
+              e.target.value = "";
+            }
+          }}
+        />
+      </div>
+      {error && <div className="error">{error}</div>}
+      {ids.length === 0 && <span className="muted">Tick at least one picture (PNGs with a transparent background look best).</span>}
+    </>
+  );
+}
+
 function BackdropFields({ value, accent, media, onUpload, onChange }: {
   value: BackdropConfig;
   accent: string;
@@ -720,15 +840,10 @@ function BackdropFields({ value, accent, media, onUpload, onChange }: {
   onChange: (b: BackdropConfig) => void;
 }) {
   const L = BACKDROP_LIMITS;
-  const images = media.filter((m) => mediaKindOf(m.mimeType) === "image");
   const p = value.pattern;
   const f = value.falling;
   const setP = (patch: Partial<PatternLayer>) => p && onChange({ ...value, pattern: { ...p, ...patch } });
   const setF = (patch: Partial<FallingLayer>) => f && onChange({ ...value, falling: { ...f, ...patch } });
-  const fallUpload = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
   return (
     <div className="stack">
       {/* ---- pattern layer ---- */}
@@ -780,48 +895,7 @@ function BackdropFields({ value, accent, media, onUpload, onChange }: {
       </label>
       {f && (
         <>
-          <div className="row falling-pics">
-            {images.map((m) => {
-              const on = f.mediaIds.includes(m.id);
-              const full = !on && f.mediaIds.length >= L.maxFallingImages;
-              return (
-                <label key={m.id} className={`falling-pic ${on ? "on" : ""}`} title={m.originalName}>
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    disabled={full}
-                    onChange={() => setF({ mediaIds: on ? f.mediaIds.filter((x) => x !== m.id) : [...f.mediaIds, m.id] })}
-                  />
-                  <img src={m.url} alt={m.originalName} />
-                </label>
-              );
-            })}
-            <button type="button" disabled={busy} onClick={() => fallUpload.current?.click()}>{busy ? "Uploading…" : "⬆ Upload picture"}</button>
-            <input
-              ref={fallUpload}
-              type="file"
-              accept={ACCEPT.image}
-              hidden
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                setBusy(true);
-                setError("");
-                try {
-                  const m = await onUpload(file);
-                  if (mediaKindOf(m.mimeType) !== "image") setError("Only pictures can fall; the file was added to the library.");
-                  else if (f.mediaIds.length < L.maxFallingImages) setF({ mediaIds: [...f.mediaIds, m.id] });
-                } catch (err: any) {
-                  setError(err.message);
-                } finally {
-                  setBusy(false);
-                  e.target.value = "";
-                }
-              }}
-            />
-          </div>
-          {error && <div className="error">{error}</div>}
-          {f.mediaIds.length === 0 && <span className="muted">Tick at least one picture (PNGs with a transparent background look best).</span>}
+          <PicturePicks ids={f.mediaIds} media={media} onUpload={onUpload} onChange={(mediaIds) => setF({ mediaIds })} />
           <div className="backdrop-grid">
             <Slider label="Size" value={f.size} min={L.fallSize.min} max={L.fallSize.max} unit=" px" onChange={(size) => setF({ size })} />
             <Slider label="Speed" value={f.speed} min={L.fallSpeed.min} max={L.fallSpeed.max} unit=" px/s" onChange={(speed) => setF({ speed })} />
@@ -834,6 +908,144 @@ function BackdropFields({ value, accent, media, onUpload, onChange }: {
                 <option value="up">↑ Rise up</option>
               </select>
             </label>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ======================= counter, highlight, lobby & final =======================
+
+const PROGRESS_LABELS: Record<ProgressKind, string> = { text: "Text (Question 3 / 20)", bar: "Progress bar", candles: "Candles lighting up" };
+const REVEAL_LABELS: Record<RevealKind, string> = { outline: "Outline", glow: "Soft glow", pulse: "Pulsing glow", flicker: "Candle-like flicker" };
+
+function ProgressFields({ value, onChange }: { value: ProgressStyle; onChange: (p: ProgressStyle) => void }) {
+  const L = CELEBRATION_LIMITS.candles;
+  return (
+    <div className="backdrop-grid">
+      <label className="field">
+        Style
+        <select value={value.kind} onChange={(e) => onChange({ ...value, kind: e.target.value as ProgressKind })}>
+          {PROGRESS_KINDS.map((k) => <option key={k} value={k}>{PROGRESS_LABELS[k]}</option>)}
+        </select>
+      </label>
+      {value.kind === "candles" && (
+        <>
+          <Slider label="Candles" value={value.count} min={L.min} max={L.max} unit="" onChange={(count) => onChange({ ...value, count })} />
+          <label className="row" style={{ gap: 6, alignSelf: "center" }}>
+            <input type="checkbox" checked={value.helper} onChange={(e) => onChange({ ...value, helper: e.target.checked })} />
+            Raised helper candle, always lit
+          </label>
+        </>
+      )}
+      {value.kind !== "text" && (
+        <>
+          <label className="field">
+            {value.kind === "candles" ? "Flame color" : "Fill color"}
+            <input type="color" value={value.color} onChange={(e) => onChange({ ...value, color: e.target.value })} />
+          </label>
+          <label className="field">
+            {value.kind === "candles" ? "Candle color" : "Track color"}
+            <input type="color" value={value.baseColor} onChange={(e) => onChange({ ...value, baseColor: e.target.value })} />
+          </label>
+        </>
+      )}
+      {value.kind === "candles" && (
+        <span className="muted" style={{ gridColumn: "1 / -1" }}>Candles light from the right, spread evenly over the questions; the last question lights them all.</span>
+      )}
+    </div>
+  );
+}
+
+function RevealFields({ value, onChange }: { value: RevealStyle; onChange: (r: RevealStyle) => void }) {
+  return (
+    <div className="backdrop-grid">
+      <label className="field">
+        Style
+        <select value={value.kind} onChange={(e) => onChange({ ...value, kind: e.target.value as RevealKind })}>
+          {REVEAL_KINDS.map((k) => <option key={k} value={k}>{REVEAL_LABELS[k]}</option>)}
+        </select>
+      </label>
+      <label className="field">
+        Color
+        <input type="color" value={value.color} onChange={(e) => onChange({ ...value, color: e.target.value })} />
+      </label>
+    </div>
+  );
+}
+
+/** A half-size projector preview of a theme: top bar counter, background effects and the reveal highlight. */
+function ThemePreview({ theme }: { theme: Theme }) {
+  const [reveal, setReveal] = useState(true);
+  useUploadedFont(theme.fontMediaId);
+  return (
+    <div className="stack">
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} /> Preview the answer reveal
+      </label>
+      <div className="preview-frame">
+        <div className={`stage reveal-${theme.reveal?.kind ?? "outline"}`} style={{ ...themeStyle(theme), zoom: 0.5, height: "200%" }}>
+          <Backdrop backdrop={theme.backdrop} />
+          <div className="stage-bar">
+            <span className="pill">Theme preview</span>
+            <ProgressCounter style={theme.progress} index={4} total={10} />
+          </div>
+          <div className="stage-body">
+            <QuestionStage
+              text="Which of these is correct?"
+              options={[0, 1, 2, 3].map((i) => ({ text: `Option ${OPTION_LETTERS[i]}`, isCorrect: i === 0, mediaUrl: null }))}
+              secondsLeft={reveal ? null : 20}
+              reveal={reveal ? { counts: [7, 2, 1, 0] } : null}
+              media={null}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Quiz-wide extras for the lobby and final screens. */
+function ScreensCard({ theme, media, onUpload, onChange }: {
+  theme: Theme;
+  media: MediaInfo[];
+  onUpload: (file: File) => Promise<MediaInfo>;
+  onChange: (patch: Partial<Theme>) => void;
+}) {
+  const lobby: LobbyGreeting = theme.lobby ?? { message: "", mediaId: null };
+  const setLobby = (patch: Partial<LobbyGreeting>) => {
+    const next = { ...lobby, ...patch };
+    onChange({ lobby: next.message || next.mediaId ? next : null });
+  };
+  const c = theme.celebration;
+  const L = CELEBRATION_LIMITS;
+  const setC = (patch: Partial<Celebration>) => c && onChange({ celebration: { ...c, ...patch } });
+  return (
+    <div className="card stack">
+      <h3>Lobby and final screen</h3>
+      <div className="row">
+        <label className="field" style={{ flex: 2 }}>
+          Lobby greeting <span className="muted">— shown above the join code</span>
+          <input type="text" maxLength={L.messageLength} placeholder="e.g. Welcome!" value={lobby.message} onChange={(e) => setLobby({ message: e.target.value })} />
+        </label>
+        <label className="field">
+          Picture beside it
+          <MediaPicker value={lobby.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel="No picture" onChange={(mediaId) => setLobby({ mediaId })} onUpload={onUpload} />
+        </label>
+      </div>
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={!!c} onChange={(e) => onChange({ celebration: e.target.checked ? { ...DEFAULT_CELEBRATION } : null })} />
+        <strong>Final results celebration</strong> <span className="muted">— pictures pour down once when the podium appears</span>
+      </label>
+      {c && (
+        <>
+          <PicturePicks ids={c.mediaIds} media={media} onUpload={onUpload} onChange={(mediaIds) => setC({ mediaIds })} />
+          <div className="backdrop-grid">
+            <Slider label="How many" value={c.count} min={L.count.min} max={L.count.max} unit="" onChange={(count) => setC({ count })} />
+            <Slider label="Size" value={c.size} min={L.size.min} max={L.size.max} unit=" px" onChange={(size) => setC({ size })} />
+            <Slider label="Speed" value={c.speed} min={L.speed.min} max={L.speed.max} unit=" px/s" onChange={(speed) => setC({ speed })} />
+            <Slider label="Released over" value={c.durationSec} min={L.durationSec.min} max={L.durationSec.max} unit=" s" onChange={(durationSec) => setC({ durationSec })} />
           </div>
         </>
       )}

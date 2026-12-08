@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import Backdrop from "../components/Backdrop";
+import { Celebration, ProgressCounter, useUploadedFont } from "../components/ThemeExtras";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
@@ -110,6 +111,7 @@ function HostStage({
   const [clipPlaying, setClipPlaying] = useState(false);
   const onClipPlaying = useCallback((p: boolean) => setClipPlaying(p), []);
   const awaitingMedia = state.phase === "question" && !!state.question?.awaitingMedia;
+  useUploadedFont(theme.fontMediaId);
 
   const nextLabel: Record<HostState["phase"], string> = {
     lobby: "Start", // no hint on the projector that hidden teams exist
@@ -137,12 +139,13 @@ function HostStage({
   }, [state.phase, onNext, teamsOpen]);
 
   return (
-    <div className="stage" style={themeStyle(theme)}>
+    <div className={`stage reveal-${theme.reveal?.kind ?? "outline"}`} style={themeStyle(theme)}>
       <Backdrop backdrop={theme.backdrop} />
+      {state.phase === "final" && <Celebration config={state.quizTheme.celebration} />}
       <div className="stage-bar">
         <span className="pill">{state.quizTitle}</span>
         {state.questionIndex >= 0 && state.phase !== "final" && (
-          <span className="pill">Question {state.questionIndex + 1} / {state.totalQuestions}</span>
+          <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} />
         )}
         {royale && <span className="pill">⚔ Battle Royale{state.phase !== "lobby" ? ` · ${royale.aliveCount} left` : ""}</span>}
         <div className="spacer" />
@@ -212,8 +215,15 @@ function HostStage({
 }
 
 function Lobby({ state, joinUrl, qrUrl }: { state: HostState; joinUrl: string; qrUrl: string }) {
+  const greeting = state.quizTheme.lobby;
   return (
     <>
+      {greeting && (greeting.message || greeting.mediaId) && (
+        <div className="lobby-greeting">
+          {greeting.mediaId && <img src={`/media/${greeting.mediaId}`} alt="" />}
+          {greeting.message && <span>{greeting.message}</span>}
+        </div>
+      )}
       <div className="join-banner with-qr">
         <JoinQr url={qrUrl} size={220} />
         <div>

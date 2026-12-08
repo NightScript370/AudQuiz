@@ -317,3 +317,45 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
 .falling-pic.on { border-color: var(--brand); }
 .falling-pic input { position: absolute; top: 2px; left: 2px; margin: 0; }
 .falling-pic img { width: 44px; height: 44px; object-fit: contain; }
+
+/* ---------- question counter styles ---------- */
+.progress-bar-pill, .progress-candles-pill { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; padding-top: 2px !important; padding-bottom: 2px !important; }
+.progress-track { display: inline-block; width: 140px; height: 10px; border-radius: 999px; overflow: hidden; }
+.progress-fill { display: block; height: 100%; border-radius: 999px; transition: width 0.8s ease; }
+.candles { display: block; overflow: visible; }
+.candle-flame { animation: candle-flicker 1.1s ease-in-out infinite alternate; filter: drop-shadow(0 0 3px currentColor); }
+@keyframes candle-flicker {
+  0% { transform: scale(1, 1) rotate(-3deg); opacity: 1; }
+  50% { transform: scale(0.92, 1.08) rotate(2deg); opacity: 0.85; }
+  100% { transform: scale(1.04, 0.95) rotate(-1deg); opacity: 1; }
+}
+
+/* ---------- reveal highlight styles (correct answer) ---------- */
+.stage.reveal-glow .answer.correct { outline: 4px solid var(--aq-reveal); box-shadow: 0 0 28px 6px var(--aq-reveal); }
+.stage.reveal-pulse .answer.correct { outline: 5px solid var(--aq-reveal); animation: reveal-pulse 1.2s ease-in-out infinite; }
+.stage.reveal-flicker .answer.correct { outline: 4px solid var(--aq-reveal); animation: reveal-flicker 1.6s linear infinite; }
+.stage.reveal-outline .answer.correct { outline-color: var(--aq-reveal); }
+@keyframes reveal-pulse {
+  0%, 100% { transform: scale(1.02); box-shadow: 0 0 10px 2px var(--aq-reveal); }
+  50% { transform: scale(1.045); box-shadow: 0 0 34px 10px var(--aq-reveal); }
+}
+/* An uneven candle-like glow. */
+@keyframes reveal-flicker {
+  0% { box-shadow: 0 0 22px 5px var(--aq-reveal); }
+  13% { box-shadow: 0 0 30px 9px var(--aq-reveal); }
+  21% { box-shadow: 0 0 18px 4px var(--aq-reveal); }
+  38% { box-shadow: 0 0 34px 10px var(--aq-reveal); }
+  52% { box-shadow: 0 0 24px 6px var(--aq-reveal); }
+  71% { box-shadow: 0 0 32px 8px var(--aq-reveal); }
+  86% { box-shadow: 0 0 20px 5px var(--aq-reveal); }
+  100% { box-shadow: 0 0 22px 5px var(--aq-reveal); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .candle-flame, .stage.reveal-pulse .answer.correct, .stage.reveal-flicker .answer.correct { animation: none; }
+}
+
+/* ---------- lobby greeting and final celebration ---------- */
+.lobby-greeting { display: flex; align-items: center; justify-content: center; gap: 20px; font-size: clamp(1.6rem, 4vw, 3.2rem); font-weight: 800; color: var(--aq-accent); text-align: center; }
+.lobby-greeting img { max-height: 120px; max-width: 30vw; object-fit: contain; }
+.aq-backdrop.aq-celebration { z-index: 5; }
+.font-sample { font-size: 1.3rem; padding: 0 8px; }
