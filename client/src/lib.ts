@@ -101,10 +101,33 @@ export const api = {
 let socket: Socket | null = null;
 export function getSocket(): Socket {
   if (!socket) {
-    socket = io({ transports: ["websocket", "polling"] });
+    // Phones drop connections while asleep or idle: retry quickly rather than backing off for seconds.
+    socket = io({ transports: ["websocket", "polling"], reconnectionDelay: 250, reconnectionDelayMax: 2000 });
     socket.on("connect", syncClock);
+    for (const ev of ["visibilitychange", "pageshow", "focus", "online"]) {
+      (ev === "visibilitychange" ? document : window).addEventListener(ev, checkConnection);
+    }
   }
   return socket;
+}
+
+/**
+ * When the page comes back into view (phone unlocked, tab switched back), make sure the connection is
+ * really alive: a socket can look connected while the browser had frozen or dropped it. A dead one is
+ * replaced at once, and reconnecting re-sends the current game state (Play.tsx resumes on "connect").
+ */
+let checking = false;
+function checkConnection() {
+  if (!socket || document.visibilityState !== "visible" || checking) return;
+  if (!socket.connected) {
+    socket.connect();
+    return;
+  }
+  checking = true;
+  socket.timeout(1500).emit("time", (err: unknown) => {
+    checking = false;
+    if (err && socket) socket.disconnect().connect();
+  });
 }
 
 // ---------- clock sync ----------

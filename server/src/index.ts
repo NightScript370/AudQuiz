@@ -30,7 +30,9 @@ const onError: ErrorRequestHandler = (err, _req, res, _next) => {
 app.use(onError);
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: false } });
+// Shorter heartbeats than the default (25 s + 20 s) so a phone whose connection silently died is noticed,
+// and reconnects, within about 15 s instead of about 45 s.
+const io = new Server(server, { cors: { origin: false }, pingInterval: 10_000, pingTimeout: 5_000 });
 attachSocketHandlers(io);
 
 server.listen(config.port, () => {
