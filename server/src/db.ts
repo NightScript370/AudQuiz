@@ -14,7 +14,10 @@ import {
   type EliminationType,
   type MusicSlot,
   mediaKindOf,
+  cleanThemeMedia,
 } from "../../shared/types";
+
+export { cleanThemeMedia };
 
 export const prisma = new PrismaClient();
 

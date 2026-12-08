@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import Backdrop from "../components/Backdrop";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
@@ -137,6 +138,7 @@ function HostStage({
 
   return (
     <div className="stage" style={themeStyle(theme)}>
+      <Backdrop backdrop={theme.backdrop} />
       <div className="stage-bar">
         <span className="pill">{state.quizTitle}</span>
         {state.questionIndex >= 0 && state.phase !== "final" && (

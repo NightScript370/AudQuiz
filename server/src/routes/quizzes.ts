@@ -5,7 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import multer from "multer";
 import { Prisma } from "@prisma/client";
-import { prisma, quizInclude, toQuizFull, toSummary, newSecret, keyMatches, mediaUrl, cleanMusic, QUIZ_MUSIC_KEYS } from "../db";
+import { prisma, quizInclude, toQuizFull, toSummary, newSecret, keyMatches, mediaUrl, cleanMusic, cleanThemeMedia, QUIZ_MUSIC_KEYS } from "../db";
 import { config } from "../config";
 import {
   DEFAULT_THEME,
@@ -19,6 +19,10 @@ import {
   ELIMINATION_LIMITS,
   QUESTION_MUSIC_SCREENS,
   TIMER_STARTS,
+  PATTERN_KINDS,
+  PATTERN_DIRECTIONS,
+  FALL_DIRECTIONS,
+  BACKDROP_LIMITS as BL,
   mediaKindOf,
   type MediaInfo,
 } from "../../../shared/types";
@@ -28,6 +32,25 @@ export const quizzesRouter = Router();
 // ---------- validation ----------
 
 const color = z.string().max(64);
+const opacity = z.number().min(0).max(1);
+const patternSchema = z.object({
+  kind: z.enum(PATTERN_KINDS),
+  mediaId: z.string().max(64).nullable(),
+  size: z.number().min(BL.patternSize.min).max(BL.patternSize.max),
+  speed: z.number().min(BL.patternSpeed.min).max(BL.patternSpeed.max),
+  direction: z.enum(PATTERN_DIRECTIONS),
+  color,
+  opacity,
+});
+const fallingSchema = z.object({
+  mediaIds: z.array(z.string().max(64)).max(BL.maxFallingImages),
+  size: z.number().min(BL.fallSize.min).max(BL.fallSize.max),
+  speed: z.number().min(BL.fallSpeed.min).max(BL.fallSpeed.max),
+  direction: z.enum(FALL_DIRECTIONS),
+  density: z.number().int().min(BL.density.min).max(BL.density.max),
+  opacity,
+});
+const backdropSchema = z.object({ pattern: patternSchema.nullable(), falling: fallingSchema.nullable() });
 const themeSchema = z.object({
   background: color,
   surface: color,
@@ -35,6 +58,7 @@ const themeSchema = z.object({
   accent: color,
   fontFamily: z.string().max(200),
   optionColors: z.array(color).max(MAX_OPTIONS),
+  backdrop: backdropSchema.nullable().optional(),
 });
 const transition = z.enum(TRANSITIONS);
 
@@ -194,6 +218,7 @@ quizzesRouter.put(
     const quizMusic = cleanMusic(input.music, QUIZ_MUSIC_KEYS, ownMedia);
     const questionMedia = (id: string | null | undefined) => (id && kinds.get(id) ? id : null);
     const optionMedia = (id: string | null | undefined) => (id && kinds.get(id) === "image" ? id : null);
+    const ownImages = new Set([...kinds].filter(([, k]) => k === "image").map(([id]) => id));
     for (const [i, q] of input.questions.entries()) {
       if (q.options.some((o) => !o.text && !optionMedia(o.mediaId))) {
         return res.status(400).json({ error: `Question ${i + 1}: each answer needs text or a picture` });
@@ -209,7 +234,7 @@ quizzesRouter.put(
           description: input.description,
           isPublic: input.isPublic,
           mode: input.mode,
-          theme: input.theme as any,
+          theme: cleanThemeMedia(input.theme, ownImages) as any,
           transition: input.transition,
           music: quizMusic as any,
           shuffleQuestions: input.shuffleQuestions ?? false,
@@ -225,7 +250,7 @@ quizzesRouter.put(
             text: q.text,
             timeLimitSec: q.timeLimitSec,
             transition: q.transition,
-            theme: (q.theme ?? undefined) as any,
+            theme: (cleanThemeMedia(q.theme, ownImages) ?? undefined) as any,
             music: questionMusic(q.music, ownMedia, !!rule) as any,
             eliminationType: rule?.type ?? null,
             eliminationValue: rule?.value ?? null,
@@ -321,15 +346,21 @@ quizzesRouter.delete(
     const remaining = new Set(
       (await prisma.mediaFile.findMany({ where: { quizId: base.id, NOT: { id: media.id } }, select: { id: true } })).map((m) => m.id),
     );
-    const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, eliminationType: true } });
+    const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
     await prisma.$transaction([
-      prisma.quiz.update({ where: { id: base.id }, data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any } }),
+      prisma.quiz.update({
+        where: { id: base.id },
+        data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, remaining) as any },
+      }),
       ...questions
-        .filter((q) => q.music)
+        .filter((q) => q.music || q.theme)
         .map((q) =>
           prisma.question.update({
             where: { id: q.id },
-            data: { music: (questionMusic(q.music, remaining, !!q.eliminationType) ?? Prisma.DbNull) as any },
+            data: {
+              music: (questionMusic(q.music, remaining, !!q.eliminationType) ?? Prisma.DbNull) as any,
+              theme: (q.theme ? cleanThemeMedia(q.theme as any, remaining) : Prisma.DbNull) as any,
+            },
           }),
         ),
       prisma.mediaFile.delete({ where: { id: media.id } }),

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { TopBar } from "./Home";
+import Backdrop from "../components/Backdrop";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { api, editLink, hostLink, keyFromHash, saveMyQuiz, forgetMyQuiz, themeStyle, OPTION_LETTERS } from "../lib";
@@ -14,7 +15,18 @@ import {
   ELIMINATION_LIMITS,
   describeRule,
   mergeTheme,
+  cleanThemeMedia,
   mediaKindOf,
+  PATTERN_KINDS,
+  PATTERN_DIRECTIONS,
+  BACKDROP_LIMITS,
+  DEFAULT_PATTERN,
+  DEFAULT_FALLING,
+  type Backdrop as BackdropConfig,
+  type PatternKind,
+  type PatternDirection,
+  type PatternLayer,
+  type FallingLayer,
   MEDIA_MIME,
   type MediaKind,
   type EliminationRule,
@@ -191,14 +203,17 @@ export default function Editor() {
                 setMedia(m);
                 // The server already removed a deleted track from saved slots; mirror that in the draft.
                 const ids = new Set(m.map((x) => x.id));
+                const images = new Set(m.filter((x) => mediaKindOf(x.mimeType) === "image").map((x) => x.id));
                 setDraft((d) => d && {
                   ...d,
+                  theme: cleanThemeMedia(d.theme, images),
                   music: scrubMusic(d.music, ids),
                   questions: d.questions.map((q) => {
                     const qm = q.music && scrubMusic(q.music, ids);
                     return {
                       ...q,
                       music: qm && Object.keys(qm).length ? qm : null,
+                      theme: cleanThemeMedia(q.theme, images),
                       mediaId: q.mediaId && ids.has(q.mediaId) ? q.mediaId : null,
                       options: q.options.map((o) => ({ ...o, mediaId: o.mediaId && ids.has(o.mediaId) ? o.mediaId : null })),
                     };
@@ -320,7 +335,29 @@ function QuizSettings(props: {
 
       <div className="card stack">
         <h3>Default theme</h3>
-        <ThemeFields theme={draft.theme} onChange={(theme) => update({ theme: theme as Theme })} />
+        <ThemeFields
+          theme={draft.theme}
+          media={media}
+          onUpload={async (file) => {
+            const m = await api.uploadMedia(props.quizId, props.editKey, file);
+            props.onMedia([...media, m]);
+            return m;
+          }}
+          onChange={(theme) => update({ theme: theme as Theme })}
+        />
+        <div className="preview-frame">
+          <div className="stage" style={{ ...themeStyle(draft.theme), zoom: 0.5, height: "200%" }}>
+            <Backdrop backdrop={draft.theme.backdrop} />
+            <div className="stage-body" style={{ paddingTop: 32 }}>
+              <QuestionStage
+                text="Theme preview"
+                options={[0, 1, 2, 3].map((i) => ({ text: `Option ${OPTION_LETTERS[i]}`, isCorrect: i === 0, mediaId: null, pinned: false, mediaUrl: null }))}
+                secondsLeft={20}
+                media={null}
+              />
+            </div>
+          </div>
+        </div>
         <div><button onClick={() => update({ theme: DEFAULT_THEME })}>Reset to default theme</button></div>
       </div>
 
@@ -559,7 +596,13 @@ const THEME_COLOR_FIELDS: { key: keyof Theme; label: string }[] = [
  * Edits a full theme, or (with `base`) a partial override where each field can
  * be switched between "use quiz default" and a custom value.
  */
-function ThemeFields({ theme, base, onChange }: { theme: ThemeOverride; base?: Theme; onChange: (t: ThemeOverride) => void }) {
+function ThemeFields({ theme, base, media, onUpload, onChange }: {
+  theme: ThemeOverride;
+  base?: Theme;
+  media: MediaInfo[];
+  onUpload: (file: File) => Promise<MediaInfo>;
+  onChange: (t: ThemeOverride) => void;
+}) {
   const isOverride = !!base;
   const value = (k: keyof Theme) => (theme[k] ?? base?.[k]) as any;
   const set = (k: keyof Theme, v: any) => onChange({ ...theme, [k]: v });
@@ -622,6 +665,178 @@ function ThemeFields({ theme, base, onChange }: { theme: ThemeOverride; base?: T
           />
         ))}
       </div>
+      <div className="stack backdrop-fields">
+        <span className="row" style={{ gap: 6 }}>
+          <OverrideToggle k="backdrop" /> <strong>Background effects</strong>
+          <span className="muted">— shown on the projector only</span>
+        </span>
+        {isOverride && theme.backdrop === undefined ? (
+          <span className="muted">Uses the quiz's background effects.</span>
+        ) : (
+          <BackdropFields
+            value={(value("backdrop") as BackdropConfig | null | undefined) ?? { pattern: null, falling: null }}
+            accent={value("accent")}
+            media={media}
+            onUpload={onUpload}
+            onChange={(b) => set("backdrop", b)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ======================= background effects =======================
+
+const PATTERN_LABELS: Record<PatternKind, string> = {
+  stripes: "Diagonal stripes",
+  squares: "Checkered squares",
+  diamonds: "Diamonds",
+  dots: "Dots",
+  image: "My picture, repeated",
+};
+
+const DIRECTION_LABELS: Record<PatternDirection, string> = {
+  up: "↑ Up", down: "↓ Down", left: "← Left", right: "→ Right",
+  "up-left": "↖ Up-left", "up-right": "↗ Up-right", "down-left": "↙ Down-left", "down-right": "↘ Down-right",
+};
+
+function Slider({ label, value, min, max, step = 1, unit, onChange }: {
+  label: string; value: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void;
+}) {
+  return (
+    <label className="field slider">
+      <span>{label}: <strong>{value}{unit}</strong></span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+function BackdropFields({ value, accent, media, onUpload, onChange }: {
+  value: BackdropConfig;
+  accent: string;
+  media: MediaInfo[];
+  onUpload: (file: File) => Promise<MediaInfo>;
+  onChange: (b: BackdropConfig) => void;
+}) {
+  const L = BACKDROP_LIMITS;
+  const images = media.filter((m) => mediaKindOf(m.mimeType) === "image");
+  const p = value.pattern;
+  const f = value.falling;
+  const setP = (patch: Partial<PatternLayer>) => p && onChange({ ...value, pattern: { ...p, ...patch } });
+  const setF = (patch: Partial<FallingLayer>) => f && onChange({ ...value, falling: { ...f, ...patch } });
+  const fallUpload = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  return (
+    <div className="stack">
+      {/* ---- pattern layer ---- */}
+      <div className="row">
+        <label className="field">
+          Pattern
+          <select
+            value={p?.kind ?? ""}
+            onChange={(e) => {
+              const kind = e.target.value as PatternKind | "";
+              onChange({ ...value, pattern: kind ? { ...(p ?? { ...DEFAULT_PATTERN, color: accent }), kind } : null });
+            }}
+          >
+            <option value="">None</option>
+            {PATTERN_KINDS.map((k) => <option key={k} value={k}>{PATTERN_LABELS[k]}</option>)}
+          </select>
+        </label>
+        {p?.kind === "image" && (
+          <label className="field">
+            Picture
+            <MediaPicker value={p.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel="Choose a picture" onChange={(mediaId) => setP({ mediaId })} onUpload={onUpload} />
+          </label>
+        )}
+      </div>
+      {p && (
+        <div className="backdrop-grid">
+          <Slider label="Size" value={p.size} min={L.patternSize.min} max={L.patternSize.max} unit=" px" onChange={(size) => setP({ size })} />
+          <Slider label="Speed" value={p.speed} min={L.patternSpeed.min} max={L.patternSpeed.max} unit=" px/s" onChange={(speed) => setP({ speed })} />
+          <Slider label="Opacity" value={Math.round(p.opacity * 100)} min={0} max={100} unit="%" onChange={(o) => setP({ opacity: o / 100 })} />
+          <label className="field">
+            Direction
+            <select value={p.direction} disabled={p.speed === 0} onChange={(e) => setP({ direction: e.target.value as PatternDirection })}>
+              {PATTERN_DIRECTIONS.map((d) => <option key={d} value={d}>{DIRECTION_LABELS[d]}</option>)}
+            </select>
+          </label>
+          {p.kind !== "image" && (
+            <label className="field">
+              Color
+              <input type="color" value={p.color} onChange={(e) => setP({ color: e.target.value })} />
+            </label>
+          )}
+        </div>
+      )}
+
+      {/* ---- falling layer ---- */}
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={!!f} onChange={(e) => onChange({ ...value, falling: e.target.checked ? { ...DEFAULT_FALLING } : null })} />
+        Falling pictures <span className="muted">— like snow; pick one or more pictures to mix</span>
+      </label>
+      {f && (
+        <>
+          <div className="row falling-pics">
+            {images.map((m) => {
+              const on = f.mediaIds.includes(m.id);
+              const full = !on && f.mediaIds.length >= L.maxFallingImages;
+              return (
+                <label key={m.id} className={`falling-pic ${on ? "on" : ""}`} title={m.originalName}>
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={full}
+                    onChange={() => setF({ mediaIds: on ? f.mediaIds.filter((x) => x !== m.id) : [...f.mediaIds, m.id] })}
+                  />
+                  <img src={m.url} alt={m.originalName} />
+                </label>
+              );
+            })}
+            <button type="button" disabled={busy} onClick={() => fallUpload.current?.click()}>{busy ? "Uploading…" : "⬆ Upload picture"}</button>
+            <input
+              ref={fallUpload}
+              type="file"
+              accept={ACCEPT.image}
+              hidden
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setBusy(true);
+                setError("");
+                try {
+                  const m = await onUpload(file);
+                  if (mediaKindOf(m.mimeType) !== "image") setError("Only pictures can fall; the file was added to the library.");
+                  else if (f.mediaIds.length < L.maxFallingImages) setF({ mediaIds: [...f.mediaIds, m.id] });
+                } catch (err: any) {
+                  setError(err.message);
+                } finally {
+                  setBusy(false);
+                  e.target.value = "";
+                }
+              }}
+            />
+          </div>
+          {error && <div className="error">{error}</div>}
+          {f.mediaIds.length === 0 && <span className="muted">Tick at least one picture (PNGs with a transparent background look best).</span>}
+          <div className="backdrop-grid">
+            <Slider label="Size" value={f.size} min={L.fallSize.min} max={L.fallSize.max} unit=" px" onChange={(size) => setF({ size })} />
+            <Slider label="Speed" value={f.speed} min={L.fallSpeed.min} max={L.fallSpeed.max} unit=" px/s" onChange={(speed) => setF({ speed })} />
+            <Slider label="Amount" value={f.density} min={L.density.min} max={L.density.max} unit="" onChange={(density) => setF({ density })} />
+            <Slider label="Opacity" value={Math.round(f.opacity * 100)} min={5} max={100} unit="%" onChange={(o) => setF({ opacity: o / 100 })} />
+            <label className="field">
+              Direction
+              <select value={f.direction} onChange={(e) => setF({ direction: e.target.value as FallingLayer["direction"] })}>
+                <option value="down">↓ Fall down</option>
+                <option value="up">↑ Rise up</option>
+              </select>
+            </label>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -840,7 +1055,13 @@ function QuestionEditor(props: {
           </label>
         </div>
         <span className="muted">Theme — tick a field to override the quiz default for this question</span>
-        <ThemeFields theme={q.theme ?? {}} base={props.quizTheme} onChange={(t) => onChange({ theme: Object.keys(t).length ? t : null })} />
+        <ThemeFields
+          theme={q.theme ?? {}}
+          base={props.quizTheme}
+          media={props.media}
+          onUpload={props.onUpload}
+          onChange={(t) => onChange({ theme: Object.keys(t).length ? t : null })}
+        />
       </div>
 
       <div className="card stack">
@@ -861,6 +1082,7 @@ function QuestionEditor(props: {
         </div>
         <div className="preview-frame">
           <div className="stage" style={{ ...themeStyle(theme), zoom: 0.5, height: "200%" }}>
+            <Backdrop backdrop={theme.backdrop} />
             <div key={`${props.previewKey}-${transition}`} className={`stage-body aq-enter-${transition}`} style={{ paddingTop: 32 }}>
               <QuestionStage
                 text={q.text || "Your question here"}

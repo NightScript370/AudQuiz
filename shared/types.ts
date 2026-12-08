@@ -26,7 +26,90 @@ export interface Theme {
   accent: string;
   fontFamily: string;
   optionColors: string[]; // up to MAX_OPTIONS colors
+  /** Animated background behind the projector screen; missing/null = plain background color. */
+  backdrop?: Backdrop | null;
 }
+
+// ---------- Background effects (projector only) ----------
+
+export const PATTERN_KINDS = ["stripes", "squares", "diamonds", "dots", "image"] as const;
+export type PatternKind = (typeof PATTERN_KINDS)[number];
+
+export const PATTERN_DIRECTIONS = ["up", "down", "left", "right", "up-left", "up-right", "down-left", "down-right"] as const;
+export type PatternDirection = (typeof PATTERN_DIRECTIONS)[number];
+
+export const FALL_DIRECTIONS = ["down", "up"] as const;
+export type FallDirection = (typeof FALL_DIRECTIONS)[number];
+
+/** A repeating pattern (or uploaded picture) that scrolls across the background. */
+export interface PatternLayer {
+  kind: PatternKind;
+  /** Picture to repeat (kind "image" only). */
+  mediaId: string | null;
+  /** Tile size in pixels. */
+  size: number;
+  /** Scroll speed in pixels per second; 0 = still. */
+  speed: number;
+  direction: PatternDirection;
+  /** Shape color (not used by "image"). */
+  color: string;
+  /** 0–1. */
+  opacity: number;
+}
+
+/** Uploaded pictures falling (or rising) across the screen, like snow. */
+export interface FallingLayer {
+  /** One or more pictures, mixed at random. */
+  mediaIds: string[];
+  /** Object size in pixels (each varies a little). */
+  size: number;
+  /** Fall speed in pixels per second (each varies a little). */
+  speed: number;
+  direction: FallDirection;
+  /** Objects on screen at once. */
+  density: number;
+  /** 0–1. */
+  opacity: number;
+}
+
+export interface Backdrop {
+  pattern: PatternLayer | null;
+  falling: FallingLayer | null;
+}
+
+export const BACKDROP_LIMITS = {
+  patternSize: { min: 8, max: 400 },
+  patternSpeed: { min: 0, max: 300 },
+  fallSize: { min: 8, max: 200 },
+  fallSpeed: { min: 5, max: 400 },
+  density: { min: 1, max: 150 },
+  maxFallingImages: 6,
+} as const;
+
+/**
+ * Drops background-effect pictures that are not (or no longer) among the quiz's own images.
+ * A pattern left without its picture, or a falling layer left with none, is removed.
+ */
+export function cleanThemeMedia<T extends Partial<Theme> | null | undefined>(theme: T, images: Set<string>): T {
+  const b = theme?.backdrop;
+  if (!theme || !b) return theme;
+  let pattern = b.pattern ?? null;
+  if (pattern?.kind === "image" && !(pattern.mediaId && images.has(pattern.mediaId))) pattern = null;
+  else if (pattern && pattern.kind !== "image") pattern = { ...pattern, mediaId: null };
+  let falling = b.falling ?? null;
+  if (falling) {
+    const ids = falling.mediaIds.filter((id) => images.has(id));
+    falling = ids.length ? { ...falling, mediaIds: ids } : null;
+  }
+  return { ...theme, backdrop: { pattern, falling } };
+}
+
+export const DEFAULT_PATTERN: PatternLayer = {
+  kind: "stripes", mediaId: null, size: 80, speed: 20, direction: "down-right", color: "#ffffff", opacity: 0.08,
+};
+export const DEFAULT_FALLING: FallingLayer = {
+  mediaIds: [], size: 36, speed: 60, direction: "down", density: 30, opacity: 0.8,
+};
 
 export const DEFAULT_THEME: Theme = {
   background: "#1e1b4b",
