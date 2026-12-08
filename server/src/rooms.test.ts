@@ -1,6 +1,6 @@
 // Engine test without a database: npx tsx src/rooms.test.ts
 import assert from "node:assert/strict";
-import { RoomRegistry } from "./rooms";
+import { RoomRegistry, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { DEFAULT_THEME, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
@@ -453,6 +453,18 @@ mr.close();
   const again = m.addPlayer("Ivy", "si2");
   assert.equal(again.score, 0, "rejoining starts from zero");
   m.close();
+}
+
+// ---- standing (the phone's "behind Ada by …" line) ----
+{
+  const e = (playerId: string, score: number) => ({ playerId, name: playerId.toUpperCase(), score, rank: 0, lastPoints: 0, eliminated: false, teamId: null, left: false, streak: 0 });
+  const board = [e("a", 900), e("b", 700), e("c", 700), e("d", 100)];
+  assert.deepEqual(standingOf("a", board), { of: 4, ahead: null, leadBy: 200 });
+  assert.deepEqual(standingOf("b", board), { of: 4, ahead: { name: "A", gap: 200 }, leadBy: null });
+  assert.deepEqual(standingOf("d", board), { of: 4, ahead: { name: "B", gap: 600 }, leadBy: null });
+  assert.deepEqual(standingOf("a", [e("a", 0), e("b", 0)]), { of: 2, ahead: null, leadBy: 0 }); // tied for first
+  assert.deepEqual(standingOf("a", [e("a", 5)]), { of: 1, ahead: null, leadBy: null });
+  assert.equal(standingOf("zz", board), null);
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

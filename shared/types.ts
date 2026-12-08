@@ -612,6 +612,11 @@ export interface PlayerState {
   streaks: boolean;
   score: number;
   rank: number | null;
+  /**
+   * Where the player stands, for the phone's between-question screens: players on the
+   * board, the nearest player ahead and how far, or (when first) the lead over second place.
+   */
+  standing: { of: number; ahead: { name: string; gap: number } | null; leadBy: number | null } | null;
   royale: (RoyaleState & { eliminated: boolean; eliminatedNow: boolean }) | null;
   /** The player's team, if teams are on and they have one. */
   team: { id: string; name: string; color: string; score: number; rank: number; teamCount: number } | null;

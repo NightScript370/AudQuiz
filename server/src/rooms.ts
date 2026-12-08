@@ -603,6 +603,7 @@ export class Room {
       streaks: this.streaks,
       score: p.score,
       rank: board.find((e) => e.playerId === p.id)?.rank ?? null,
+      standing: standingOf(p.id, board),
       royale: royale && {
         ...royale,
         eliminated: p.eliminatedAfter !== null,
@@ -636,6 +637,24 @@ export class Room {
       if (p.socketId) this.emitter.toSocket(p.socketId, "player:state", this.playerState(p, board, royale, teams));
     }
   }
+}
+
+/** A player's place on the board: the nearest player ahead, or the lead over the next one. */
+export function standingOf(playerId: string, board: LeaderboardEntry[]): PlayerState["standing"] {
+  const me = board.find((e) => e.playerId === playerId);
+  if (!me) return null;
+  let ahead: LeaderboardEntry | null = null;
+  let next: LeaderboardEntry | null = null; // best of the others, when nobody is ahead
+  for (const e of board) {
+    if (e.playerId === playerId) continue;
+    if (e.score > me.score && (!ahead || e.score < ahead.score)) ahead = e;
+    if (!next || e.score > next.score) next = e;
+  }
+  return {
+    of: board.length,
+    ahead: ahead && { name: ahead.name, gap: ahead.score - me.score },
+    leadBy: ahead ? null : next ? me.score - next.score : null,
+  };
 }
 
 export class RoomRegistry {

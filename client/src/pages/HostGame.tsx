@@ -63,7 +63,7 @@ export default function HostGame() {
         <div className="topbar">
           <Link to="/" className="logo">Aud<span>Quiz</span></Link>
         </div>
-        <div className="card stack" style={{ maxWidth: 560, margin: "40px auto", textAlign: "center" }}>
+        <div className="card stack open-room">
           {summary ? (
             <>
               <h1>{summary.title}</h1>
@@ -112,6 +112,7 @@ function HostStage({
   /** Lobby: the player whose name was clicked (rename / remove). */
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const dialogOpen = teamsOpen || playersOpen || actionsFor !== null;
+  const idle = useIdle(3000);
   // A question clip is playing: the background music pauses meanwhile.
   const [clipPlaying, setClipPlaying] = useState(false);
   const onClipPlaying = useCallback((p: boolean) => setClipPlaying(p), []);
@@ -144,7 +145,7 @@ function HostStage({
   }, [state.phase, onNext, dialogOpen]);
 
   return (
-    <div className={`stage reveal-${theme.reveal?.kind ?? "outline"}`} style={themeStyle(theme)}>
+    <div className={`stage reveal-${theme.reveal?.kind ?? "outline"} ${idle && !dialogOpen ? "idle" : ""}`} style={themeStyle(theme)}>
       <Backdrop backdrop={theme.backdrop} />
       {state.phase === "final" && <Celebration config={state.quizTheme.celebration} />}
       <div className="stage-bar">
@@ -154,9 +155,9 @@ function HostStage({
         )}
         {royale && <span className="pill">⚔ Battle Royale{state.phase !== "lobby" ? ` · ${royale.aliveCount} left` : ""}</span>}
         <div className="spacer" />
-        <span className="pill">Join at {joinUrl} · <strong style={{ color: "var(--aq-accent)" }}>{state.code}</strong></span>
+        <JoinPill joinUrl={joinUrl} code={state.code} />
         <Music track={state.music} paused={clipPlaying} />
-        <div className="host-controls">
+        <div className="host-controls" aria-label="Host controls (they fade out while the mouse is still)">
           <button onClick={() => setPlayersOpen(true)}>🧑 Players</button>
           {state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
           {state.phase !== "final" && <button className="primary" onClick={onNext}>{nextLabel[state.phase]} ▶</button>}
@@ -187,12 +188,10 @@ function HostStage({
             }
             sideInfo={
               awaitingMedia ? (
-                <div className="pill" style={{ fontSize: "1.4rem", background: "var(--aq-surface)", padding: "10px 20px", borderRadius: 999 }}>
-                  Answers open when the clip ends
-                </div>
+                <div className="side-pill small">Answers open when the clip ends</div>
               ) : state.phase === "question" ? (
-                <div className="pill" style={{ fontSize: "1.6rem", background: "var(--aq-surface)", padding: "10px 20px", borderRadius: 999 }}>
-                  {state.answeredCount} / {state.eligibleCount} answered
+                <div className="side-pill">
+                  <strong>{state.answeredCount} / {state.eligibleCount}</strong> answered
                 </div>
               ) : null
             }
@@ -205,10 +204,7 @@ function HostStage({
       </div>
       {/* Small QR in the corner during the game, for late joiners. */}
       {state.phase !== "lobby" && state.phase !== "final" && (
-        <div className="corner-qr">
-          <JoinQr url={qrUrl} size={110} />
-          <div>{state.code}</div>
-        </div>
+        <CornerQr url={qrUrl} code={state.code} />
       )}
       {teamsOpen && (
         <TeamsDialog
@@ -223,28 +219,78 @@ function HostStage({
   );
 }
 
-function Lobby({ state, joinUrl, qrUrl, onPlayer }: { state: HostState; joinUrl: string; qrUrl: string; onPlayer: (id: string) => void }) {
+/** The "Join at … · CODE" pill in the top bar. */
+export function JoinPill({ joinUrl, code }: { joinUrl: string; code: string }) {
+  return <span className="pill">Join at {joinUrl} · <strong className="accent">{code}</strong></span>;
+}
+
+/** Small QR in the corner during the game, for late joiners. */
+export function CornerQr({ url, code }: { url: string; code: string }) {
+  return (
+    <div className="corner-qr">
+      <JoinQr url={url} size={96} />
+      <div>{code}</div>
+    </div>
+  );
+}
+
+/** True once the mouse, keyboard and touch have been still for `ms`. */
+function useIdle(ms: number): boolean {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    let timer = setTimeout(() => setIdle(true), ms);
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(timer);
+      timer = setTimeout(() => setIdle(true), ms);
+    };
+    const events = ["mousemove", "pointerdown", "keydown", "wheel", "focusin"] as const;
+    for (const e of events) window.addEventListener(e, wake, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      for (const e of events) window.removeEventListener(e, wake);
+    };
+  }, [ms]);
+  return idle;
+}
+
+/**
+ * The lobby. `onPlayer` makes names clickable (rename / remove); without it (the editor's
+ * preview) names are plain and the streak switch does nothing. `greeting` replaces the
+ * greeting line (the editor puts an editable one there).
+ */
+export function Lobby({ state, joinUrl, qrUrl, onPlayer, greeting: greetingOverride }: {
+  state: HostState;
+  joinUrl: string;
+  qrUrl: string;
+  onPlayer?: (id: string) => void;
+  greeting?: React.ReactNode;
+}) {
   const greeting = state.quizTheme.lobby;
   // Clicking a name opens rename / remove for that player.
-  const chip = (p: HostState["players"][number]) => (
-    <button key={p.id} className={`player-chip ${p.connected ? "" : "off"}`} onClick={() => onPlayer(p.id)} title="Rename or remove" aria-label={`${p.name}${p.left ? " (left)" : ""}: rename or remove`}>
-      {p.name}{p.left ? " · left" : ""}
-    </button>
-  );
+  const chip = (p: HostState["players"][number]) =>
+    onPlayer ? (
+      <button key={p.id} className={`player-chip ${p.connected ? "" : "off"}`} onClick={() => onPlayer(p.id)} title="Rename or remove" aria-label={`${p.name}${p.left ? " (left)" : ""}: rename or remove`}>
+        {p.name}{p.left ? " · left" : ""}
+      </button>
+    ) : (
+      <span key={p.id} className="player-chip">{p.name}</span>
+    );
   const streaks = (
     <label className="streak-toggle">
-      <input type="checkbox" checked={state.streaks} onChange={(e) => emit("host:streaks", { on: e.target.checked })} />{" "}
+      <input type="checkbox" checked={state.streaks} disabled={!onPlayer} onChange={(e) => emit("host:streaks", { on: e.target.checked })} />{" "}
       🔥 Streak bonus <span className="muted">(+50 per correct answer in a row, up to +250)</span>
     </label>
   );
   return (
     <>
-      {greeting && (greeting.message || greeting.mediaId) && (
-        <div className="lobby-greeting">
-          {greeting.mediaId && <img src={`/media/${greeting.mediaId}`} alt="" />}
-          {greeting.message && <span>{greeting.message}</span>}
-        </div>
-      )}
+      {greetingOverride ??
+        (greeting && (greeting.message || greeting.mediaId) && (
+          <div className="lobby-greeting">
+            {greeting.mediaId && <img src={`/media/${greeting.mediaId}`} alt="" />}
+            {greeting.message && <span>{greeting.message}</span>}
+          </div>
+        ))}
       <div className="join-banner with-qr">
         <JoinQr url={qrUrl} size={220} />
         <div>
@@ -252,7 +298,7 @@ function Lobby({ state, joinUrl, qrUrl, onPlayer }: { state: HostState; joinUrl:
           <div className="code">{state.code}</div>
         </div>
       </div>
-      <div style={{ textAlign: "center", fontSize: "1.4rem" }}>
+      <div className="lobby-count">
         {state.players.length === 0 ? "Waiting for players…" : `${state.players.length} player${state.players.length === 1 ? "" : "s"}`}
       </div>
       {state.teams && !state.teams.secret ? (
@@ -286,7 +332,7 @@ function TeamReveal({ state }: { state: HostState }) {
   const teams = (state.teams?.teams ?? []).filter((t) => t.memberIds.length > 0);
   return (
     <>
-      <h1 style={{ textAlign: "center", fontSize: "3.5rem", marginBottom: 0 }}>👥 The teams</h1>
+      <h1 className="stage-title">👥 The teams</h1>
       <div className="team-columns lobby reveal">
         {teams.map((t, i) => (
           <div key={t.id} className="team-col" style={{ borderTopColor: t.color, animationDelay: `${i * 0.35}s` }}>
@@ -308,9 +354,9 @@ function TeamReveal({ state }: { state: HostState }) {
 function Leaderboard({ state }: { state: HostState }) {
   return (
     <>
-      <h1 style={{ textAlign: "center", fontSize: "3rem", marginBottom: 0 }}>Leaderboard</h1>
+      <h1 className="stage-title">Leaderboard</h1>
       {state.royale?.nextRule && (
-        <div style={{ textAlign: "center", fontSize: "1.6rem", fontWeight: 800, color: "#fca5a5" }}>
+        <div className="stage-warning">
           ⚔ End of group: {describeRule(state.royale.nextRule)}
         </div>
       )}
@@ -348,10 +394,10 @@ function Elimination({ state }: { state: HostState }) {
   const alive = state.royale!.aliveCount;
   return (
     <>
-      <h1 style={{ textAlign: "center", fontSize: "3.5rem", marginBottom: 0 }}>⚔ Elimination</h1>
-      <div style={{ textAlign: "center", fontSize: "1.5rem" }}>{describeRule(last.rule)}</div>
+      <h1 className="stage-title">⚔ Elimination</h1>
+      <div className="stage-subtitle">{describeRule(last.rule)}</div>
       {last.eliminated.length === 0 ? (
-        <div style={{ textAlign: "center", fontSize: "2rem", fontWeight: 800 }}>Nobody is out this round!</div>
+        <div className="stage-subtitle strong">Nobody is out this round!</div>
       ) : (
         <div className="elim-list">
           {last.eliminated.map((e, i) => (
@@ -364,14 +410,14 @@ function Elimination({ state }: { state: HostState }) {
   );
 }
 
-function Final({ state }: { state: HostState }) {
+export function Final({ state }: { state: HostState }) {
   const top = state.leaderboard.slice(0, 3);
   const order = [top[1], top[0], top[2]]; // 2nd, 1st, 3rd
   // Shorter podium when team standings share the screen.
   const heights = state.teams ? [90, 130, 70] : [160, 230, 120];
   return (
     <>
-      <h1 style={{ textAlign: "center", fontSize: state.teams ? "2.6rem" : "3.5rem", marginBottom: 0 }}>🏆 Final results</h1>
+      <h1 className={`stage-title ${state.teams ? "smaller" : ""}`}>🏆 Final results</h1>
       {state.teams && (
         <>
           <h2 className="board-title">Teams</h2>
@@ -379,7 +425,7 @@ function Final({ state }: { state: HostState }) {
           <h2 className="board-title">Players</h2>
         </>
       )}
-      <div className="podium" style={state.teams ? { marginTop: 0 } : undefined}>
+      <div className={`podium ${state.teams ? "tight" : ""}`}>
         {order.map((e, i) =>
           e ? (
             <div key={e.playerId} className="place" style={{ animation: `slide-up-in 0.6s ${[0.4, 0.9, 0][i]}s both` }}>
@@ -395,7 +441,7 @@ function Final({ state }: { state: HostState }) {
       {state.leaderboard.length > 3 && (
         <div className="leaderboard">
           {state.leaderboard.slice(3, 15).map((e) => (
-            <div key={e.playerId} className="lb-row" style={{ fontSize: "1.1rem" }}>
+            <div key={e.playerId} className="lb-row small">
               <span>#{e.rank}</span>
               <span><TeamDot state={state} teamId={e.teamId} />{e.name}{e.left && <span className="left-tag"> left</span>}</span>
               <span />
@@ -520,7 +566,6 @@ function Music({ track, paused = false }: { track: HostState["music"]; paused?: 
       {url && (
         <button
           className="pill"
-          style={{ background: "var(--aq-surface)", color: "var(--aq-text)" }}
           onClick={() => {
             const cur = players.current[active.current];
             if (blocked && cur) {

@@ -1,4 +1,25 @@
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { OPTION_LETTERS, OPTION_SHAPES } from "../lib";
+
+/** Editor-only: makes the stage editable in place (the quiz editor's WYSIWYG view). */
+export interface StageEdit {
+  onText: (text: string) => void;
+  onOptionText: (i: number, text: string) => void;
+  onToggleCorrect: (i: number) => void;
+  /** Null when the question's answers aren't shuffled (pinning means nothing then). */
+  onTogglePin: ((i: number) => void) | null;
+  pinned: boolean[];
+  /** Null when the question already has the fewest answers allowed. */
+  onRemoveOption: ((i: number) => void) | null;
+  /** Null when the question already has the most answers allowed. */
+  onAddOption: (() => void) | null;
+  /** An answer's picture, clickable to change or remove it (null when it has none). */
+  optionPicture: (i: number) => React.ReactNode;
+  /** The small "add a picture" button in an answer's toolbar (null when it has one). */
+  optionPictureAdd: (i: number) => React.ReactNode;
+  /** Shown where the question's picture or clip goes when it has none. */
+  mediaSlot: React.ReactNode;
+}
 
 interface Props {
   text: string;
@@ -11,10 +32,42 @@ interface Props {
   sideInfo?: React.ReactNode;
   /** The question's picture / clip (see QuestionMedia). */
   media?: React.ReactNode;
+  edit?: StageEdit;
+}
+
+/** A textarea that grows with its text, so it looks like the text it replaces. */
+function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  useLayoutEffect(fit);
+  // Also when its width changes or a (theme) font finishes loading.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== width) {
+        width = el.clientWidth;
+        fit();
+      }
+    });
+    ro.observe(el);
+    document.fonts?.addEventListener("loadingdone", fit);
+    return () => {
+      ro.disconnect();
+      document.fonts?.removeEventListener("loadingdone", fit);
+    };
+  }, []);
+  return <textarea ref={ref} rows={1} {...props} />;
 }
 
 /** The projector view of a question. Colors come from the --aq-* CSS variables. */
-export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media }: Props) {
+export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit }: Props) {
   // The number is rounded up, so the time really left is between N-1 and N: the bar
   // slides toward N-1 over each second, which keeps it moving smoothly.
   const fraction =
@@ -23,7 +76,18 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
     <>
       <div className="question-head">
         {secondsLeft !== null && <div className="timer">{secondsLeft}</div>}
-        <div className="question-text">{text}</div>
+        {edit ? (
+          <AutoText
+            className="question-text stage-input"
+            value={text}
+            maxLength={500}
+            placeholder="Type your question"
+            aria-label="Question"
+            onChange={(e) => edit.onText(e.target.value.replace(/\n/g, " "))}
+          />
+        ) : (
+          <div className="question-text">{text}</div>
+        )}
         {sideInfo && <div className="question-side">{sideInfo}</div>}
         {fraction !== null && (
           <div className="timer-bar" aria-hidden>
@@ -31,21 +95,72 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
           </div>
         )}
       </div>
-      {media}
+      {media ?? edit?.mediaSlot}
       <div className={`answers ${media ? "compact" : ""}`}>
         {options.map((o, i) => {
-          const cls = reveal ? (o.isCorrect ? "correct" : "dim") : "";
+          const cls = reveal ? (o.isCorrect ? "correct" : "dim") : edit && o.isCorrect ? "marked" : "";
           return (
             <div key={i} className={`answer ${cls}`} style={{ background: `var(--aq-option-${i + 1})` }}>
               <span className="shape" aria-hidden>{OPTION_SHAPES[i]}</span>
-              {o.mediaUrl && <img className="answer-img" src={o.mediaUrl} alt="" />}
-              <span>
-                <small style={{ opacity: 0.8 }}>{OPTION_LETTERS[i]}.</small> {o.text}
-              </span>
+              {edit ? edit.optionPicture(i) : o.mediaUrl && <img className="answer-img" src={o.mediaUrl} alt="" />}
+              {edit ? (
+                <span className="answer-edit">
+                  <small className="answer-letter">{OPTION_LETTERS[i]}.</small>
+                  <input
+                    className="stage-input"
+                    value={o.text}
+                    maxLength={200}
+                    placeholder={o.mediaUrl ? "Text (optional)" : `Answer ${OPTION_LETTERS[i]}`}
+                    aria-label={`Answer ${OPTION_LETTERS[i]}`}
+                    onChange={(e) => edit.onOptionText(i, e.target.value)}
+                  />
+                </span>
+              ) : (
+                <span>
+                  <small className="answer-letter">{OPTION_LETTERS[i]}.</small> {o.text}
+                </span>
+              )}
               {reveal?.counts && <span className="count">{reveal.counts[i] ?? 0}</span>}
+              {edit && (
+                <span className="answer-tools">
+                  {edit.optionPictureAdd(i)}
+                  <button
+                    type="button"
+                    className={o.isCorrect ? "on" : ""}
+                    aria-pressed={o.isCorrect}
+                    aria-label={`Answer ${OPTION_LETTERS[i]} is correct`}
+                    title={o.isCorrect ? "Correct answer (click to unmark)" : "Mark as correct"}
+                    onClick={() => edit.onToggleCorrect(i)}
+                  >
+                    ✓
+                  </button>
+                  {edit.onTogglePin && (
+                    <button
+                      type="button"
+                      className={edit.pinned[i] ? "on" : ""}
+                      aria-pressed={edit.pinned[i]}
+                      aria-label={`Keep answer ${OPTION_LETTERS[i]} in place`}
+                      title={edit.pinned[i] ? "Kept in place when shuffling (click to release)" : 'Keep in place when shuffling (e.g. "All of the above")'}
+                      onClick={() => edit.onTogglePin!(i)}
+                    >
+                      📌
+                    </button>
+                  )}
+                  {edit.onRemoveOption && (
+                    <button type="button" title="Remove this answer" aria-label={`Remove answer ${OPTION_LETTERS[i]}`} onClick={() => edit.onRemoveOption!(i)}>
+                      ✕
+                    </button>
+                  )}
+                </span>
+              )}
             </div>
           );
         })}
+        {edit?.onAddOption && (
+          <button type="button" className="answer answer-add" onClick={edit.onAddOption}>
+            ＋ Add answer
+          </button>
+        )}
       </div>
     </>
   );

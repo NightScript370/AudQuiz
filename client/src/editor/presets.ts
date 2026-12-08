@@ -1,0 +1,89 @@
+import { DEFAULT_THEME, type Theme } from "../../../shared/types";
+
+/**
+ * Ready-made looks. Picking one replaces the colors, font, background effects, question
+ * counter and answer highlight; the lobby greeting and final celebration stay. Presets
+ * carry no pictures, so falling pictures are removed (add your own again afterwards).
+ */
+export interface ThemePreset {
+  name: string;
+  theme: Omit<Theme, "lobby" | "celebration">;
+}
+
+export const THEME_PRESETS: ThemePreset[] = [
+  {
+    name: "Classic",
+    theme: { ...DEFAULT_THEME, fontMediaId: null, backdrop: null, progress: null, reveal: null },
+  },
+  {
+    name: "Neon night",
+    theme: {
+      background: "#05010f", surface: "#1a0b3b", text: "#f5f3ff", accent: "#22d3ee",
+      fontFamily: "'Trebuchet MS', sans-serif", fontMediaId: null,
+      optionColors: ["#ec4899", "#8b5cf6", "#06b6d4", "#84cc16", "#f97316", "#eab308"],
+      backdrop: { pattern: { kind: "dots", mediaId: null, size: 48, speed: 12, direction: "up", color: "#a855f7", opacity: 0.18 }, falling: null },
+      progress: { kind: "bar", count: 8, helper: true, color: "#22d3ee", baseColor: "#312e81" },
+      reveal: { kind: "glow", color: "#22d3ee" },
+    },
+  },
+  {
+    name: "Chalkboard",
+    theme: {
+      background: "#1f3b2d", surface: "#2c4f3d", text: "#f8fafc", accent: "#fde68a",
+      fontFamily: "'Courier New', monospace", fontMediaId: null,
+      optionColors: ["#b45309", "#1d4ed8", "#7e22ce", "#be123c", "#0f766e", "#4d7c0f"],
+      backdrop: { pattern: { kind: "squares", mediaId: null, size: 120, speed: 0, direction: "down", color: "#ffffff", opacity: 0.04 }, falling: null },
+      progress: { kind: "text", count: 8, helper: true, color: "#fde68a", baseColor: "#e2e8f0" },
+      reveal: { kind: "outline", color: "#fde68a" },
+    },
+  },
+  {
+    name: "Sunny pastel",
+    theme: {
+      background: "#fef3c7", surface: "#fde68a", text: "#1f2937", accent: "#f97316",
+      fontFamily: "'Trebuchet MS', sans-serif", fontMediaId: null,
+      optionColors: ["#f43f5e", "#3b82f6", "#a855f7", "#10b981", "#f59e0b", "#06b6d4"],
+      backdrop: { pattern: { kind: "diamonds", mediaId: null, size: 70, speed: 10, direction: "down-left", color: "#f59e0b", opacity: 0.12 }, falling: null },
+      progress: { kind: "bar", count: 8, helper: true, color: "#f97316", baseColor: "#fff7ed" },
+      reveal: { kind: "pulse", color: "#1f2937" },
+    },
+  },
+  {
+    name: "Festival of lights",
+    theme: {
+      background: "#0b1d4a", surface: "#13306e", text: "#ffffff", accent: "#fbbf24",
+      fontFamily: "Georgia, serif", fontMediaId: null,
+      optionColors: ["#2563eb", "#0ea5e9", "#ca8a04", "#7c3aed", "#0d9488", "#db2777"],
+      backdrop: { pattern: { kind: "stars", mediaId: null, size: 90, speed: 15, direction: "down", color: "#93c5fd", opacity: 0.14 }, falling: null },
+      progress: { kind: "candles", count: 8, helper: true, color: "#fbbf24", baseColor: "#e2e8f0" },
+      reveal: { kind: "flicker", color: "#fbbf24" },
+    },
+  },
+  {
+    name: "Campfire",
+    theme: {
+      background: "#1c0a00", surface: "#3b1606", text: "#fff7ed", accent: "#fb923c",
+      fontFamily: "Impact, 'Arial Black', sans-serif", fontMediaId: null,
+      optionColors: ["#dc2626", "#ea580c", "#ca8a04", "#65a30d", "#0891b2", "#9333ea"],
+      backdrop: { pattern: { kind: "flames", mediaId: null, size: 80, speed: 25, direction: "up", color: "#f97316", opacity: 0.16 }, falling: null },
+      progress: { kind: "bar", count: 8, helper: true, color: "#fb923c", baseColor: "#431407" },
+      reveal: { kind: "flicker", color: "#fdba74" },
+    },
+  },
+  {
+    name: "High contrast",
+    theme: {
+      background: "#000000", surface: "#1f1f1f", text: "#ffffff", accent: "#ffff00",
+      fontFamily: "system-ui, sans-serif", fontMediaId: null,
+      optionColors: ["#d10000", "#0047ff", "#a05a00", "#007a1f", "#7a00cc", "#cc4400"],
+      backdrop: null,
+      progress: { kind: "text", count: 8, helper: true, color: "#ffff00", baseColor: "#ffffff" },
+      reveal: { kind: "outline", color: "#ffff00" },
+    },
+  },
+];
+
+/** The theme after picking a preset: the preset's look, keeping the quiz's lobby greeting and celebration. */
+export function applyPreset(current: Theme, preset: ThemePreset): Theme {
+  return { ...preset.theme, lobby: current.lobby ?? null, celebration: current.celebration ?? null };
+}

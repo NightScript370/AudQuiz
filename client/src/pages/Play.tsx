@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { emit, getSocket, useCountdown, OPTION_LETTERS, OPTION_SHAPES } from "../lib";
 import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH, describeRule, type PlayerState } from "../../../shared/types";
@@ -107,14 +107,14 @@ export default function Play() {
   return (
     <div className="phone">
       <div className="phone-center">
-        <Link to="/" className="logo" style={{ fontSize: "2.2rem" }}>Aud<span>Quiz</span></Link>
+        <Link to="/" className="logo big">Aud<span>Quiz</span></Link>
         {step === "closed" && (
           <>
             <p>{closedReason}</p>
             <button onClick={() => { setStep("code"); setState(null); setCode(""); }}>Join another game</button>
           </>
         )}
-        {step === "code" && notice && <p className="error" style={{ margin: 0 }}>{notice}</p>}
+        {step === "code" && notice && <p className="error flush">{notice}</p>}
         {step === "code" && (
           <form className="join-form" onSubmit={checkCode}>
             <input
@@ -126,14 +126,14 @@ export default function Play() {
               autoComplete="off"
               onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
             />
-            <button className="primary big" disabled={busy || code.length !== ROOM_CODE_LENGTH} style={{ justifyContent: "center" }}>Enter</button>
+            <button className="primary big" disabled={busy || code.length !== ROOM_CODE_LENGTH}>Enter</button>
           </form>
         )}
         {step === "name" && (
           <form className="join-form" onSubmit={join}>
             <div className="muted">{quizTitle}</div>
             <input placeholder="Your name" value={name} maxLength={MAX_NAME_LENGTH} autoFocus onChange={(e) => setName(e.target.value)} />
-            <button className="primary big" disabled={busy || !name.trim()} style={{ justifyContent: "center" }}>Join</button>
+            <button className="primary big" disabled={busy || !name.trim()}>Join</button>
             <button type="button" onClick={() => { setStep("code"); setError(""); }}>Back</button>
           </form>
         )}
@@ -143,7 +143,63 @@ export default function Play() {
   );
 }
 
-function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => void }) {
+/** Counts up from 0 to `to` over ~0.8 s (instantly with reduced motion). */
+function useCountUp(to: number): number {
+  const [n, setN] = useState(0);
+  const raf = useRef(0);
+  useEffect(() => {
+    if (to <= 0 || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setN(to);
+      return;
+    }
+    const start = performance.now();
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - start) / 800);
+      setN(Math.round(to * (1 - (1 - k) ** 3)));
+      if (k < 1) raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf.current);
+  }, [to]);
+  return n;
+}
+
+/** "#4 of 23 · 120 pts behind Ada", or the lead when first. */
+function StandingLine({ state }: { state: PlayerState }) {
+  const s = state.standing;
+  if (!state.rank || !s) return null;
+  let gap = "";
+  if (s.ahead) gap = `${s.ahead.gap} pts behind ${s.ahead.name}`;
+  else if (s.leadBy === 0) gap = "Tied for first";
+  else if (s.leadBy !== null) gap = `In the lead by ${s.leadBy} pts`;
+  return (
+    <div className="phone-standing">
+      <div className="phone-rank">#{state.rank} <span>of {s.of}</span></div>
+      {gap && <div className="phone-gap">{gap}</div>}
+    </div>
+  );
+}
+
+function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerState["result"]> }) {
+  const shown = useCountUp(r.points);
+  return (
+    <>
+      <div className="result-badge">{r.correct ? "✅" : "❌"}</div>
+      <h2 className="flush">{r.correct ? "Correct!" : state.answeredOption === null ? "No answer" : "Not quite"}</h2>
+      {r.points > 0 && <p className="phone-points">+{shown}</p>}
+      {r.streak >= 2 && (
+        <p className="phone-streak">🔥 {r.streak} in a row{r.streakBonus > 0 ? ` · +${r.streakBonus} streak bonus` : ""}</p>
+      )}
+      <StandingLine state={state} />
+    </>
+  );
+}
+
+/**
+ * The game on a player's phone. With `preview` (the quiz editor) nothing is sent to the
+ * server and no socket events are listened to.
+ */
+export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerState; onLeave: () => void; preview?: boolean }) {
   const secondsLeft = useCountdown(state.endsAt, state.serverNow);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<number | null>(null);
@@ -156,6 +212,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
   // "The host renamed you to …", shown for a few seconds.
   const [renamedTo, setRenamedTo] = useState("");
   useEffect(() => {
+    if (preview) return;
     const socket = getSocket();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onRenamed = ({ name }: { name: string }) => {
@@ -168,24 +225,27 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       socket.off("player:renamed", onRenamed);
       clearTimeout(timer);
     };
-  }, []);
+  }, [preview]);
   const renameNotice = renamedTo && <div className="rename-notice" role="status">The host renamed you to {renamedTo}</div>;
 
   async function answer(i: number) {
     if (pending !== null) return;
     setPending(i);
+    if (preview) return;
     const ack = await emit("player:answer", { optionIndex: i });
     if (!ack.ok) {
       setError(ack.error ?? "Could not send answer");
       setPending(null);
+    } else {
+      navigator.vibrate?.(40); // a short buzz: the answer counted (Android; iPhones ignore it)
     }
   }
 
   const header = (
-    <div className="stage-bar" style={{ padding: "10px 14px" }}>
+    <div className="stage-bar phone-bar">
       <span className="pill">{state.name}</span>
       {state.team && (
-        <span className="pill phone-team" style={{ background: state.team.color, color: "#fff" }}>{state.team.name}</span>
+        <span className="pill phone-team" style={{ background: state.team.color }}>{state.team.name}</span>
       )}
       <div className="spacer" />
       {state.phase === "question" && secondsLeft !== null && <span className="pill">⏱ {secondsLeft}</span>}
@@ -198,7 +258,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
   );
 
   const center = (children: React.ReactNode) => (
-    <div className="phone" style={{ background: "#0f172a" }}>
+    <div className="phone">
       {header}
       {hostAway}
       {renameNotice}
@@ -218,7 +278,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
 
   const royale = state.royale;
   const royaleHint = royale?.nextRule && state.phase === "leaderboard" && (
-    <p style={{ color: "#fca5a5", fontWeight: 700 }}>⚔ Elimination next: {describeRule(royale.nextRule)}</p>
+    <p className="phone-warning">⚔ Elimination next: {describeRule(royale.nextRule)}</p>
   );
 
   // Battle Royale: the moment of elimination, then spectating until the end.
@@ -228,7 +288,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           <>
             <div className="result-badge">💀</div>
             <h2>Eliminated!</h2>
-            <p style={{ fontSize: "1.4rem", fontWeight: 800 }}>{state.score} points</p>
+            <p className="phone-score">{state.score} points</p>
             {state.rank && <p className="muted">You placed #{state.rank}</p>}
           </>,
         )
@@ -257,7 +317,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       return center(
         team ? (
           <>
-            <p className="muted" style={{ margin: 0 }}>Your team is…</p>
+            <p className="muted flush">Your team is…</p>
             <div className="team-badge" style={{ background: team.color }}>{team.name}</div>
             <p className="muted">Look at the big screen to find your teammates.</p>
           </>
@@ -270,7 +330,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       return center(
         <>
           <h2>You're in!</h2>
-          {team && <p style={{ fontSize: "1.3rem", fontWeight: 800 }}>Your team: <span style={{ color: team.color }}>{team.name}</span></p>}
+          {team && <p className="phone-score">Your team: <span style={{ color: team.color }}>{team.name}</span></p>}
           <p className="muted">Watch the big screen. The game starts soon.</p>
         </>,
       );
@@ -280,7 +340,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       if (chosen !== null) {
         return center(
           <>
-            <div className="phone-btn" style={{ background: state.optionColors[chosen], width: 140, height: 140 }}>{OPTION_SHAPES[chosen]}</div>
+            <div className="phone-btn chosen" style={{ background: state.optionColors[chosen] }}>{OPTION_SHAPES[chosen]}</div>
             <h2>Answer locked in</h2>
             <p className="muted">Waiting for the others…</p>
           </>,
@@ -293,19 +353,19 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
         return center(<><h2>Get ready</h2><p className="muted">You joined during this question. You can play from the next one.</p></>);
       }
       return (
-        <div className="phone" style={{ background: "#0f172a" }}>
+        <div className="phone">
           {header}
           {hostAway}
-      {renameNotice}
+          {renameNotice}
           <div className={`phone-buttons n${state.optionCount}`}>
             {Array.from({ length: state.optionCount }, (_, i) => (
               <button key={i} className="phone-btn" style={{ background: state.optionColors[i] }} onClick={() => answer(i)} aria-label={`Option ${OPTION_LETTERS[i]}`}>
                 <span>{OPTION_SHAPES[i]}</span>
-                <span style={{ fontSize: "1.4rem" }}>{OPTION_LETTERS[i]}</span>
+                <span className="phone-btn-letter">{OPTION_LETTERS[i]}</span>
               </button>
             ))}
           </div>
-          {error && <div className="error" style={{ textAlign: "center", padding: 8 }}>{error}</div>}
+          {error && <div className="error phone-error">{error}</div>}
         </div>
       );
     }
@@ -316,13 +376,7 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       return center(
         r ? (
           <>
-            <div className="result-badge">{r.correct ? "✅" : "❌"}</div>
-            <h2>{r.correct ? "Correct!" : state.answeredOption === null ? "No answer" : "Not quite"}</h2>
-            {r.correct && <p style={{ fontSize: "1.6rem", fontWeight: 800 }}>+{r.points}</p>}
-            {r.streak >= 2 && (
-              <p className="phone-streak">🔥 {r.streak} in a row{r.streakBonus > 0 ? ` · +${r.streakBonus} streak bonus` : ""}</p>
-            )}
-            {state.rank && <p className="muted">You're #{state.rank}</p>}
+            <ResultScreen key={state.questionIndex} state={state} r={r} />
             {teamLine}
             {royaleHint}
           </>
@@ -337,10 +391,10 @@ function PlayerGame({ state, onLeave }: { state: PlayerState; onLeave: () => voi
         <>
           <div className="result-badge">🏁</div>
           <h2>Game over</h2>
-          <p style={{ fontSize: "1.6rem", fontWeight: 800 }}>{state.score} points</p>
-          {state.rank && <p className="muted">Final place: #{state.rank}</p>}
+          <p className="phone-points">{state.score} points</p>
+          {state.rank && <p className="muted">Final place: #{state.rank}{state.standing ? ` of ${state.standing.of}` : ""}</p>}
           {team && team.teamCount > 1 && (
-            <p style={{ fontWeight: 700 }}>{team.name} finished #{team.rank} of {team.teamCount} teams</p>
+            <p className="strong">{team.name} finished #{team.rank} of {team.teamCount} teams</p>
           )}
         </>,
       );
