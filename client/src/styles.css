@@ -204,7 +204,8 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
   [class*="aq-enter-"], .lb-row, .player-chip { animation: none !important; }
 }
 
-@media (max-width: 800px) {
+/* Inside the stage these follow the stage's own width (the host window, or the editor's copy). */
+@container (max-width: 800px) {
   .answers { grid-template-columns: 1fr; }
 }
 
@@ -271,7 +272,7 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
 .phone-team { display: inline-flex; align-items: center; gap: 6px; }
 .team-pick { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 10px; }
 .team-pick button { justify-content: space-between; font-size: 1.2rem; padding: 14px 18px; border-left: 10px solid; }
-@media (max-width: 800px) { .board-split { grid-template-columns: 1fr; } }
+@container (max-width: 800px) { .board-split { grid-template-columns: 1fr; } }
 .teams-window { width: 100%; max-width: none; max-height: none; min-height: 100vh; border-radius: 0; border: none; }
 .team-columns.reveal .team-col { animation: slide-up-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .team-badge { color: #fff; font-size: 2.4rem; font-weight: 900; padding: 18px 32px; border-radius: 18px; animation: pop 0.5s ease-out both; }
@@ -285,7 +286,7 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
   position: fixed; right: 16px; bottom: 16px; z-index: 5; text-align: center;
   background: var(--aq-surface); padding: 8px; border-radius: 14px; font-weight: 800; letter-spacing: 0.1em;
 }
-@media (max-width: 800px) { .join-banner.with-qr { flex-direction: column; text-align: center; } }
+@container (max-width: 800px) { .join-banner.with-qr { flex-direction: column; text-align: center; } }
 .stage-body.has-corner { padding-right: 136px; } /* keeps the corner QR off the content */
 
 /* ---------- question & answer media ---------- */
@@ -439,7 +440,7 @@ input.narrow { width: 90px; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .segmented button { border: 0; border-radius: 0; background: transparent; }
 .segmented button.active { background: var(--brand); color: #fff; }
-.editor-frame { aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35); flex: none; }
+.editor-frame { aspect-ratio: 16 / 9; min-width: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35); flex: none; }
 .editor-frame .stage { min-height: 0; }
 .editor-frame .corner-qr { position: absolute; }
 .editor-frame .aq-celebration { position: absolute; }
@@ -544,3 +545,81 @@ textarea.question-text.stage-input { background: var(--aq-surface); padding: 20p
   .rail-add { flex: none; }
   .inspector { border-left: 0; border-top: 1px solid var(--border); }
 }
+
+/* ---------- narrow stage (host on a small window, or the editor on a phone) ---------- */
+@container (max-width: 600px) {
+  .stage-bar { flex-wrap: wrap; gap: 6px 8px; padding: 10px 12px; font-size: 0.85rem; }
+  .stage-body { padding: 0 12px 16px; gap: 12px; }
+  .question-head { gap: 8px; }
+  .timer { min-width: 56px; height: 56px; font-size: 1.8rem; border-radius: 14px; }
+  .question-head .question-text, textarea.question-text.stage-input { padding: 12px 16px; font-size: 1.35rem; }
+  .question-side { max-width: none; flex-basis: 100%; }
+  .side-pill { font-size: 1rem; padding: 6px 14px; }
+  .answer { padding: 12px 14px; gap: 10px; font-size: 1.15rem; min-height: 64px; }
+  .answers.compact .answer { padding: 10px 12px; font-size: 1.05rem; }
+  .answer-img { height: 56px; }
+  .answer-tools { position: static; margin-left: auto; flex: none; }
+  .answer-tools button { width: 40px; height: 40px; font-size: 1.15rem; opacity: 1; }
+  .answer-add { font-size: 1.1rem; }
+  .media-slot { font-size: 1rem; }
+  .join-banner .url { font-size: 1.1rem; }
+  .join-banner .join-qr { width: 160px !important; height: 160px !important; }
+  .stage-title { font-size: 2rem; }
+  .podium { gap: 8px; }
+  .podium .place { width: 30%; }
+  .podium .name { font-size: 1.1rem; }
+  .lb-row { font-size: 1.1rem; padding: 8px 12px; grid-template-columns: 40px 1fr auto auto; gap: 8px; }
+  .streak-toggle { font-size: 0.9rem; }
+  .lobby-greeting { flex-direction: column; gap: 10px; font-size: 1.5rem; }
+}
+
+/* The editor's stage at the phone's own width: as tall as its content. */
+.editor-frame.fluid { aspect-ratio: auto; }
+.stage.fluid { height: auto; container-type: inline-size; }
+.stage.fluid .stage-body { overflow: visible; }
+
+/* ---------- projector view (phones) ---------- */
+.peek { position: fixed; inset: 0; z-index: 90; background: rgba(2, 6, 23, 0.92); display: flex; align-items: center; justify-content: center; padding: 12px; }
+/* min-width: 0 so the (unscaled) stage inside can't stretch the box; the frame scales it to fit. */
+.peek-body { flex: 1; min-width: 0; max-width: 1100px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.peek-body .editor-frame { width: 100%; min-width: 0; }
+
+/* ---------- settings sheet (phones) ---------- */
+.sheet-fab { position: fixed; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 40; border-radius: 999px; padding: 12px 18px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+.sheet-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(2, 6, 23, 0.55); display: flex; align-items: flex-end; }
+.inspector.sheet { width: 100%; max-height: 82vh; border: 0; border-top: 1px solid var(--border); border-radius: 18px 18px 0 0; padding: 6px 16px calc(24px + env(safe-area-inset-bottom)); animation: sheet-up 0.22s ease-out; }
+.sheet-handle { position: sticky; top: 0; z-index: 1; display: flex; justify-content: center; align-items: center; padding: 6px 0 8px; background: var(--panel); }
+.sheet-handle span { width: 44px; height: 5px; border-radius: 999px; background: var(--border); }
+.sheet-handle button { position: absolute; right: 0; }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+
+.show-narrow { display: none !important; }
+
+/* ---------- editor on a phone ---------- */
+@media (max-width: 700px) {
+  .hide-narrow { display: none !important; }
+  .show-narrow { display: flex !important; }
+  .editor-shell { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .editor-top { flex-wrap: nowrap; gap: 8px; padding: 8px 10px; position: sticky; top: 0; z-index: 30; }
+  .editor-top .logo { display: none; }
+  .editor-title { flex: 1; width: auto; }
+  .editor-top .save-state { font-size: 0.75rem; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .editor-top .spacer { display: none; }
+  /* tabs become an app-style bar at the bottom */
+  .editor-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; background: var(--panel); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .editor-tabs button { flex-direction: column; gap: 2px; font-size: 0.72rem; padding: 6px 2px; border: 0; border-radius: 10px; justify-content: center; }
+  .editor-tabs button.active { background: var(--panel-2); color: #fff; }
+  .tab-icon { font-size: 1.25rem; line-height: 1; }
+  .rail { padding: 8px; gap: 8px; }
+  .rail-item { width: 124px; }
+  .editor-center { padding: 10px 10px 76px; } /* room to scroll past the Settings button */
+  .stage-toolbar { gap: 6px; }
+  .stage-toolbar button { padding: 7px 10px; font-size: 0.9rem; }
+  .editor-frame { border-radius: 10px; }
+  .editor-settings { padding: 10px; }
+  .phone-frame { width: 100%; max-width: 340px; height: 600px; }
+  .inspector .music-slot { grid-template-columns: 1fr 1fr; }
+  .inspector .music-slot > span { grid-column: 1 / -1; }
+}
+.tab-icon { display: none; }
+@media (max-width: 700px) { .tab-icon { display: inline; } }

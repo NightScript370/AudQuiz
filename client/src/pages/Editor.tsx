@@ -21,7 +21,7 @@ import {
 } from "../editor/fields";
 import { MediaMenu } from "../editor/MediaMenu";
 import { Rail, isBlankQuestion, questionProblem } from "../editor/Rail";
-import { PhoneFrame, StageFrame, sampleHostState, sampleJoin, samplePlayerState } from "../editor/preview";
+import { Inspector, PhoneFrame, ProjectorPeek, StageFrame, sampleHostState, sampleJoin, samplePlayerState, useNarrow } from "../editor/preview";
 import { THEME_PRESETS, applyPreset } from "../editor/presets";
 import {
   DEFAULT_THEME,
@@ -65,11 +65,11 @@ function newQuestion(): QuestionInput {
 }
 
 type Tab = "questions" | "screens" | "theme" | "settings";
-const TABS: { id: Tab; label: string }[] = [
-  { id: "questions", label: "Questions" },
-  { id: "screens", label: "Lobby & final" },
-  { id: "theme", label: "Theme" },
-  { id: "settings", label: "Settings" },
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: "questions", label: "Questions", icon: "❓" },
+  { id: "screens", label: "Lobby & final", icon: "🏁" },
+  { id: "theme", label: "Theme", icon: "🎨" },
+  { id: "settings", label: "Settings", icon: "⚙️" },
 ];
 
 type Upload = (file: File) => Promise<MediaInfo>;
@@ -175,6 +175,8 @@ export default function Editor() {
   }
   saveRef.current = save;
 
+  const host = () => navigate(`/host/${id}#key=${encodeURIComponent(hostKey)}`);
+
   async function remove() {
     if (!confirm("Delete this quiz permanently? This cannot be undone.")) return;
     await api.deleteQuiz(id, editKey);
@@ -256,13 +258,14 @@ export default function Editor() {
         <nav className="tabs editor-tabs" role="tablist">
           {TABS.map((t) => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
-              {t.label}
+              <span className="tab-icon" aria-hidden>{t.icon}</span>
+              <span>{t.label}</span>
             </button>
           ))}
         </nav>
         <div className="spacer" />
         <span className={`save-state ${error ? "error" : "muted"}`} role="status">{error || status || (dirty ? "Unsaved changes" : "")}</span>
-        <button onClick={() => navigate(`/host/${id}#key=${encodeURIComponent(hostKey)}`)} disabled={dirty} title={dirty ? "Save first" : ""}>
+        <button className="hide-narrow" onClick={host} disabled={dirty} title={dirty ? "Save first" : ""}>
           Host this quiz
         </button>
         <button className="primary" onClick={save} disabled={!dirty} title="Save (Ctrl+S)">Save</button>
@@ -282,7 +285,7 @@ export default function Editor() {
       {tab === "screens" && <ScreensTab draft={draft} media={media} upload={upload} update={update} />}
       {tab === "theme" && <ThemeTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
       {tab === "settings" && (
-        <SettingsTab draft={draft} update={update} media={media} quizId={id} editKey={editKey} hostKey={hostKey} onMedia={onMedia} onDelete={remove} />
+        <SettingsTab draft={draft} update={update} media={media} quizId={id} editKey={editKey} hostKey={hostKey} onMedia={onMedia} onDelete={remove} onHost={host} dirty={dirty} />
       )}
     </div>
   );
@@ -291,7 +294,14 @@ export default function Editor() {
 // ======================= shared bits =======================
 
 /** Projector / Phone switch above the stage. */
-function ViewSwitch({ value, onChange, extra }: { value: "projector" | "phone"; onChange: (v: "projector" | "phone") => void; extra?: React.ReactNode }) {
+function ViewSwitch({ value, onChange, extra, onPeek }: {
+  value: "projector" | "phone";
+  onChange: (v: "projector" | "phone") => void;
+  extra?: React.ReactNode;
+  /** Phones: show the exact projector look. */
+  onPeek?: () => void;
+}) {
+  const narrow = useNarrow();
   return (
     <div className="stage-toolbar">
       <div className="segmented" role="group" aria-label="Preview">
@@ -299,6 +309,7 @@ function ViewSwitch({ value, onChange, extra }: { value: "projector" | "phone"; 
         <button aria-pressed={value === "phone"} className={value === "phone" ? "active" : ""} onClick={() => onChange("phone")}>📱 Phone</button>
       </div>
       {extra}
+      {narrow && onPeek && value === "projector" && <button onClick={onPeek}>🔍 Projector view</button>}
     </div>
   );
 }
@@ -327,6 +338,7 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
   const q = draft.questions[sel];
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [replay, setReplay] = useState(0);
+  const [peek, setPeek] = useState(false);
   const theme = mergeTheme(draft.theme, q.theme);
   const transition = q.transition ?? draft.transition;
   const urlOf = (mediaId: string | null) => media.find((m) => m.id === mediaId)?.url ?? null;
@@ -386,6 +398,7 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
         <ViewSwitch
           value={view}
           onChange={setView}
+          onPeek={() => setPeek(true)}
           extra={view === "projector" && transition !== "none" && (
             <button onClick={() => setReplay((k) => k + 1)} title="Replay this question's entrance">▶ Replay transition</button>
           )}
@@ -432,6 +445,20 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
                 }}
               />
             </StageFrame>
+            {peek && (
+              <ProjectorPeek onClose={() => setPeek(false)}>
+                <StageFrame theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} royale={royale} corner exact>
+                  <QuestionStage
+                    text={q.text}
+                    options={q.options.map((o) => ({ ...o, mediaUrl: urlOf(o.mediaId) }))}
+                    secondsLeft={q.timeLimitSec}
+                    totalSeconds={q.timeLimitSec}
+                    sideInfo={<div className="side-pill"><strong>0 / 8</strong> answered</div>}
+                    media={qMedia && qKind ? <QuestionMedia media={{ url: qMedia.url, kind: qKind }} /> : null}
+                  />
+                </StageFrame>
+              </ProjectorPeek>
+            )}
             <p className="muted stage-hint">
               Type straight onto the screen. ✓ marks a correct answer{q.shuffleAnswers ? ", 📌 keeps an answer in place when shuffling" : ""}; drop a picture onto an answer or the clip area to add it.
             </p>
@@ -445,10 +472,12 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
         )}
       </main>
 
-      <aside className="inspector" aria-label="Question settings">
+      <Inspector label="Question settings" buttonLabel={`⚙ Question ${sel + 1} settings`}>
         <div className="inspector-head">
           <h2>Question {sel + 1} <span className="muted">of {draft.questions.length}</span></h2>
           <div className="row">
+            <button onClick={() => ops.move(sel, sel - 1)} disabled={sel === 0} aria-label="Move earlier" title="Move earlier">↑</button>
+            <button onClick={() => ops.move(sel, sel + 1)} disabled={sel === draft.questions.length - 1} aria-label="Move later" title="Move later">↓</button>
             <button onClick={() => ops.duplicate(sel)}>Duplicate</button>
             <button className="danger" onClick={() => { if (confirm(`Delete question ${sel + 1}?`)) ops.remove(sel); }}>Delete</button>
           </div>
@@ -513,7 +542,7 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
         )}
 
         <MoreOptions q={q} quiz={draft} sel={sel} media={media} upload={upload} onChange={onChange} />
-      </aside>
+      </Inspector>
     </div>
   );
 }
@@ -566,6 +595,7 @@ function ScreensTab({ draft, media, upload, update }: {
   const [screen, setScreen] = useState<"lobby" | "final">("lobby");
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [burst, setBurst] = useState(0);
+  const [peek, setPeek] = useState(false);
   const theme = draft.theme;
   const lobby: LobbyGreeting = theme.lobby ?? { message: "", mediaId: null };
   const setLobby = (patch: Partial<LobbyGreeting>) => {
@@ -610,6 +640,7 @@ function ScreensTab({ draft, media, upload, update }: {
         <ViewSwitch
           value={view}
           onChange={setView}
+          onPeek={() => setPeek(true)}
           extra={
             <>
               <div className="segmented" role="group" aria-label="Screen">
@@ -641,10 +672,17 @@ function ScreensTab({ draft, media, upload, update }: {
             })}
           />
         )}
+        {peek && (
+          <ProjectorPeek onClose={() => setPeek(false)}>
+            <StageFrame theme={theme} quizTitle={draft.title} royale={draft.mode === "battle_royale"} exact>
+              {screen === "lobby" ? <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} /> : <Final state={state} />}
+            </StageFrame>
+          </ProjectorPeek>
+        )}
         {view === "projector" && screen === "lobby" && <p className="muted stage-hint">Click the greeting line to type; click the picture box to add one. Names are examples.</p>}
       </main>
 
-      <aside className="inspector" aria-label="Lobby and final screen settings">
+      <Inspector label="Lobby and final screen settings">
         {screen === "lobby" ? (
           <>
             <div className="inspector-head"><h2>Lobby</h2></div>
@@ -680,7 +718,7 @@ function ScreensTab({ draft, media, upload, update }: {
             </Section>
           </>
         )}
-      </aside>
+      </Inspector>
     </div>
   );
 }
@@ -692,6 +730,8 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
 }) {
   const [reveal, setReveal] = useState(false);
   const [undo, setUndo] = useState<{ theme: Theme; name: string } | null>(null);
+  const [peek, setPeek] = useState(false);
+  const narrow = useNarrow();
   const q = draft.questions[sel];
   const theme = draft.theme;
   const urlOf = (mediaId: string | null) => media.find((m) => m.id === mediaId)?.url ?? null;
@@ -708,21 +748,28 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
             <button aria-pressed={!reveal} className={!reveal ? "active" : ""} onClick={() => setReveal(false)}>Question</button>
             <button aria-pressed={reveal} className={reveal ? "active" : ""} onClick={() => setReveal(true)}>Answer reveal</button>
           </div>
+          {narrow && <button onClick={() => setPeek(true)}>🔍 Projector view</button>}
           <span className="muted">The quiz's look{q?.theme ? " (question " + (sel + 1) + " has its own changes, not shown here)" : ""}</span>
         </div>
-        <StageFrame theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} corner>
-          <QuestionStage
-            text={text}
-            options={options}
-            secondsLeft={reveal ? null : 20}
-            totalSeconds={30}
-            reveal={reveal ? { counts: options.map((_, i) => [7, 2, 1, 0, 3, 1][i]) } : null}
-            sideInfo={reveal ? null : <div className="side-pill"><strong>3 / 8</strong> answered</div>}
-          />
-        </StageFrame>
+        {[false, true].map((exact) => {
+          if (exact && !peek) return null;
+          const stage = (
+            <StageFrame key={String(exact)} theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} corner exact={exact}>
+              <QuestionStage
+                text={text}
+                options={options}
+                secondsLeft={reveal ? null : 20}
+                totalSeconds={30}
+                reveal={reveal ? { counts: options.map((_, i) => [7, 2, 1, 0, 3, 1][i]) } : null}
+                sideInfo={reveal ? null : <div className="side-pill"><strong>3 / 8</strong> answered</div>}
+              />
+            </StageFrame>
+          );
+          return exact ? <ProjectorPeek key="peek" onClose={() => setPeek(false)}>{stage}</ProjectorPeek> : stage;
+        })}
       </main>
 
-      <aside className="inspector" aria-label="Theme">
+      <Inspector label="Theme" buttonLabel="🎨 Theme settings">
         <div className="inspector-head"><h2>Theme</h2></div>
         <Section title="Start from a preset" hint="Replaces colors, font, background effects, counter and highlight. Your lobby greeting and celebration stay.">
           <div className="preset-grid">
@@ -756,7 +803,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
           <ThemeFields theme={theme} media={media} onUpload={upload} onChange={(t) => setTheme(t as Theme)} />
           <div><button onClick={() => { setUndo({ theme, name: "Default" }); setTheme({ ...DEFAULT_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null }); }}>Reset to the default theme</button></div>
         </Section>
-      </aside>
+      </Inspector>
     </div>
   );
 }
@@ -772,10 +819,16 @@ function SettingsTab(props: {
   hostKey: string;
   onMedia: (m: MediaInfo[]) => void;
   onDelete: () => void;
+  onHost: () => void;
+  dirty: boolean;
 }) {
   const { draft, update, media } = props;
   return (
     <div className="editor-settings">
+      <div className="card row spread show-narrow">
+        <span className="muted">{props.dirty ? "Save your changes before hosting." : "Open a room and start a game."}</span>
+        <button className="primary" onClick={props.onHost} disabled={props.dirty}>Host this quiz</button>
+      </div>
       <div className="card stack">
         <h2>Quiz details</h2>
         <label className="field">
