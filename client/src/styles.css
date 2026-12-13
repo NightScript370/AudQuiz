@@ -130,6 +130,9 @@ label.field > input, label.field > textarea, label.field > select { color: var(-
   font-weight: 800;
   text-align: center;
 }
+.aq-cursor { display: inline-block; margin-left: 2px; animation: aq-blink 1s steps(1, end) infinite; }
+@keyframes aq-blink { 50%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .aq-cursor { animation: none; } }
 /* Timer, question and answered count share one row; the time bar runs underneath. */
 .question-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .question-head .question-text { flex: 1; min-width: 0; padding: 20px 28px; }
@@ -382,6 +385,9 @@ button.answer { border: none; font-family: inherit; text-align: left; }
 /* ---------- lobby greeting and final celebration ---------- */
 .lobby-greeting { display: flex; align-items: center; justify-content: center; gap: 20px; font-size: clamp(1.6rem, 4cqw, 3.2rem); font-weight: 800; color: var(--aq-accent); text-align: center; }
 .lobby-greeting img { max-height: 120px; max-width: 30cqw; object-fit: contain; }
+.lobby-rotator { animation: aq-fade-in 0.4s ease-out; }
+@keyframes aq-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .lobby-rotator { animation: none; } }
 .aq-backdrop.aq-celebration { z-index: 5; }
 .font-sample { font-size: 1.3rem; padding: 0 8px; }
 

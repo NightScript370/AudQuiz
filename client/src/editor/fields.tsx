@@ -398,6 +398,7 @@ export const PATTERN_LABELS: Record<PatternKind, string> = {
   dots: "Dots",
   stars: "Six-pointed stars",
   flames: "Flickering flames",
+  matrix: "Falling binary (matrix rain)",
   image: "My picture, repeated",
 };
 

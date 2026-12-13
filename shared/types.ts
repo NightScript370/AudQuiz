@@ -118,7 +118,7 @@ export function litCandles(count: number, questionIndex: number, total: number):
 
 // ---------- Background effects (projector only) ----------
 
-export const PATTERN_KINDS = ["stripes", "squares", "diamonds", "dots", "stars", "flames", "image"] as const;
+export const PATTERN_KINDS = ["stripes", "squares", "diamonds", "dots", "stars", "flames", "matrix", "image"] as const;
 export type PatternKind = (typeof PATTERN_KINDS)[number];
 
 export const PATTERN_DIRECTIONS = ["up", "down", "left", "right", "up-left", "up-right", "down-left", "down-right"] as const;

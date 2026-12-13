@@ -1,5 +1,32 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { OPTION_LETTERS, OPTION_SHAPES } from "../lib";
+
+const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** The question text, typed out letter by letter with a blinking terminal cursor at the end. */
+function TypedText({ text }: { text: string }) {
+  const [shown, setShown] = useState(prefersReducedMotion() ? text.length : 0);
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setShown(text.length);
+      return;
+    }
+    setShown(0);
+    let i = 0;
+    const id = setInterval(() => {
+      i++;
+      setShown(i);
+      if (i >= text.length) clearInterval(id);
+    }, 16);
+    return () => clearInterval(id);
+  }, [text]);
+  return (
+    <>
+      {text.slice(0, shown)}
+      <span className="aq-cursor" aria-hidden="true">█</span>
+    </>
+  );
+}
 
 /** Editor-only: makes the stage editable in place (the quiz editor's WYSIWYG view). */
 export interface StageEdit {
@@ -90,7 +117,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
             onChange={(e) => edit.onText(e.target.value.replace(/\n/g, " "))}
           />
         ) : (
-          <div className="question-text">{text}</div>
+          <div className="question-text"><TypedText text={text} /></div>
         )}
         {sideInfo && <div className="question-side">{sideInfo}</div>}
         {fraction !== null && (

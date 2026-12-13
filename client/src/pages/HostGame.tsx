@@ -12,6 +12,18 @@ import { describeRule, type HostState, type QuizSummary } from "../../../shared/
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
+/** A lobby message with "|"-separated parts rotates through them; one part just sits there as before. */
+function RotatingLine({ text }: { text: string }) {
+  const lines = useMemo(() => text.split("|").map((s) => s.trim()).filter(Boolean), [text]);
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (lines.length < 2) return;
+    const id = setInterval(() => setI((n) => (n + 1) % lines.length), 2200);
+    return () => clearInterval(id);
+  }, [lines]);
+  return <span key={i} className="lobby-rotator">{lines[i] ?? ""}</span>;
+}
+
 export default function HostGame() {
   const { id = "" } = useParams();
   const key = useMemo(keyFromHash, []);
@@ -501,7 +513,7 @@ export function Lobby({ state, joinUrl, qrUrl, onPlayer, greeting: greetingOverr
         (greeting && (greeting.message || greeting.mediaId) && (
           <div className="lobby-greeting">
             {greeting.mediaId && <img src={`/media/${greeting.mediaId}`} alt="" />}
-            {greeting.message && <span>{greeting.message}</span>}
+            {greeting.message && <RotatingLine text={greeting.message} />}
           </div>
         ))}
       <div className="join-banner with-qr">

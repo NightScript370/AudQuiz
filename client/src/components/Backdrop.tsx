@@ -40,6 +40,20 @@ function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, co
     }).join(" ");
     return `<polygon points="${tri(0)}" fill="none" stroke-width="${r * 0.14}" stroke-linejoin="round"/><polygon points="${tri(Math.PI)}" fill="none" stroke-width="${r * 0.14}" stroke-linejoin="round"/>`;
   };
+  // A scattered grid of 0s and 1s; fixed per tile (not random each render) so the tile still repeats seamlessly.
+  const binary = (() => {
+    const bits = [1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0];
+    const cols = 3, rows = 3;
+    let out = "";
+    for (let col = 0; col < cols; col++) {
+      for (let row = 0; row < rows; row++) {
+        const x = (col + 0.5) * (s / cols);
+        const y = (row + 0.5) * (s / rows);
+        out += `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="ui-monospace,'JetBrains Mono',monospace" font-size="${(s / rows * 0.62).toFixed(1)}" text-anchor="middle" dominant-baseline="central">${bits[(col * rows + row) % bits.length]}</text>`;
+      }
+    }
+    return out;
+  })();
   const c = safeColor(color);
   const h = s / 2;
   const shapes: Record<typeof kind, string> = {
@@ -50,6 +64,7 @@ function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, co
     dots: `<circle cx="${h}" cy="${h}" r="${s * 0.18}"/>`,
     stars: star(s * 0.25, s * 0.27, s * 0.16) + star(s * 0.75, s * 0.77, s * 0.16),
     flames: flame(s * 0.25, s * 0.45, s * 0.34, 0) + flame(s * 0.75, s * 0.95, s * 0.34, 0.5),
+    matrix: binary,
   };
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}"><g fill="${c}" stroke="${c}">${shapes[kind]}</g></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
