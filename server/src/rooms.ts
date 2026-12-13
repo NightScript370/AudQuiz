@@ -3,8 +3,15 @@ import { shuffleForGame } from "./shuffle";
 import { mediaUrl } from "./db";
 import {
   mergeTheme,
-  scoreFor,
+  segmentScore,
+  segmentIndexAt,
+  autoEliminationPoints,
+  finalistsCut,
   streakBonus,
+  type EliminationRule,
+  type SavedSegment,
+  type SegmentState,
+  type Theme,
   selectEliminated,
   compareRank,
   resolveMusic,
@@ -102,7 +109,7 @@ export class Room {
     this.clearTeams();
     const p = this.addPlayer("You", socketId);
     this.solo = { playerId: p.id, picks: [] };
-    this.startQuestion(0);
+    this.goTo(0);
     this.broadcast();
     return null;
   }
@@ -204,11 +211,49 @@ export class Room {
   }
 
   /** Elimination rule that ends the group at the current question, if any. */
-  currentRule() {
+  /**
+   * Battle Royale: the elimination after the current question, if any. Segment eliminations come
+   * after a segment's last question; a quiz without them can spread automatic ones evenly.
+   */
+  currentRule(): EliminationRule | null {
     if (!this.royale || this.questionIndex < 0) return null;
-    if (this.questionIndex >= this.quiz.questions.length - 1) return null;
-    return this.quiz.questions[this.questionIndex].eliminationAfter ?? null;
+    const qi = this.questionIndex;
+    const total = this.quiz.questions.length;
+    if (qi >= total - 1) return null; // the game ends after the last question
+    if (this.quiz.segments.some((sg) => sg.eliminationAfter && sg.count > 0)) {
+      const seg = this.segmentAt(qi);
+      return seg?.eliminationAfter && qi === seg.start + seg.count - 1 ? seg.eliminationAfter : null;
+    }
+    const auto = this.quiz.royaleAuto;
+    if (!auto) return null;
+    const points = autoEliminationPoints(total, auto.count);
+    const k = points.indexOf(qi);
+    if (k < 0) return null;
+    if (auto.mode === "rules") return auto.rules[k] ?? null;
+    return { type: "bottom_n", value: finalistsCut(this.alivePlayers().length, points.length - k, auto.finalists) };
   }
+
+  /** The segment holding question `index`, if any. */
+  segmentAt(index: number): SavedSegment | null {
+    return this.quiz.segments[segmentIndexAt(this.quiz.segments, index)] ?? null;
+  }
+
+  /** The question whose segment title screen is showing ("intro" phase). */
+  introAt = -1;
+
+  /** Goes to question `index`, through its segment's title screen when it starts one. */
+  private goTo(index: number) {
+    const seg = this.segmentAt(index);
+    if (seg && seg.showIntro && seg.start === index) {
+      this.clearTimer();
+      this.introAt = index;
+      this.phase = "intro";
+      this.endsAt = null;
+    } else {
+      this.startQuestion(index);
+    }
+  }
+
 
   // ---------- teams ----------
 
@@ -359,10 +404,13 @@ export class Room {
         if (this.teamConfig?.hidden) {
           this.fillUnassigned();
           this.phase = "teams";
-        } else this.startQuestion(0);
+        } else this.goTo(0);
         break;
       case "teams":
-        this.startQuestion(0);
+        this.goTo(0);
+        break;
+      case "intro":
+        this.startQuestion(this.introAt);
         break;
       case "question":
         // While a clip plays, Next opens answering early (e.g. autoplay was blocked).
@@ -371,20 +419,27 @@ export class Room {
         return; // both broadcast
       case "reveal":
         // Solo play skips the one-person leaderboard.
-        if (this.solo && hasMore) this.startQuestion(this.questionIndex + 1);
-        else this.phase = hasMore ? "leaderboard" : "final";
+        if (!hasMore) this.phase = "final";
+        else if (this.solo) this.goTo(this.questionIndex + 1);
+        else {
+          // A segment may show its leaderboard only at its end (an elimination always shows it).
+          const seg = this.segmentAt(this.questionIndex);
+          const board = !seg || seg.leaderboard === "every" || this.questionIndex === seg.start + seg.count - 1 || !!this.currentRule();
+          if (board) this.phase = "leaderboard";
+          else this.goTo(this.questionIndex + 1);
+        }
         break;
       case "leaderboard":
         if (this.currentRule()) {
           this.applyElimination();
           this.phase = "elimination";
         } else {
-          this.startQuestion(this.questionIndex + 1);
+          this.goTo(this.questionIndex + 1);
         }
         break;
       case "elimination":
         if (this.alivePlayers().length <= 1) this.phase = "final";
-        else this.startQuestion(this.questionIndex + 1);
+        else this.goTo(this.questionIndex + 1);
         break;
       case "final":
         return;
@@ -392,13 +447,13 @@ export class Room {
     this.broadcast();
   }
 
-  lastElimination: { ruleIndex: number; ids: string[] } | null = null;
+  lastElimination: { rule: EliminationRule; ids: string[] } | null = null;
 
   private applyElimination() {
     const rule = this.currentRule()!;
     const out = selectEliminated(this.alivePlayers(), rule);
     for (const p of out) p.eliminatedAfter = this.questionIndex;
-    this.lastElimination = { ruleIndex: this.questionIndex, ids: out.map((p) => p.id) };
+    this.lastElimination = { rule, ids: out.map((p) => p.id) };
   }
 
   private startQuestion(index: number) {
@@ -456,7 +511,8 @@ export class Room {
       if (a?.correct) {
         p.streak += 1;
         if (this.streaks) {
-          p.lastBonus = streakBonus(p.streak);
+          const seg = this.segmentAt(this.questionIndex);
+          p.lastBonus = seg?.streaks === false ? 0 : streakBonus(p.streak) * (seg?.pointsMultiplier ?? 1);
           p.score += p.lastBonus;
           p.lastPoints += p.lastBonus;
         }
@@ -496,7 +552,7 @@ export class Room {
     if (this.endsAt !== null && now > this.endsAt + ANSWER_GRACE_MS) return "Time is up";
     const elapsedMs = now - this.questionStartedAt;
     const correct = q.options[optionIndex].isCorrect;
-    const points = scoreFor(correct, elapsedMs, q.timeLimitSec * 1000);
+    const points = segmentScore(correct, elapsedMs, q.timeLimitSec * 1000, this.segmentAt(this.questionIndex));
     this.answers.set(player.id, { optionIndex, elapsedMs, correct, points });
 
     // End early once every connected, eligible player has answered.
@@ -561,8 +617,8 @@ export class Room {
         media: q.mediaId && q.mediaKind && q.mediaKind !== "font" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
         awaitingMedia: this.awaitingMedia,
         timeLimitSec: q.timeLimitSec,
-        theme: mergeTheme(this.quiz.theme, q.theme),
-        transition: q.transition ?? this.quiz.transition,
+        theme: this.themeAt(this.questionIndex),
+        transition: q.transition ?? this.segmentAt(this.questionIndex)?.transition ?? this.quiz.transition,
       },
       quizTheme: this.quiz.theme,
       music: this.currentMusic(),
@@ -579,7 +635,34 @@ export class Room {
       royale: this.royaleState(),
       teams: this.teamsState(),
       streaks: this.streaks,
+      segment: this.segmentState(),
       solo: this.solo && this.soloState(),
+    };
+  }
+
+  /** Quiz theme → segment look → question look. */
+  themeAt(index: number): Theme {
+    const q = this.quiz.questions[index];
+    return mergeTheme(mergeTheme(this.quiz.theme, this.segmentAt(index)?.theme), q?.theme);
+  }
+
+  /** The segment being introduced or played, for the top-bar pill and the title screen. */
+  private segmentState(): SegmentState | null {
+    const intro = this.phase === "intro";
+    const playing = ["question", "reveal", "leaderboard", "elimination"].includes(this.phase);
+    const at = intro ? this.introAt : playing ? this.questionIndex : -1;
+    const seg = at >= 0 ? this.segmentAt(at) : null;
+    if (!seg) return null;
+    return {
+      name: seg.name,
+      description: seg.description,
+      mediaUrl: mediaUrl(seg.mediaId),
+      position: intro ? null : at - seg.start + 1,
+      count: seg.count,
+      pointsMultiplier: seg.pointsMultiplier,
+      speedBonus: seg.speedBonus,
+      leaderboard: seg.leaderboard,
+      theme: mergeTheme(this.quiz.theme, seg.theme),
     };
   }
 
@@ -603,9 +686,15 @@ export class Room {
 
   /** Every phase is a music screen; question-level overrides apply while a question is current. */
   currentMusic(): HostState["music"] {
-    const q = this.questionIndex >= 0 && this.phase !== "lobby" && this.phase !== "final" ? this.quiz.questions[this.questionIndex] : null;
+    if (this.phase === "intro") {
+      const slot = resolveMusic("intro", this.quiz.music, this.segmentAt(this.introAt)?.music);
+      return slot ? { url: mediaUrl(slot.mediaId)!, loop: slot.loop } : null;
+    }
+    const inGame = this.questionIndex >= 0 && this.phase !== "lobby" && this.phase !== "final" && this.phase !== "teams";
+    const q = inGame ? this.quiz.questions[this.questionIndex] : null;
+    const seg = inGame ? this.segmentAt(this.questionIndex) : null;
     // The team reveal screen keeps the lobby music.
-    const slot = resolveMusic(this.phase === "teams" ? "lobby" : this.phase, this.quiz.music, q?.music);
+    const slot = resolveMusic(this.phase === "teams" ? "lobby" : this.phase, this.quiz.music, seg?.music, q?.music);
     return slot ? { url: mediaUrl(slot.mediaId)!, loop: slot.loop } : null;
   }
 
@@ -616,7 +705,7 @@ export class Room {
       aliveCount: this.alivePlayers().length,
       nextRule: this.currentRule(),
       lastElimination: last && {
-        rule: this.quiz.questions[last.ruleIndex].eliminationAfter!,
+        rule: last.rule,
         eliminated: last.ids.map((id) => ({ id, name: this.players.get(id)?.name ?? "?" })),
       },
     };
@@ -626,7 +715,8 @@ export class Room {
     const myTeam = teams && !teams.secret ? teams.teams.find((t) => t.id === p.teamId) : undefined;
     const q = this.questionIndex >= 0 ? this.quiz.questions[this.questionIndex] : null;
     const a = this.answers.get(p.id);
-    const theme = q ? mergeTheme(this.quiz.theme, q.theme) : this.quiz.theme;
+    const theme = q ? this.themeAt(this.questionIndex) : this.quiz.theme;
+    const introSeg = this.phase === "intro" ? this.segmentAt(this.introAt) : null;
     const revealed = this.phase === "reveal" || this.phase === "leaderboard" || this.phase === "final";
     return {
       code: this.code,
@@ -672,6 +762,7 @@ export class Room {
             full: t.capacity !== null && t.memberIds.length >= t.capacity,
           }))
         : null,
+      segment: introSeg && { name: introSeg.name, description: introSeg.description, pointsMultiplier: introSeg.pointsMultiplier },
     };
   }
 

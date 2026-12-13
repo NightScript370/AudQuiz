@@ -101,7 +101,11 @@ function HostStage({
   state, onNext, onEnd, onTeamsWindow,
 }: { state: HostState; onNext: () => void; onEnd: () => void; onTeamsWindow: (hidden: boolean) => void }) {
   const secondsLeft = useCountdown(state.endsAt, state.serverNow);
-  const theme = state.question && ["question", "reveal", "leaderboard"].includes(state.phase) ? state.question.theme : state.quizTheme;
+  const theme =
+    state.phase === "intro" && state.segment ? state.segment.theme
+    : state.question && ["question", "reveal", "leaderboard"].includes(state.phase) ? state.question.theme
+    : state.quizTheme;
+  const seg = state.segment;
   const royale = state.royale;
   const transition = state.question?.transition ?? "fade";
   const origin = usePublicOrigin();
@@ -125,8 +129,12 @@ function HostStage({
   const nextLabel: Record<HostState["phase"], string> = {
     lobby: "Start", // no hint on the projector that hidden teams exist
     teams: "First question",
+    intro: "Begin",
     question: awaitingMedia ? "Open answers" : "End question",
-    reveal: state.questionIndex + 1 < state.totalQuestions ? (solo ? "Next question" : "Leaderboard") : "Final results",
+    reveal: state.questionIndex + 1 >= state.totalQuestions ? "Final results"
+      // A segment showing its leaderboard only at its end (an elimination always shows it).
+      : solo || (seg?.leaderboard === "end" && seg.position !== null && seg.position < seg.count && !royale?.nextRule) ? "Next question"
+      : "Leaderboard",
     leaderboard: royale?.nextRule ? "Eliminate ⚔" : "Next question",
     elimination: royale && royale.aliveCount <= 1 ? "Final results" : "Next question",
     final: "",
@@ -171,9 +179,10 @@ function HostStage({
       {state.phase === "final" && <Celebration config={state.quizTheme.celebration} />}
       <div className="stage-bar">
         <span className="pill">{state.quizTitle}</span>
-        {state.questionIndex >= 0 && state.phase !== "final" && (
+        {state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro" && (
           <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} />
         )}
+        {seg && state.phase !== "intro" && <SegmentPill segment={seg} />}
         {royale && <span className="pill">⚔ Battle Royale{state.phase !== "lobby" ? ` · ${royale.aliveCount} left` : ""}</span>}
         <div className="spacer" />
         {solo ? <span className="pill">🎮 Solo · <strong className="accent">{solo.score}</strong> pts</span> : <JoinPill joinUrl={joinUrl} code={state.code} />}
@@ -189,6 +198,7 @@ function HostStage({
       <div key={`${state.phase}-${state.questionIndex}`} className={`stage-body aq-enter-${state.phase === "question" ? transition : "fade"} ${!solo && state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
         {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} onPlayer={setActionsFor} />}
         {state.phase === "teams" && <TeamReveal state={state} />}
+        {state.phase === "intro" && seg && <SegmentIntro segment={seg} />}
 
         {(state.phase === "question" || state.phase === "reveal") && state.question && (
           <QuestionStage
@@ -306,6 +316,44 @@ function SoloReview({ solo }: { solo: NonNullable<HostState["solo"]> }) {
         })}
       </div>
     </>
+  );
+}
+
+type SegmentInfo = Pick<NonNullable<HostState["segment"]>, "name" | "description" | "mediaUrl" | "count" | "pointsMultiplier" | "speedBonus">;
+
+/** Top bar: the segment being played and where in it ("Geography · 2 of 5"). */
+export function SegmentPill({ segment }: { segment: Pick<SegmentInfo, "name" | "count" | "pointsMultiplier"> & { position: number | null } }) {
+  return (
+    <span className="pill segment-pill">
+      {segment.name}
+      {segment.position !== null && <> · {segment.position} of {segment.count}</>}
+      {segment.pointsMultiplier > 1 && <strong className="accent"> ×{segment.pointsMultiplier}</strong>}
+    </span>
+  );
+}
+
+/**
+ * A segment's title screen. In the editor, `edit` puts inputs (and the picture menu) where the
+ * name, description and picture go.
+ */
+export function SegmentIntro({ segment, edit }: {
+  segment: SegmentInfo;
+  edit?: { name: React.ReactNode; description: React.ReactNode; picture: React.ReactNode };
+}) {
+  const perks = [
+    segment.pointsMultiplier > 1 && `×${segment.pointsMultiplier} points`,
+    !segment.speedBonus && "No speed bonus: every right answer scores full points",
+  ].filter(Boolean) as string[];
+  return (
+    <div className="segment-intro">
+      {edit ? edit.picture : segment.mediaUrl && <img className="segment-intro-img" src={segment.mediaUrl} alt="" />}
+      {edit ? edit.name : <h1 className="segment-intro-name">{segment.name}</h1>}
+      {edit ? edit.description : segment.description && <div className="segment-intro-desc">{segment.description}</div>}
+      <div className="segment-intro-meta">
+        <span className="side-pill small">{segment.count} question{segment.count === 1 ? "" : "s"}</span>
+        {perks.map((p) => <span key={p} className="side-pill small accent-pill">{p}</span>)}
+      </div>
+    </div>
   );
 }
 

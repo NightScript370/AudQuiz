@@ -18,6 +18,13 @@ import {
   ELIMINATION_TYPES,
   ELIMINATION_LIMITS,
   QUESTION_MUSIC_SCREENS,
+  SEGMENT_MUSIC_SCREENS,
+  LEADERBOARD_AFTER,
+  POINTS_MULTIPLIERS,
+  ROYALE_AUTO_MODES,
+  ROYALE_AUTO_LIMITS,
+  MAX_SEGMENT_NAME_LENGTH,
+  MAX_SEGMENT_DESCRIPTION_LENGTH,
   TIMER_STARTS,
   PATTERN_KINDS,
   PATTERN_DIRECTIONS,
@@ -94,6 +101,33 @@ const eliminationRule = z
   .object({ type: z.enum(ELIMINATION_TYPES), value: z.number().int() })
   .refine((r) => r.value >= ELIMINATION_LIMITS[r.type].min && r.value <= ELIMINATION_LIMITS[r.type].max, "Elimination value is out of range");
 
+const segmentSchema = z.object({
+  name: z.string().trim().min(1, "Each segment needs a name").max(MAX_SEGMENT_NAME_LENGTH),
+  description: z.string().trim().max(MAX_SEGMENT_DESCRIPTION_LENGTH),
+  mediaId: z.string().max(64).nullable().optional(),
+  showIntro: z.boolean(),
+  start: z.number().int().min(0),
+  count: z.number().int().min(0),
+  theme: themeSchema.partial().nullable(),
+  music: z.record(z.string(), z.unknown()).nullable(),
+  transition: transition.nullable(),
+  defaultTimeLimitSec: z.number().int().min(MIN_TIME_LIMIT_SEC).max(MAX_TIME_LIMIT_SEC).nullable(),
+  pointsMultiplier: z.number().int().refine((n) => (POINTS_MULTIPLIERS as readonly number[]).includes(n), "Points multiplier must be 1, 2 or 3"),
+  streaks: z.boolean(),
+  speedBonus: z.boolean(),
+  leaderboard: z.enum(LEADERBOARD_AFTER),
+  eliminationAfter: eliminationRule.nullable(),
+});
+
+const royaleAutoSchema = z
+  .object({
+    count: z.number().int().min(ROYALE_AUTO_LIMITS.count.min).max(ROYALE_AUTO_LIMITS.count.max),
+    mode: z.enum(ROYALE_AUTO_MODES),
+    rules: z.array(eliminationRule).max(ROYALE_AUTO_LIMITS.count.max),
+    finalists: z.number().int().min(ROYALE_AUTO_LIMITS.finalists.min).max(ROYALE_AUTO_LIMITS.finalists.max),
+  })
+  .refine((a) => a.mode !== "rules" || a.rules.length === a.count, "Each automatic elimination needs a rule");
+
 const quizInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().max(2000),
@@ -103,6 +137,9 @@ const quizInputSchema = z.object({
   music: z.record(z.string(), z.unknown()),
   transition,
   shuffleQuestions: z.boolean().optional(),
+  shuffleSegments: z.boolean().optional(),
+  royaleAuto: royaleAutoSchema.nullable().optional(),
+  segments: z.array(segmentSchema).max(100).optional(),
   questions: z
     .array(
       z.object({
@@ -111,7 +148,6 @@ const quizInputSchema = z.object({
         music: z.record(z.string(), z.unknown()).nullable(),
         transition: transition.nullable(),
         theme: themeSchema.partial().nullable(),
-        eliminationAfter: eliminationRule.nullable().optional(),
         mediaId: z.string().max(64).nullable().optional(),
         timerStart: z.enum(TIMER_STARTS).optional(),
         shuffleAnswers: z.boolean().optional(),
@@ -131,6 +167,15 @@ const quizInputSchema = z.object({
       }),
     )
     .max(200),
+}).superRefine((quiz, ctx) => {
+  // Segments are sorted, non-overlapping ranges of the questions.
+  let end = 0;
+  for (const [i, seg] of (quiz.segments ?? []).entries()) {
+    if (seg.start < end || seg.start + seg.count > quiz.questions.length) {
+      ctx.addIssue({ code: "custom", path: ["segments", i], message: `Segment "${seg.name}" covers questions that don't exist or belong to another segment` });
+    }
+    end = seg.start + seg.count;
+  }
 });
 
 // ---------- helpers ----------
@@ -156,11 +201,21 @@ async function requireEditable(req: Request, res: Response) {
   return quiz;
 }
 
-/** Cleans a question's music overrides; the elimination slot only exists on a question that ends a group. */
-function questionMusic(raw: unknown, ownMedia: Set<string>, endsGroup: boolean) {
-  const keys = QUESTION_MUSIC_SCREENS.filter((k) => k !== "elimination" || endsGroup);
+/**
+ * Cleans a question's music overrides. `legacyElimination`: a quiz saved before segments, whose
+ * question still carries a group's elimination music (it becomes the segment's on the next save).
+ */
+function questionMusic(raw: unknown, ownMedia: Set<string>, legacyElimination = false) {
+  const keys = legacyElimination ? [...QUESTION_MUSIC_SCREENS, "elimination" as const] : QUESTION_MUSIC_SCREENS;
   const m = cleanMusic(raw, keys, ownMedia);
   return Object.keys(m).length ? m : undefined; // undefined = column stays NULL
+}
+
+/** Cleans a segment's music overrides; the elimination slot only matters with an elimination. */
+function segmentMusic(raw: unknown, ownMedia: Set<string>, hasElimination: boolean) {
+  const keys = SEGMENT_MUSIC_SCREENS.filter((k) => k !== "elimination" || hasElimination);
+  const m = cleanMusic(raw, keys, ownMedia);
+  return Object.keys(m).length ? m : undefined;
 }
 
 /** A question's theme override: quiz-only fields dropped, media checked; null when nothing is left. */
@@ -267,6 +322,7 @@ quizzesRouter.put(
 
     await prisma.$transaction(async (tx) => {
       await tx.question.deleteMany({ where: { quizId: base.id } });
+      await tx.segment.deleteMany({ where: { quizId: base.id } });
       await tx.quiz.update({
         where: { id: base.id },
         data: {
@@ -278,11 +334,38 @@ quizzesRouter.put(
           transition: input.transition,
           music: quizMusic as any,
           shuffleQuestions: input.shuffleQuestions ?? false,
+          shuffleSegments: input.shuffleSegments ?? false,
+          royaleAuto: (input.royaleAuto ?? Prisma.DbNull) as any,
         },
       });
-      for (const [i, q] of input.questions.entries()) {
+      for (const [i, seg] of (input.segments ?? []).entries()) {
         // Rules only matter in Battle Royale, and never after the last question (the game ends there).
-        const rule = input.mode === "battle_royale" && i < input.questions.length - 1 ? q.eliminationAfter ?? null : null;
+        const last = seg.start + seg.count - 1;
+        const rule = input.mode === "battle_royale" && seg.count > 0 && last < input.questions.length - 1 ? seg.eliminationAfter : null;
+        await tx.segment.create({
+          data: {
+            quizId: base.id,
+            order: i,
+            start: seg.start,
+            count: seg.count,
+            name: seg.name,
+            description: seg.description,
+            mediaId: optionMedia(seg.mediaId),
+            showIntro: seg.showIntro,
+            theme: (questionTheme(seg.theme, ownImages, ownFonts) ?? undefined) as any,
+            music: segmentMusic(seg.music, ownMedia, !!rule) as any,
+            transition: seg.transition,
+            defaultTimeLimitSec: seg.defaultTimeLimitSec,
+            pointsMultiplier: seg.pointsMultiplier,
+            streaks: seg.streaks,
+            speedBonus: seg.speedBonus,
+            leaderboard: seg.leaderboard,
+            eliminationType: rule?.type ?? null,
+            eliminationValue: rule?.value ?? null,
+          },
+        });
+      }
+      for (const [i, q] of input.questions.entries()) {
         await tx.question.create({
           data: {
             quizId: base.id,
@@ -291,9 +374,7 @@ quizzesRouter.put(
             timeLimitSec: q.timeLimitSec,
             transition: q.transition,
             theme: (questionTheme(q.theme, ownImages, ownFonts) ?? undefined) as any,
-            music: questionMusic(q.music, ownMedia, !!rule) as any,
-            eliminationType: rule?.type ?? null,
-            eliminationValue: rule?.value ?? null,
+            music: questionMusic(q.music, ownMedia) as any,
             mediaId: questionMedia(q.mediaId),
             timerStart: q.timerStart ?? "with_question",
             shuffleAnswers: q.shuffleAnswers ?? true,
@@ -394,6 +475,7 @@ quizzesRouter.delete(
     const images = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "image").map((m) => m.id));
     const fonts = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "font").map((m) => m.id));
     const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
+    const segments = await prisma.segment.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
     await prisma.$transaction([
       prisma.quiz.update({
         where: { id: base.id },
@@ -407,6 +489,17 @@ quizzesRouter.delete(
             data: {
               music: (questionMusic(q.music, remaining, !!q.eliminationType) ?? Prisma.DbNull) as any,
               theme: (questionTheme(q.theme as any, images, fonts) ?? Prisma.DbNull) as any,
+            },
+          }),
+        ),
+      ...segments
+        .filter((sg) => sg.music || sg.theme)
+        .map((sg) =>
+          prisma.segment.update({
+            where: { id: sg.id },
+            data: {
+              music: (segmentMusic(sg.music, remaining, !!sg.eliminationType) ?? Prisma.DbNull) as any,
+              theme: (questionTheme(sg.theme as any, images, fonts) ?? Prisma.DbNull) as any,
             },
           }),
         ),

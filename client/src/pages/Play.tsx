@@ -326,6 +326,17 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
         ),
       );
 
+    case "intro":
+      return center(
+        <>
+          <p className="muted flush">Up next</p>
+          <h2>{state.segment?.name ?? "Next round"}</h2>
+          {state.segment?.description && <p>{state.segment.description}</p>}
+          {state.segment && state.segment.pointsMultiplier > 1 && <p className="phone-score">×{state.segment.pointsMultiplier} points</p>}
+          <p className="muted">Watch the big screen.</p>
+        </>,
+      );
+
     case "lobby":
       return center(
         <>

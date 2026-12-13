@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Backdrop from "../components/Backdrop";
 import { ProgressCounter, useUploadedFont } from "../components/ThemeExtras";
-import { CornerQr, JoinPill } from "../pages/HostGame";
+import { CornerQr, JoinPill, SegmentPill } from "../pages/HostGame";
 import { PlayerGame } from "../pages/Play";
 import { themeStyle } from "../lib";
 import type { HostState, PlayerState, QuizInput, Theme } from "../../../shared/types";
@@ -37,11 +37,13 @@ export function useNarrow(): boolean {
  * its text and buttons stay readable and tappable. `bar` is the top bar, `corner` adds the late-joiner QR,
  * `bodyClass` is added to the stage body (e.g. a transition class).
  */
-export function StageFrame({ theme, quizTitle, progress, royale, corner = false, bodyKey, bodyClass = "", exact = false, children }: {
+export function StageFrame({ theme, quizTitle, progress, segment, royale, corner = false, bodyKey, bodyClass = "", exact = false, children }: {
   theme: Theme;
   quizTitle: string;
   /** Shows the question counter. */
   progress?: { index: number; total: number };
+  /** Shows the segment pill ("Geography · 2 of 5"). */
+  segment?: { name: string; position: number | null; count: number; pointsMultiplier: number };
   royale?: boolean;
   corner?: boolean;
   bodyKey?: string;
@@ -72,6 +74,7 @@ export function StageFrame({ theme, quizTitle, progress, royale, corner = false,
         <div className="stage-bar">
           <span className="pill">{quizTitle || "Untitled quiz"}</span>
           {progress && <ProgressCounter style={theme.progress} index={progress.index} total={progress.total} />}
+          {segment && <SegmentPill segment={segment} />}
           {royale && <span className="pill">⚔ Battle Royale · 6 left</span>}
           <div className="spacer" />
           <JoinPill joinUrl={joinUrl} code={SAMPLE_CODE} />
@@ -108,6 +111,7 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
     royale: quiz.mode === "battle_royale" ? { aliveCount: 6, nextRule: null, lastElimination: null } : null,
     teams: null,
     streaks: true,
+    segment: null,
     solo: null,
   };
 }
@@ -129,6 +133,7 @@ export function samplePlayerState(phase: PlayerState["phase"], opts: { questionI
     awaitingMedia: false,
     answeredOption: null,
     result: null,
+    segment: null,
     streaks: true,
     score: phase === "lobby" ? 0 : SAMPLE_SCORES[0],
     rank: phase === "lobby" ? null : 1,

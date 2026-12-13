@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { TopBar } from "./Home";
-import { Lobby, Final } from "./HostGame";
+import { Lobby, Final, SegmentIntro, SegmentPill } from "./HostGame";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { Celebration } from "../components/ThemeExtras";
@@ -21,6 +21,23 @@ import {
 } from "../editor/fields";
 import { MediaMenu } from "../editor/MediaMenu";
 import { Rail, isBlankQuestion, questionProblem } from "../editor/Rail";
+import {
+  afterInsert,
+  afterRemove,
+  keepQuestions,
+  moveIntoSegment,
+  moveQuestion,
+  moveSegment,
+  newSegment,
+  nextSegmentName,
+  removeWithQuestions,
+  segmentCanMove,
+  segmentEnd,
+  segmentOf,
+  segmentProblem,
+  stepQuestion,
+  ungroup,
+} from "../editor/segments";
 import { Inspector, PhoneFrame, ProjectorPeek, StageFrame, sampleHostState, sampleJoin, samplePlayerState, useNarrow } from "../editor/preview";
 import { THEME_PRESETS, applyPreset } from "../editor/presets";
 import {
@@ -35,6 +52,15 @@ import {
   mergeTheme,
   cleanThemeMedia,
   mediaKindOf,
+  autoEliminationPoints,
+  describeRule,
+  MAX_SEGMENT_NAME_LENGTH,
+  MAX_SEGMENT_DESCRIPTION_LENGTH,
+  POINTS_MULTIPLIERS,
+  ROYALE_AUTO_LIMITS,
+  type EliminationRule,
+  type RoyaleAuto,
+  type SegmentInput,
   type Celebration as CelebrationConfig,
   type LobbyGreeting,
   type MediaInfo,
@@ -44,14 +70,13 @@ import {
   type Transition,
 } from "../../../shared/types";
 
-function newQuestion(): QuestionInput {
+function newQuestion(timeLimitSec = 20): QuestionInput {
   return {
     text: "",
-    timeLimitSec: 20,
+    timeLimitSec,
     music: null,
     transition: null,
     theme: null,
-    eliminationAfter: null,
     mediaId: null,
     timerStart: "with_question",
     shuffleAnswers: true,
@@ -83,6 +108,8 @@ export default function Editor() {
   const [media, setMedia] = useState<MediaInfo[]>([]);
   const [tab, setTab] = useState<Tab>("questions");
   const [selected, setSelected] = useState(0);
+  /** A segment open in the Questions tab (instead of a question). */
+  const [selSeg, setSelSeg] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -155,8 +182,9 @@ export default function Editor() {
     setError("");
     setStatus("Saving…");
     try {
-      // Questions nobody started on are left out.
-      const { quiz } = await api.saveQuiz(id, editKey, { ...draft, questions: draft.questions.filter((q) => !isBlankQuestion(q)) });
+      // Questions nobody started on are left out (segments shrink to match).
+      const kept = keepQuestions(draft.questions, draft.segments, (q) => !isBlankQuestion(q));
+      const { quiz } = await api.saveQuiz(id, editKey, { ...draft, ...kept });
       const { id: _id, createdAt: _c, updatedAt: _u, ...input } = quiz;
       setDraft(input.questions.length ? input : { ...input, questions: [newQuestion()] });
       setDirty(false);
@@ -165,10 +193,15 @@ export default function Editor() {
     } catch (e: any) {
       setStatus("");
       setError(e.message);
-      // Point at the first question that can't be saved.
+      // Point at the first segment or question that can't be saved.
+      const badSeg = draft.segments.findIndex((sg) => segmentProblem(sg));
       const bad = draft.questions.findIndex((q) => questionProblem(q));
-      if (bad >= 0) {
+      if (badSeg >= 0) {
         setTab("questions");
+        setSelSeg(badSeg);
+      } else if (bad >= 0) {
+        setTab("questions");
+        setSelSeg(null);
         setSelected(bad);
       }
     }
@@ -201,6 +234,15 @@ export default function Editor() {
       ...d,
       theme: cleanThemeMedia(d.theme, images, fonts),
       music: scrubMusic(d.music, ids),
+      segments: d.segments.map((sg) => {
+        const sm = sg.music && scrubMusic(sg.music, ids);
+        return {
+          ...sg,
+          music: sm && Object.keys(sm).length ? sm : null,
+          theme: cleanThemeMedia(sg.theme, images, fonts),
+          mediaId: sg.mediaId && images.has(sg.mediaId) ? sg.mediaId : null,
+        };
+      }),
       questions: d.questions.map((q) => {
         const qm = q.music && scrubMusic(q.music, ids);
         return {
@@ -215,31 +257,84 @@ export default function Editor() {
   };
 
   const sel = Math.min(selected, draft.questions.length - 1);
+  const segSel = selSeg !== null && selSeg < draft.segments.length ? selSeg : null;
+  const openQuestion = (i: number) => {
+    setSelSeg(null);
+    setSelected(i);
+  };
   const questionOps = {
+    /** A new question at the end, outside segments. */
     add: () => {
       update({ questions: [...draft.questions, newQuestion()] });
-      setSelected(draft.questions.length);
+      openQuestion(draft.questions.length);
     },
-    move: (from: number, to: number) => {
+    /** A new question at the end of a segment, with the segment's default time. */
+    addTo: (k: number) => {
+      const at = segmentEnd(draft.segments, k);
       const questions = draft.questions.slice();
-      const [q] = questions.splice(from, 1);
-      questions.splice(to, 0, q);
-      update({ questions });
-      // Keep the same question selected wherever it went.
-      if (sel === from) setSelected(to);
-      else if (from < sel && to >= sel) setSelected(sel - 1);
-      else if (from > sel && to <= sel) setSelected(sel + 1);
+      questions.splice(at, 0, newQuestion(draft.segments[k].defaultTimeLimitSec ?? 20));
+      update({ questions, segments: afterInsert(draft.segments, at, k) });
+      openQuestion(at);
+    },
+    /** One step up or down (in and out of segments at their edges). */
+    step: (i: number, dir: -1 | 1) => {
+      const r = stepQuestion(draft.questions, draft.segments, i, dir);
+      if (!r) return;
+      update({ questions: r.questions, segments: r.segments });
+      openQuestion(r.index);
+    },
+    /** Drag and drop: `to` counts positions before the question is taken out. */
+    drop: (from: number, to: number, into: number | null) => {
+      const dest = to > from ? to - 1 : to;
+      // A segment that loses its only question keeps its place but empties.
+      const r = moveQuestion(draft.questions, draft.segments, from, dest, into);
+      update(r);
+      openQuestion(dest);
+    },
+    moveInto: (i: number, into: number | null) => {
+      const r = moveIntoSegment(draft.questions, draft.segments, i, into);
+      update({ questions: r.questions, segments: r.segments });
+      openQuestion(r.index);
     },
     duplicate: (i: number) => {
       const questions = draft.questions.slice();
       questions.splice(i + 1, 0, structuredClone(questions[i]));
-      update({ questions });
-      setSelected(i + 1);
+      const si = segmentOf(draft.segments, i);
+      update({ questions, segments: afterInsert(draft.segments, i + 1, si >= 0 ? si : null) });
+      openQuestion(i + 1);
     },
     remove: (i: number) => {
-      if (draft.questions.length <= 1) return update({ questions: [newQuestion()] });
-      update({ questions: draft.questions.filter((_, k) => k !== i) });
-      setSelected(Math.max(0, i - 1));
+      if (draft.questions.length <= 1) return update({ questions: [newQuestion()], segments: draft.segments.map((sg) => ({ ...sg, start: 0, count: 0 })) });
+      update({ questions: draft.questions.filter((_, k) => k !== i), segments: afterRemove(draft.segments, i) });
+      openQuestion(Math.max(0, i - 1));
+    },
+  };
+  const segmentOps = {
+    /** A new, empty segment at the end. */
+    add: () => {
+      update({ segments: [...draft.segments, newSegment(draft.questions.length, nextSegmentName(draft.segments))] });
+      setSelSeg(draft.segments.length);
+    },
+    change: (k: number, patch: Partial<SegmentInput>) => {
+      setDraft((d) => d && { ...d, segments: d.segments.map((sg, n) => (n === k ? { ...sg, ...patch } : sg)) });
+      setDirty(true);
+      setStatus("");
+    },
+    move: (k: number, dir: -1 | 1) => {
+      const r = moveSegment(draft.questions, draft.segments, k, dir);
+      if (!r) return;
+      update({ questions: r.questions, segments: r.segments });
+      setSelSeg(r.index);
+    },
+    ungroup: (k: number) => {
+      update({ segments: ungroup(draft.segments, k) });
+      setSelSeg(null);
+    },
+    removeAll: (k: number) => {
+      const r = removeWithQuestions(draft.questions, draft.segments, k);
+      update(r.questions.length ? r : { questions: [newQuestion()], segments: r.segments.map((sg) => ({ ...sg, start: 0, count: 0 })) });
+      setSelSeg(null);
+      setSelected(0);
     },
   };
 
@@ -275,9 +370,12 @@ export default function Editor() {
         <QuestionsTab
           draft={draft}
           sel={sel}
+          segSel={segSel}
           media={media}
-          onSelect={setSelected}
+          onSelect={openQuestion}
+          onSelectSegment={setSelSeg}
           ops={questionOps}
+          segOps={segmentOps}
           onChange={(patch) => updateQuestion(sel, patch)}
           upload={upload}
         />
@@ -326,21 +424,85 @@ function Section({ title, children, hint }: { title: string; children: React.Rea
 
 // ======================= questions =======================
 
-function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
+type QuestionOps = {
+  add: () => void;
+  addTo: (k: number) => void;
+  step: (i: number, dir: -1 | 1) => void;
+  drop: (from: number, to: number, into: number | null) => void;
+  moveInto: (i: number, into: number | null) => void;
+  duplicate: (i: number) => void;
+  remove: (i: number) => void;
+};
+type SegmentOps = {
+  add: () => void;
+  change: (k: number, patch: Partial<SegmentInput>) => void;
+  move: (k: number, dir: -1 | 1) => void;
+  ungroup: (k: number) => void;
+  removeAll: (k: number) => void;
+};
+
+/** Battle Royale: question indexes the automatic eliminations follow (none when a segment has its own). */
+function autoPointsOf(draft: QuizInput): number[] {
+  if (draft.mode !== "battle_royale" || !draft.royaleAuto) return [];
+  if (draft.segments.some((sg) => sg.eliminationAfter && sg.count > 0)) return [];
+  return autoEliminationPoints(draft.questions.length, draft.royaleAuto.count);
+}
+
+function QuestionsTab({ draft, sel, segSel, media, onSelect, onSelectSegment, ops, segOps, onChange, upload }: {
+  draft: QuizInput;
+  sel: number;
+  segSel: number | null;
+  media: MediaInfo[];
+  onSelect: (i: number) => void;
+  onSelectSegment: (k: number) => void;
+  ops: QuestionOps;
+  segOps: SegmentOps;
+  onChange: (p: Partial<QuestionInput>) => void;
+  upload: Upload;
+}) {
+  const rail = (
+    <Rail
+      questions={draft.questions}
+      segments={draft.segments}
+      quizTheme={draft.theme}
+      royale={draft.mode === "battle_royale"}
+      autoPoints={autoPointsOf(draft)}
+      selected={sel}
+      selectedSeg={segSel}
+      onSelect={onSelect}
+      onSelectSegment={onSelectSegment}
+      onStep={ops.step}
+      onDrop={ops.drop}
+      onAdd={ops.add}
+      onAddSegment={segOps.add}
+      onAddToSegment={ops.addTo}
+    />
+  );
+  if (segSel !== null) {
+    return <SegmentEditor key={segSel} draft={draft} k={segSel} media={media} upload={upload} ops={segOps} addQuestion={() => ops.addTo(segSel)} rail={rail} />;
+  }
+  return <QuestionEditor draft={draft} sel={sel} media={media} ops={ops} onChange={onChange} upload={upload} rail={rail} />;
+}
+
+function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   draft: QuizInput;
   sel: number;
   media: MediaInfo[];
-  onSelect: (i: number) => void;
-  ops: { add: () => void; move: (from: number, to: number) => void; duplicate: (i: number) => void; remove: (i: number) => void };
+  ops: QuestionOps;
   onChange: (p: Partial<QuestionInput>) => void;
   upload: Upload;
+  rail: React.ReactNode;
 }) {
   const q = draft.questions[sel];
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [replay, setReplay] = useState(0);
   const [peek, setPeek] = useState(false);
-  const theme = mergeTheme(draft.theme, q.theme);
-  const transition = q.transition ?? draft.transition;
+  const si = segmentOf(draft.segments, sel);
+  const seg = si >= 0 ? draft.segments[si] : null;
+  const segTheme = mergeTheme(draft.theme, seg?.theme);
+  const theme = mergeTheme(segTheme, q.theme);
+  const transition = q.transition ?? seg?.transition ?? draft.transition;
+  const pill = seg ? { name: seg.name || "Segment", position: sel - seg.start + 1, count: seg.count, pointsMultiplier: seg.pointsMultiplier } : undefined;
   const urlOf = (mediaId: string | null) => media.find((m) => m.id === mediaId)?.url ?? null;
   const qMedia = media.find((m) => m.id === q.mediaId);
   const qKind = qMedia ? mediaKindOf(qMedia.mimeType) : null;
@@ -384,15 +546,7 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
 
   return (
     <div className="editor-body">
-      <Rail
-        questions={draft.questions}
-        quizTheme={draft.theme}
-        royale={royale}
-        selected={sel}
-        onSelect={onSelect}
-        onMove={ops.move}
-        onAdd={ops.add}
-      />
+      {rail}
 
       <main className="editor-center">
         <ViewSwitch
@@ -409,6 +563,7 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
               theme={theme}
               quizTitle={draft.title}
               progress={{ index: sel, total: draft.questions.length }}
+              segment={pill}
               royale={royale}
               corner
               bodyKey={`${sel}-${replay}-${transition}`}
@@ -447,7 +602,7 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
             </StageFrame>
             {peek && (
               <ProjectorPeek onClose={() => setPeek(false)}>
-                <StageFrame theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} royale={royale} corner exact>
+                <StageFrame theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} segment={pill} royale={royale} corner exact>
                   <QuestionStage
                     text={q.text}
                     options={q.options.map((o) => ({ ...o, mediaUrl: urlOf(o.mediaId) }))}
@@ -476,14 +631,28 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
         <div className="inspector-head">
           <h2>Question {sel + 1} <span className="muted">of {draft.questions.length}</span></h2>
           <div className="row">
-            <button onClick={() => ops.move(sel, sel - 1)} disabled={sel === 0} aria-label="Move earlier" title="Move earlier">↑</button>
-            <button onClick={() => ops.move(sel, sel + 1)} disabled={sel === draft.questions.length - 1} aria-label="Move later" title="Move later">↓</button>
+            <button onClick={() => ops.step(sel, -1)} aria-label="Move earlier" title="Move earlier (out of or into a segment at its edge)">↑</button>
+            <button onClick={() => ops.step(sel, 1)} aria-label="Move later" title="Move later (out of or into a segment at its edge)">↓</button>
             <button onClick={() => ops.duplicate(sel)}>Duplicate</button>
             <button className="danger" onClick={() => { if (confirm(`Delete question ${sel + 1}?`)) ops.remove(sel); }}>Delete</button>
           </div>
         </div>
         {questionProblem(q) && <p className="inspector-warn">⚠ {questionProblem(q)}. The quiz can't be saved until this is fixed.</p>}
         {isBlankQuestion(q) && <p className="muted hint">An empty question is left out when you save.</p>}
+
+        {draft.segments.length > 0 && (
+          <Section title="Segment">
+            <select value={si} aria-label="Segment" onChange={(e) => ops.moveInto(sel, Number(e.target.value) < 0 ? null : Number(e.target.value))}>
+              <option value={-1}>None (outside segments)</option>
+              {draft.segments.map((sg, k) => <option key={k} value={k}>{sg.name || `Segment ${k + 1}`}</option>)}
+            </select>
+            {seg && (seg.pointsMultiplier > 1 || !seg.speedBonus || !seg.streaks) && (
+              <p className="muted hint">
+                Scoring here: {[seg.pointsMultiplier > 1 && `×${seg.pointsMultiplier} points`, !seg.speedBonus && "no speed bonus", !seg.streaks && "no streak bonus"].filter(Boolean).join(", ")}.
+              </p>
+            )}
+          </Section>
+        )}
 
         <Section title="Time limit">
           <div className="row">
@@ -531,28 +700,18 @@ function QuestionsTab({ draft, sel, media, onSelect, ops, onChange, upload }: {
           </Section>
         )}
 
-        {royale && (
-          <Section title="⚔ Battle Royale">
-            {sel === draft.questions.length - 1 ? (
-              <p className="muted hint">This is the last question: the game ends here, so there is no elimination after it.</p>
-            ) : (
-              <EliminationField rule={q.eliminationAfter} onChange={(eliminationAfter) => onChange({ eliminationAfter })} />
-            )}
-          </Section>
-        )}
-
-        <MoreOptions q={q} quiz={draft} sel={sel} media={media} upload={upload} onChange={onChange} />
+        <MoreOptions q={q} quiz={draft} seg={seg} media={media} upload={upload} onChange={onChange} />
       </Inspector>
     </div>
   );
 }
 
 /** Rarely changed settings, folded away; a badge says which ones differ from the quiz's defaults. */
-function MoreOptions({ q, quiz, sel, media, upload, onChange }: {
-  q: QuestionInput; quiz: QuizInput; sel: number; media: MediaInfo[]; upload: Upload; onChange: (p: Partial<QuestionInput>) => void;
+function MoreOptions({ q, quiz, seg, media, upload, onChange }: {
+  q: QuestionInput; quiz: QuizInput; seg: SegmentInput | null; media: MediaInfo[]; upload: Upload; onChange: (p: Partial<QuestionInput>) => void;
 }) {
   const custom = [q.transition && "transition", q.music && "music", q.theme && "look"].filter(Boolean) as string[];
-  const royale = quiz.mode === "battle_royale";
+  const inherited = seg?.transition ? `Segment (${TRANSITION_LABELS[seg.transition]})` : `Quiz default (${TRANSITION_LABELS[quiz.transition]})`;
   return (
     <details className="more-options" open={custom.length > 0 || undefined}>
       <summary>
@@ -561,29 +720,244 @@ function MoreOptions({ q, quiz, sel, media, upload, onChange }: {
       </summary>
       <Section title="Transition">
         <select value={q.transition ?? ""} onChange={(e) => onChange({ transition: (e.target.value || null) as Transition | null })}>
-          <option value="">Quiz default ({TRANSITION_LABELS[quiz.transition]})</option>
+          <option value="">{inherited}</option>
           {TRANSITIONS.map((t) => <option key={t} value={t}>{TRANSITION_LABELS[t]}</option>)}
         </select>
       </Section>
       <Section title="Music for this question">
         <MusicSlots
-          screens={["question", "reveal", "leaderboard", ...(royale && q.eliminationAfter && sel < quiz.questions.length - 1 ? ["elimination" as const] : [])]}
+          screens={["question", "reveal", "leaderboard"]}
           value={q.music ?? {}}
           media={media}
-          emptyLabel={() => "Quiz setting"}
+          emptyLabel={(k) => (seg?.music?.[k] ? "Segment setting" : "Quiz setting")}
           onChange={(m) => onChange({ music: Object.keys(m).length ? m : null })}
         />
       </Section>
       <Section title="Look for this question" hint="Tick a setting to change it for this question only.">
         <ThemeFields
           theme={q.theme ?? {}}
-          base={quiz.theme}
+          base={mergeTheme(quiz.theme, seg?.theme)}
           media={media}
           onUpload={upload}
           onChange={(t) => onChange({ theme: Object.keys(t).length ? t : null })}
         />
       </Section>
     </details>
+  );
+}
+
+// ======================= segments =======================
+
+/** A segment open in the Questions tab: its title screen on the stage, its settings beside it. */
+function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
+  draft: QuizInput;
+  k: number;
+  media: MediaInfo[];
+  upload: Upload;
+  ops: SegmentOps;
+  addQuestion: () => void;
+  rail: React.ReactNode;
+}) {
+  const seg = draft.segments[k];
+  const change = (patch: Partial<SegmentInput>) => ops.change(k, patch);
+  const [view, setView] = useState<"projector" | "phone">("projector");
+  const [peek, setPeek] = useState(false);
+  const theme = mergeTheme(draft.theme, seg.theme);
+  const royale = draft.mode === "battle_royale";
+  const endsGame = seg.count > 0 && seg.start + seg.count >= draft.questions.length;
+  const can = segmentCanMove(draft.questions, draft.segments, k);
+  const picture = media.find((m) => m.id === seg.mediaId)?.url ?? null;
+  const info = { name: seg.name || "Segment name", description: seg.description, mediaUrl: picture, count: seg.count, pointsMultiplier: seg.pointsMultiplier, speedBonus: seg.speedBonus };
+  const pictureMenu = (children: React.ReactNode, className: string) => (
+    <MediaMenu
+      className={className}
+      label={seg.mediaId ? "Change the title screen's picture" : "Add a picture to the title screen"}
+      value={seg.mediaId}
+      media={media}
+      kinds={["image"]}
+      accept={ACCEPT.image}
+      onChange={(mediaId) => change({ mediaId })}
+      onUpload={upload}
+    >
+      {children}
+    </MediaMenu>
+  );
+  const custom = [seg.transition && "transition", seg.music && "music", seg.theme && "look"].filter(Boolean) as string[];
+
+  return (
+    <div className="editor-body">
+      {rail}
+      <main className="editor-center">
+        <ViewSwitch value={view} onChange={setView} onPeek={() => setPeek(true)} />
+        {view === "projector" ? (
+          <>
+            <StageFrame theme={theme} quizTitle={draft.title} royale={royale}>
+              <SegmentIntro
+                segment={info}
+                edit={{
+                  picture: picture ? pictureMenu(<img className="segment-intro-img" src={picture} alt="" />, "answer-pic") : pictureMenu("＋ Picture", "media-slot small-slot"),
+                  name: (
+                    <input
+                      className="stage-input segment-intro-name"
+                      value={seg.name}
+                      maxLength={MAX_SEGMENT_NAME_LENGTH}
+                      placeholder="Segment name"
+                      aria-label="Segment name"
+                      onChange={(e) => change({ name: e.target.value })}
+                    />
+                  ),
+                  description: (
+                    <input
+                      className="stage-input segment-intro-desc"
+                      value={seg.description}
+                      maxLength={MAX_SEGMENT_DESCRIPTION_LENGTH}
+                      placeholder="A line under the name (optional)"
+                      aria-label="Segment description"
+                      onChange={(e) => change({ description: e.target.value })}
+                    />
+                  ),
+                }}
+              />
+            </StageFrame>
+            {peek && (
+              <ProjectorPeek onClose={() => setPeek(false)}>
+                <StageFrame theme={theme} quizTitle={draft.title} royale={royale} exact>
+                  <SegmentIntro segment={info} />
+                </StageFrame>
+              </ProjectorPeek>
+            )}
+            <p className="muted stage-hint">
+              {seg.showIntro
+                ? "The title screen shows before the segment's first question; the host presses Next to begin."
+                : "The title screen is off: the segment starts straight with its first question. Its name still shows in the top bar."}
+            </p>
+          </>
+        ) : (
+          <PhoneFrame
+            state={{
+              ...samplePlayerState("intro", { questionIndex: seg.start, total: draft.questions.length, optionColors: theme.optionColors, optionCount: 4 }),
+              segment: { name: seg.name || "Segment name", description: seg.description, pointsMultiplier: seg.pointsMultiplier },
+            }}
+          />
+        )}
+      </main>
+
+      <Inspector label="Segment settings" buttonLabel={`⚙ ${seg.name || "Segment"} settings`}>
+        <div className="inspector-head">
+          <h2>Segment <span className="muted">· {seg.count} question{seg.count === 1 ? "" : "s"}</span></h2>
+          <div className="row">
+            <button onClick={() => ops.move(k, -1)} disabled={!can.up} aria-label="Move segment earlier" title="Move earlier">↑</button>
+            <button onClick={() => ops.move(k, 1)} disabled={!can.down} aria-label="Move segment later" title="Move later">↓</button>
+            <button onClick={addQuestion}>＋ Question</button>
+          </div>
+        </div>
+        {segmentProblem(seg) && <p className="inspector-warn">⚠ {segmentProblem(seg)}. The quiz can't be saved until this is fixed.</p>}
+
+        <Section title="Title screen">
+          <label className="check">
+            <input type="checkbox" checked={seg.showIntro} onChange={(e) => change({ showIntro: e.target.checked })} />
+            <span><strong>Show a title screen</strong> <span className="muted">before the first question</span></span>
+          </label>
+        </Section>
+
+        <Section title="Leaderboard">
+          <label className="check">
+            <input type="radio" checked={seg.leaderboard === "every"} onChange={() => change({ leaderboard: "every" })} />
+            <span>After every question</span>
+          </label>
+          <label className="check">
+            <input type="radio" checked={seg.leaderboard === "end"} onChange={() => change({ leaderboard: "end" })} />
+            <span>Only after the segment's last question</span>
+          </label>
+        </Section>
+
+        <Section title="Scoring">
+          <label className="field narrow-field">
+            Points
+            <select value={seg.pointsMultiplier} onChange={(e) => change({ pointsMultiplier: Number(e.target.value) })}>
+              {POINTS_MULTIPLIERS.map((m) => <option key={m} value={m}>{m === 1 ? "Normal" : `×${m} (answers and streak bonus)`}</option>)}
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={seg.speedBonus} onChange={(e) => change({ speedBonus: e.target.checked })} />
+            <span><strong>Speed bonus</strong> <span className="muted">{seg.speedBonus ? "— faster answers score more" : "— off: every right answer scores full points"}</span></span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={seg.streaks} onChange={(e) => change({ streaks: e.target.checked })} />
+            <span><strong>Streak bonus</strong> <span className="muted">{seg.streaks ? "— when the host has streaks on" : "— off in this segment (streaks still keep counting)"}</span></span>
+          </label>
+        </Section>
+
+        <Section title="New questions" hint="Time limit for questions you add to this segment.">
+          <div className="row">
+            <input
+              type="number"
+              className="narrow"
+              min={MIN_TIME_LIMIT_SEC}
+              max={MAX_TIME_LIMIT_SEC}
+              value={seg.defaultTimeLimitSec ?? 20}
+              aria-label="Time limit for new questions, in seconds"
+              onChange={(e) => change({ defaultTimeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(e.target.value) || MIN_TIME_LIMIT_SEC)) })}
+            />
+            <span className="muted">seconds</span>
+          </div>
+        </Section>
+
+        {royale && (
+          <Section title="⚔ Battle Royale">
+            {endsGame ? (
+              <p className="muted hint">This segment ends the game, so there is no elimination after it.</p>
+            ) : (
+              <EliminationField label="Elimination after this segment" rule={seg.eliminationAfter} onChange={(eliminationAfter) => change({ eliminationAfter })} />
+            )}
+          </Section>
+        )}
+
+        <details className="more-options" open={custom.length > 0 || undefined}>
+          <summary>
+            More options
+            {custom.length > 0 && <span className="badge">Custom {custom.join(", ")}</span>}
+          </summary>
+          <Section title="Transition">
+            <select value={seg.transition ?? ""} onChange={(e) => change({ transition: (e.target.value || null) as Transition | null })}>
+              <option value="">Quiz default ({TRANSITION_LABELS[draft.transition]})</option>
+              {TRANSITIONS.map((t) => <option key={t} value={t}>{TRANSITION_LABELS[t]}</option>)}
+            </select>
+          </Section>
+          <Section title="Music for this segment" hint="Questions can still set their own.">
+            <MusicSlots
+              screens={["intro", "question", "reveal", "leaderboard", ...(royale && seg.eliminationAfter && !endsGame ? ["elimination" as const] : [])]}
+              value={seg.music ?? {}}
+              media={media}
+              emptyLabel={() => "Quiz setting"}
+              onChange={(m) => change({ music: Object.keys(m).length ? m : null })}
+            />
+          </Section>
+          <Section title="Look for this segment" hint="Tick a setting to change it for this segment's title screen and questions.">
+            <ThemeFields
+              theme={seg.theme ?? {}}
+              base={draft.theme}
+              media={media}
+              onUpload={upload}
+              onChange={(t) => change({ theme: Object.keys(t).length ? t : null })}
+            />
+          </Section>
+        </details>
+
+        <Section title="Remove">
+          <div className="row">
+            <button onClick={() => ops.ungroup(k)} title="Remove the segment; its questions stay">Ungroup</button>
+            <button
+              className="danger"
+              onClick={() => { if (confirm(`Delete "${seg.name || "this segment"}" and its ${seg.count} question${seg.count === 1 ? "" : "s"}?`)) ops.removeAll(k); }}
+            >
+              Delete with questions
+            </button>
+          </div>
+          <p className="muted hint">Ungroup keeps the questions, outside segments.</p>
+        </Section>
+      </Inspector>
+    </div>
   );
 }
 
@@ -853,21 +1227,28 @@ function SettingsTab(props: {
           Game mode
           <select value={draft.mode} onChange={(e) => update({ mode: e.target.value as QuizInput["mode"] })}>
             <option value="classic">Classic — everyone plays every question</option>
-            <option value="battle_royale">Battle Royale — eliminations between groups</option>
+            <option value="battle_royale">Battle Royale — players get eliminated along the way</option>
           </select>
         </label>
-        {draft.mode === "battle_royale" && (
-          <p className="muted flush">
-            On the Questions tab, set "Battle Royale" on a question to end a group there. The game ends early when one player is left.
-          </p>
-        )}
+        {draft.mode === "battle_royale" && <RoyaleSettings draft={draft} update={update} />}
         <label className="check">
           <input type="checkbox" checked={draft.shuffleQuestions} onChange={(e) => update({ shuffleQuestions: e.target.checked })} />
           <span>
             <strong>Shuffle questions</strong>{" "}
             <span className="muted">
-              — play the questions in a new random order each game
-              {draft.mode === "battle_royale" ? ", mixed only within each group so every elimination still comes after the same number of questions" : ""}.
+              — a new order each game.
+              {draft.segments.length > 0 ? " Questions are mixed only within their segment; questions outside segments keep their place." : ""}
+            </span>
+          </span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={draft.shuffleSegments} disabled={draft.segments.length < 2} onChange={(e) => update({ shuffleSegments: e.target.checked })} />
+          <span>
+            <strong>Shuffle segment order</strong>{" "}
+            <span className="muted">
+              {draft.segments.length < 2
+                ? "— needs two or more segments (add them on the Questions tab)."
+                : "— the segments play in a new order each game; questions outside segments keep their place."}
             </span>
           </span>
         </label>
@@ -882,11 +1263,10 @@ function SettingsTab(props: {
       <div className="card stack">
         <h2>Music per screen</h2>
         <p className="muted flush">
-          A screen without its own track plays the default track. Questions can override question, reveal and leaderboard music
-          {draft.mode === "battle_royale" ? " (and the elimination music for the group they end)" : ""}.
+          A screen without its own track plays the default track. Segments and questions can override it.
         </p>
         <MusicSlots
-          screens={["default", "lobby", "question", "reveal", "leaderboard", ...(draft.mode === "battle_royale" ? ["elimination" as const] : []), "final"]}
+          screens={["default", "lobby", ...(draft.segments.length ? ["intro" as const] : []), "question", "reveal", "leaderboard", ...(draft.mode === "battle_royale" ? ["elimination" as const] : []), "final"]}
           value={draft.music}
           media={media}
           emptyLabel={(k) => (k === "default" ? "No music" : "Default track")}
@@ -907,6 +1287,93 @@ function SettingsTab(props: {
         <span className="muted">Delete this quiz and all of its uploaded files.</span>
         <button className="danger" onClick={props.onDelete}>Delete quiz</button>
       </div>
+    </div>
+  );
+}
+
+/** Battle Royale: where eliminations come from (segments, or automatic ones spread over the game). */
+function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Partial<QuizInput>) => void }) {
+  const fromSegments = draft.segments.filter((sg) => sg.eliminationAfter && sg.count > 0);
+  const auto = draft.royaleAuto;
+  const setAuto = (patch: Partial<RoyaleAuto>) => {
+    const next = { ...auto!, ...patch };
+    // Rule mode keeps one rule per elimination.
+    const rules: EliminationRule[] = Array.from({ length: next.count }, (_, i) => next.rules[i] ?? next.rules[next.rules.length - 1] ?? { type: "percent", value: 25 });
+    update({ royaleAuto: { ...next, rules } });
+  };
+  const points = autoPointsOf(draft);
+  if (fromSegments.length > 0) {
+    return (
+      <p className="muted flush">
+        Eliminations come from your segments: {fromSegments.map((sg) => `after "${sg.name}" (${describeRule(sg.eliminationAfter!).toLowerCase()})`).join(", ")}.
+        The game ends early when one player is left.
+      </p>
+    );
+  }
+  return (
+    <div className="stack royale-auto">
+      <p className="muted flush">
+        Set an elimination on a segment (Questions tab, click the segment), or let the game spread them evenly over the questions:
+      </p>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!auto}
+          onChange={(e) => update({ royaleAuto: e.target.checked ? { count: 2, mode: "rules", rules: [{ type: "percent", value: 25 }, { type: "percent", value: 25 }], finalists: 5 } : null })}
+        />
+        <span><strong>Automatic eliminations</strong></span>
+      </label>
+      {auto && (
+        <>
+          <label className="field narrow-field">
+            Number of eliminations
+            <input
+              type="number"
+              min={ROYALE_AUTO_LIMITS.count.min}
+              max={ROYALE_AUTO_LIMITS.count.max}
+              value={auto.count}
+              onChange={(e) => setAuto({ count: Math.max(ROYALE_AUTO_LIMITS.count.min, Math.min(ROYALE_AUTO_LIMITS.count.max, Math.round(Number(e.target.value)) || 1)) })}
+            />
+          </label>
+          <p className="muted flush">
+            {points.length === 0
+              ? "Add more questions: there must be questions between eliminations."
+              : `With ${draft.questions.length} questions: after question${points.length === 1 ? "" : "s"} ${points.map((p) => p + 1).join(", ")}.`}
+            {points.length > 0 && points.length < auto.count && ` Only ${points.length} fit.`}
+          </p>
+          <label className="check">
+            <input type="radio" checked={auto.mode === "rules"} onChange={() => setAuto({ mode: "rules" })} />
+            <span><strong>Set a rule for each elimination</strong></span>
+          </label>
+          <label className="check">
+            <input type="radio" checked={auto.mode === "finalists"} onChange={() => setAuto({ mode: "finalists" })} />
+            <span><strong>Aim for a number of finalists</strong> <span className="muted">— the game works out how many to cut each time (always at least one)</span></span>
+          </label>
+          {auto.mode === "rules" ? (
+            auto.rules.slice(0, auto.count).map((r, i) => (
+              <EliminationField
+                key={i}
+                label={`Elimination ${i + 1}`}
+                noneLabel={null}
+                rule={r}
+                onChange={(rule) => rule && setAuto({ rules: auto.rules.map((x, n) => (n === i ? rule : x)) })}
+              />
+            ))
+          ) : (
+            <label className="field narrow-field">
+              Players left for the last part
+              <input
+                type="number"
+                min={ROYALE_AUTO_LIMITS.finalists.min}
+                max={ROYALE_AUTO_LIMITS.finalists.max}
+                value={auto.finalists}
+                onChange={(e) => setAuto({ finalists: Math.max(1, Math.min(ROYALE_AUTO_LIMITS.finalists.max, Math.round(Number(e.target.value)) || 1)) })}
+              />
+            </label>
+          )}
+        </>
+      )}
+      <p className="muted flush">The game ends early when one player is left.</p>
     </div>
   );
 }

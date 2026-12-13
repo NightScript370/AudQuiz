@@ -23,9 +23,14 @@ model Quiz {
   mode        String     @default("classic")
   /// Music per screen JSON (see shared/types.ts QuizMusic)
   music       Json       @default("{}")
-  /// Play the questions in a new random order each game (within elimination groups in Battle Royale)
+  /// Play the questions in a new random order each game (within their segment)
   shuffleQuestions Boolean @default(false)
+  /// Play the segments in a new random order each game
+  shuffleSegments Boolean @default(false)
+  /// Battle Royale automatic eliminations JSON (see shared/types.ts RoyaleAuto), null = off
+  royaleAuto  Json?
   questions   Question[]
+  segments    Segment[]
   media       MediaFile[] @relation("QuizMedia")
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
@@ -46,8 +51,8 @@ model Question {
   theme        Json?
   /// Per-question music overrides JSON (see shared/types.ts QuestionMusic), null = none
   music        Json?
-  /// Battle Royale: elimination applied after this question ends a group.
-  /// "percent" | "min_points" | "bottom_n", or null for no elimination here.
+  /// Legacy (before segments): Battle Royale elimination after this question. Read once and
+  /// turned into segments (see db.ts); new saves leave it empty.
   eliminationType  String?
   eliminationValue Int?
   /// Picture, video or audio clip shown with the question (projector only)
@@ -58,6 +63,37 @@ model Question {
   /// Show the answers in a new random order each game (pinned answers keep their place)
   shuffleAnswers Boolean  @default(true)
   options      Option[]
+
+  @@index([quizId, order])
+}
+
+/// A run of consecutive questions (questions[start] … questions[start + count - 1]) with its own settings.
+model Segment {
+  id                  String     @id @default(cuid())
+  quizId              String
+  quiz                Quiz       @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  order               Int
+  start               Int
+  count               Int
+  name                String
+  description         String     @default("")
+  /// Picture on the segment's title screen
+  mediaId             String?
+  media               MediaFile? @relation("SegmentMedia", fields: [mediaId], references: [id], onDelete: SetNull)
+  showIntro           Boolean    @default(true)
+  /// Partial theme override JSON, null = quiz theme
+  theme               Json?
+  /// Music overrides JSON (see shared/types.ts SegmentMusic), null = none
+  music               Json?
+  transition          String?
+  defaultTimeLimitSec Int?
+  pointsMultiplier    Int        @default(1)
+  streaks             Boolean    @default(true)
+  speedBonus          Boolean    @default(true)
+  /// "every" or "end"
+  leaderboard         String     @default("every")
+  eliminationType     String?
+  eliminationValue    Int?
 
   @@index([quizId, order])
 }
@@ -90,4 +126,5 @@ model MediaFile {
   createdAt    DateTime   @default(now())
   questions    Question[] @relation("QuestionMedia")
   options      Option[]   @relation("OptionMedia")
+  segments     Segment[]  @relation("SegmentMedia")
 }

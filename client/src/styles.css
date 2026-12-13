@@ -408,6 +408,16 @@ input.narrow { width: 90px; }
 
 /* ---------- game-screen text (was inline) ---------- */
 .stage-title { text-align: center; font-size: 3.5rem; margin-bottom: 0; }
+/* A segment's title screen. */
+.segment-intro { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4cqh; text-align: center; animation: slide-up-in 0.6s ease-out both; min-height: 0; }
+.segment-intro-img { max-height: 32cqh; max-width: 60%; object-fit: contain; border-radius: 16px; }
+.segment-intro-name { font-size: clamp(2.4rem, 7cqw, 6rem); margin: 0; line-height: 1.05; color: var(--aq-accent); }
+.segment-intro-desc { font-size: clamp(1.2rem, 2.8cqw, 2.4rem); max-width: 80%; }
+.segment-intro-meta { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.accent-pill { background: var(--aq-accent); color: var(--aq-bg); font-weight: 800; }
+.segment-intro input.stage-input, .segment-intro textarea.stage-input { text-align: center; width: 80%; }
+.segment-intro .segment-intro-name.stage-input { color: var(--aq-accent); font-weight: 800; }
+.segment-pill { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-title.smaller { font-size: 2.6rem; }
 .stage-subtitle { text-align: center; font-size: 1.5rem; }
 .stage-subtitle.strong { font-size: 2rem; font-weight: 800; }
@@ -496,7 +506,21 @@ input.narrow { width: 90px; }
 .rail-opts span.ok { box-shadow: inset 0 0 0 2px #fff; }
 .rail-meta { grid-column: 2; display: flex; gap: 6px; font-size: 0.72rem; color: var(--muted); }
 .rail-warn { color: #fb923c; }
-.rail-add { justify-content: center; }
+.rail-add { justify-content: center; flex: 1; }
+.rail-adds { display: flex; gap: 6px; }
+.rail-item.in-seg { padding-left: 10px; border-left: 3px solid var(--brand); margin-left: 2px; }
+.rail-seg { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 4px; margin-top: 6px; }
+.rail-seg.drop-before::before, .rail-seg.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; background: var(--brand-2); border-radius: 2px; }
+.rail-seg.drop-before::before { top: -5px; }
+.rail-seg.drop-after::after { bottom: -5px; }
+.rail-seg-head { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 6px 8px; background: rgba(99, 102, 241, 0.14); border-color: transparent; border-radius: 8px 8px 8px 0; min-width: 0; }
+.rail-seg-head.active { border-color: var(--brand); }
+.rail-seg-name { font-weight: 800; font-size: 0.85rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-seg-head .rail-meta { grid-column: auto; }
+.rail-seg-add { padding: 0 10px; }
+.rail-seg-empty { grid-column: 1 / -1; font-size: 0.75rem; color: var(--muted); border: 1px dashed var(--border); border-radius: 6px; padding: 8px; text-align: center; }
+.rail-end { min-height: 14px; position: relative; }
+.rail-end.drop-before::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--brand-2); border-radius: 2px; }
 
 /* editing on the stage itself */
 .stage-input { color: inherit; background: transparent; border: 0; border-radius: 10px; padding: 0; text-align: inherit; width: 100%; min-width: 0; resize: none; }
@@ -560,6 +584,10 @@ textarea.question-text.stage-input { background: var(--aq-surface); padding: 20p
   .rail-item { width: 150px; flex: none; }
   .rail .elim-divider { writing-mode: vertical-rl; border-top: 0; border-left: 2px dashed #ef4444; }
   .rail-add { flex: none; }
+  .rail-adds { flex-direction: column; flex: none; }
+  .rail-seg { width: 150px; flex: none; margin-top: 0; align-content: start; }
+  .rail-item.in-seg { padding-left: 0; border-left: 0; border-top: 3px solid var(--brand); margin-left: 0; padding-top: 4px; }
+  .rail-end { min-width: 14px; }
   .inspector { border-left: 0; border-top: 1px solid var(--border); }
 }
 

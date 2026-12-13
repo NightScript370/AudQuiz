@@ -195,6 +195,7 @@ export function MediaPicker({
 export const SCREEN_LABELS: Record<"default" | MusicScreen, string> = {
   default: "Default track",
   lobby: "Lobby",
+  intro: "Segment title screen",
   question: "Question",
   reveal: "Answer reveal",
   leaderboard: "Leaderboard",
@@ -627,12 +628,17 @@ export const RULE_LABELS: Record<EliminationType, { label: string; unit: string;
   bottom_n: { label: "A number of lowest-ranked players", unit: "players", default: 1 },
 };
 
-export function EliminationField({ rule, onChange }: { rule: EliminationRule | null; onChange: (r: EliminationRule | null) => void }) {
+export function EliminationField({ rule, onChange, label = "Elimination", noneLabel = "No elimination" }: {
+  rule: EliminationRule | null;
+  onChange: (r: EliminationRule | null) => void;
+  label?: string;
+  noneLabel?: string | null;
+}) {
   return (
     <div className="stack">
       <div className="row">
         <label className="field">
-          Elimination after this question (ends a group)
+          {label}
           <select
             value={rule?.type ?? ""}
             onChange={(e) => {
@@ -640,7 +646,7 @@ export function EliminationField({ rule, onChange }: { rule: EliminationRule | n
               onChange(type ? { type, value: rule?.type === type ? rule.value : RULE_LABELS[type].default } : null);
             }}
           >
-            <option value="">No elimination — group continues</option>
+            {noneLabel !== null && <option value="">{noneLabel}</option>}
             {(Object.keys(RULE_LABELS) as EliminationType[]).map((t) => (
               <option key={t} value={t}>{RULE_LABELS[t].label}</option>
             ))}

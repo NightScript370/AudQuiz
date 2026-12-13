@@ -2,15 +2,16 @@
 import assert from "node:assert/strict";
 import { RoomRegistry, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
-import { DEFAULT_THEME, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_THEME, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
+  shuffleSegments: false, royaleAuto: null, segments: [],
   createdAt: "", updatedAt: "",
   questions: [
-    { id: "q1", text: "2+2?", timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question", shuffleAnswers: false,
+    { id: "q1", text: "2+2?", timeLimitSec: 10, music: null, transition: null, theme: null, mediaId: null, mediaKind: null, timerStart: "with_question", shuffleAnswers: false,
       options: [{ id: "a", text: "3", isCorrect: false, mediaId: null, pinned: false }, { id: "b", text: "4", isCorrect: true, mediaId: null, pinned: false }] },
-    { id: "q2", text: "Pick a vowel", timeLimitSec: 10, music: null, transition: "zoom", theme: { accent: "#fff" }, eliminationAfter: null, mediaId: null, mediaKind: null, timerStart: "with_question", shuffleAnswers: false,
+    { id: "q2", text: "Pick a vowel", timeLimitSec: 10, music: null, transition: "zoom", theme: { accent: "#fff" }, mediaId: null, mediaKind: null, timerStart: "with_question", shuffleAnswers: false,
       options: [{ id: "c", text: "A", isCorrect: true, mediaId: null, pinned: false }, { id: "d", text: "B", isCorrect: false, mediaId: null, pinned: false }, { id: "e", text: "E", isCorrect: true, mediaId: null, pinned: false }] },
   ],
 };
@@ -94,13 +95,33 @@ assert.equal(names(selectEliminated([P("a", 0), P("b", 0)], { type: "min_points"
 
 // ---------------- Battle Royale room flow ----------------
 const opt = (correct: boolean, id: string) => ({ id, text: id, isCorrect: correct, mediaId: null, pinned: false });
-const brq = (id: string, rule: QuizFull["questions"][number]["eliminationAfter"]) => ({
-  id, text: id, timeLimitSec: 10, music: null, transition: null, theme: null, eliminationAfter: rule, mediaId: null, mediaKind: null, timerStart: "with_question" as const, shuffleAnswers: false,
+type Rule = { type: "percent" | "min_points" | "bottom_n"; value: number } | null;
+/** A segment over questions [start, start + count) with default settings. */
+const seg = (start: number, count: number, over: Partial<SavedSegment> = {}): SavedSegment => ({
+  id: `seg${start}`, name: `Seg ${start}`, description: "", mediaId: null, showIntro: false, start, count,
+  theme: null, music: null, transition: null, defaultTimeLimitSec: null, pointsMultiplier: 1, streaks: true, speedBonus: true,
+  leaderboard: "every", eliminationAfter: null, ...over,
+});
+/** One segment per rule: a question ending a group gets a rule (like the old per-question setting). */
+const groups = (rules: Rule[]): SavedSegment[] => {
+  const out: SavedSegment[] = [];
+  let start = 0;
+  rules.forEach((r, i) => {
+    if (r || i === rules.length - 1) {
+      out.push(seg(start, i - start + 1, { eliminationAfter: r }));
+      start = i + 1;
+    }
+  });
+  return out;
+};
+const brq = (id: string, _rule?: Rule) => ({
+  id, text: id, timeLimitSec: 10, music: null, transition: null, theme: null, mediaId: null, mediaKind: null, timerStart: "with_question" as const, shuffleAnswers: false,
   options: [opt(true, id + "y"), opt(false, id + "n")],
 });
 const brQuiz: QuizFull = {
   ...quiz, mode: "battle_royale",
-  questions: [brq("g1", { type: "bottom_n", value: 1 }), brq("g2", { type: "percent", value: 50 }), brq("g3", null), brq("last", { type: "bottom_n", value: 1 })],
+  questions: [brq("g1"), brq("g2"), brq("g3"), brq("last")],
+  segments: groups([{ type: "bottom_n", value: 1 }, { type: "percent", value: 50 }, null, { type: "bottom_n", value: 1 }]),
 };
 const br = reg.create(brQuiz);
 br.hostSocketId = "host";
@@ -125,10 +146,11 @@ assert.equal(br.answer(late, 0), "You joined during this question; you can answe
 br.answer(w, 0); br.answer(x, 1); br.answer(y, 1); // W, X, Y answered (Late not eligible, Z out) -> reveal
 assert.equal(br.phase, "reveal");
 assert.equal(br.playerState(z).result, null, "eliminated player gets no result");
+// X and Y answer in the same instant (set explicitly: a clock tick between their answers would break the tie).
+y.correctTimeMs = x.correctTimeMs;
 br.next(); br.next(); // leaderboard -> elimination: 50% of 4 alive (W,X,Y,Late) = 2
 assert.equal(br.phase, "elimination");
-// 50% of 4 cuts X/Y/Late's bottom two, but X and Y answered in the same instant, so they are
-// exactly tied at the cutoff and both survive: only Late goes.
+// 50% of 4 cuts X/Y/Late's bottom two, but X and Y are exactly tied at the cutoff and both survive: only Late goes.
 assert.equal(br.hostState().royale!.aliveCount, 3);
 assert.deepEqual(br.hostState().royale!.lastElimination!.eliminated.map((e) => e.name), ["Late"]);
 const board2 = br.leaderboard();
@@ -145,7 +167,7 @@ assert.equal(br.hostState().royale!.nextRule, null, "no elimination after the la
 br.close();
 
 // One survivor ends the game early
-const solo = reg.create({ ...brQuiz, questions: [brq("s1", { type: "bottom_n", value: 1 }), brq("s2", null), brq("s3", null)] });
+const solo = reg.create({ ...brQuiz, questions: [brq("s1"), brq("s2"), brq("s3")], segments: groups([{ type: "bottom_n", value: 1 }, null, null]) });
 const s1 = solo.addPlayer("S1", "c1"); const s2 = solo.addPlayer("S2", "c2");
 solo.next(); solo.answer(s1, 0); solo.answer(s2, 1);
 solo.next(); solo.next(); assert.equal(solo.phase, "elimination");
@@ -167,7 +189,8 @@ assert.equal(resolveMusic("leaderboard", {}), null, "nothing set = silence");
 const mq: QuizFull = {
   ...brQuiz,
   music: qm,
-  questions: [{ ...brq("m1", { type: "bottom_n", value: 1 }), music: { elimination: S("boom", false) } }, brq("m2", null)],
+  questions: [brq("m1"), brq("m2")],
+  segments: [seg(0, 1, { eliminationAfter: { type: "bottom_n", value: 1 }, music: { elimination: S("boom", false) } })],
 };
 const mr = reg.create(mq);
 const ma = mr.addPlayer("A", "m-a"); const mb = mr.addPlayer("B", "m-b");
@@ -347,23 +370,23 @@ mr.close();
   assert.deepEqual(shuffleForGame(plain, reverse).questions.map((q) => q.id), ["a", "b", "c", "d"]);
   assert.notDeepEqual(shuffleForGame({ ...plain, shuffleQuestions: true }, reverse).questions.map((q) => q.id), ["a", "b", "c", "d"]);
 
-  // Battle Royale: questions shuffle only within their group; the elimination stays at the group's end.
-  const rule = { type: "bottom_n" as const, value: 1 };
-  const royale: QuizFull = {
-    ...quiz, mode: "battle_royale", shuffleQuestions: true,
-    questions: [
-      sq("g1a", { shuffleAnswers: false }), sq("g1b", { shuffleAnswers: false }),
-      sq("g1c", { shuffleAnswers: false, eliminationAfter: rule, music: { elimination: { mediaId: "boom", loop: false } } }),
-      sq("g2a", { shuffleAnswers: false }), sq("g2b", { shuffleAnswers: false }),
-    ],
+  // Segments: questions shuffle only within their segment; the segment's settings stay with it.
+  const ids = (q: QuizFull) => q.questions.map((x) => x.id);
+  const segQuiz: QuizFull = {
+    ...quiz, shuffleQuestions: true,
+    questions: ["a1", "a2", "a3", "loose", "b1", "b2"].map((id) => sq(id, { shuffleAnswers: false })),
+    segments: [seg(0, 3, { name: "A" }), seg(4, 2, { name: "B" })],
   };
-  const r = shuffleForGame(royale, reverse).questions;
-  assert.deepEqual(r.slice(0, 3).map((q) => q.id).sort(), ["g1a", "g1b", "g1c"], "group 1 stays together");
-  assert.deepEqual(r.slice(3).map((q) => q.id).sort(), ["g2a", "g2b"], "group 2 stays together");
-  assert.notEqual(r[2].id, "g1c", "group 1 was shuffled");
-  assert.deepEqual(r[2].eliminationAfter, rule, "the elimination stays after the third question");
-  assert.equal(r[2].music?.elimination?.mediaId, "boom", "its elimination music moves with it");
-  assert.ok(r.every((q, i) => i === 2 || (!q.eliminationAfter && !q.music?.elimination)), "no other question eliminates");
+  const r = shuffleForGame(segQuiz, reverse);
+  assert.deepEqual(ids(r).slice(0, 3).sort(), ["a1", "a2", "a3"], "segment A stays together");
+  assert.notDeepEqual(ids(r).slice(0, 3), ["a1", "a2", "a3"], "segment A was shuffled");
+  assert.equal(r.questions[3].id, "loose", "a question outside segments keeps its place");
+  assert.deepEqual(r.segments.map((x) => [x.name, x.start, x.count]), [["A", 0, 3], ["B", 4, 2]]);
+
+  // Segment order shuffles too; loose questions keep their slot and ranges follow the segments.
+  const swapped = shuffleForGame({ ...segQuiz, shuffleQuestions: false, shuffleSegments: true }, reverse);
+  assert.deepEqual(swapped.segments.map((x) => [x.name, x.start, x.count]), [["B", 0, 2], ["A", 3, 3]]);
+  assert.deepEqual(ids(swapped), ["b1", "b2", "loose", "a1", "a2", "a3"], "B now plays first; the loose question stays between the segments");
 
   // Real randomness: over many games every answer lands first sometimes.
   const firsts = new Set(Array.from({ length: 200 }, () => shuffleForGame({ ...quiz, questions: [sq("rnd")] }).questions[0].options[0].id));
@@ -469,7 +492,7 @@ mr.close();
 
 // ---- solo play (the presenter answers on the projector) ----
 {
-  const sr = reg.create({ ...brQuiz, questions: [brq("p1", { type: "bottom_n", value: 1 }), brq("p2", null)] });
+  const sr = reg.create({ ...brQuiz, questions: [brq("p1"), brq("p2")], segments: groups([{ type: "bottom_n", value: 1 }, null]) });
   sr.hostSocketId = "h-solo";
   assert.equal(sr.setupTeams({ by: "count", value: 2, assignment: "shuffle", nameStyle: "colors", hidden: false }), null);
   assert.equal(sr.startSolo("h-solo"), null);
@@ -502,6 +525,102 @@ mr.close();
   busy.addPlayer("Zed", "z1");
   assert.match(busy.startSolo("h2")!, /already joined/);
   busy.close();
+}
+
+// ---------------- segments in a game ----------------
+{
+  const qs = ["a1", "a2", "loose", "b1", "b2"].map((id) => brq(id));
+  const sq: QuizFull = {
+    ...quiz, music: { intro: { mediaId: "quiz-intro", loop: true } },
+    questions: qs,
+    segments: [
+      seg(0, 2, { name: "Warm-up", showIntro: true, leaderboard: "end", theme: { accent: "#123456" }, transition: "zoom", music: { question: { mediaId: "segq", loop: true } } }),
+      seg(3, 2, { name: "Double", description: "Double points!", showIntro: true, pointsMultiplier: 2, speedBonus: false, streaks: false, music: { intro: { mediaId: "seg-intro", loop: false } } }),
+    ],
+  };
+  const g = reg.create(sq);
+  g.hostSocketId = "h";
+  const p = g.addPlayer("P", "sp");
+  const correct = (i: number) => g.quiz.questions[i].options.findIndex((o) => o.isCorrect);
+  g.next();
+  assert.equal(g.phase, "intro", "a segment with a title screen starts with it");
+  assert.equal(g.hostState().segment!.name, "Warm-up");
+  assert.equal(g.hostState().segment!.position, null);
+  assert.equal(g.hostState().segment!.theme.accent, "#123456");
+  assert.equal(g.hostState().music!.url, "/media/quiz-intro", "intro screen uses the intro music slot");
+  assert.equal(g.playerState(p).segment!.name, "Warm-up", "phones see what's coming");
+  g.next();
+  assert.equal(g.phase, "question");
+  assert.equal(g.hostState().segment!.position, 1);
+  assert.equal(g.hostState().question!.theme.accent, "#123456", "segment look applies to its questions");
+  assert.equal(g.hostState().question!.transition, "zoom");
+  assert.equal(g.hostState().music!.url, "/media/segq");
+  g.answer(p, correct(0));
+  g.next();
+  assert.equal(g.phase, "question", "leaderboard only at the segment's end");
+  assert.equal(g.questionIndex, 1);
+  g.answer(p, correct(1));
+  g.next();
+  assert.equal(g.phase, "leaderboard", "…which shows after its last question");
+  g.next();
+  assert.equal(g.phase, "question", "a loose question has no title screen");
+  assert.equal(g.hostState().segment, null);
+  g.answer(p, correct(2));
+  g.next(); assert.equal(g.phase, "leaderboard", "loose questions show the leaderboard every time");
+  g.next();
+  assert.equal(g.phase, "intro");
+  assert.equal(g.hostState().music!.url, "/media/seg-intro", "a segment's own intro music wins");
+  g.next();
+  const before = p.score;
+  await new Promise((r) => setTimeout(r, 40));
+  g.answer(p, correct(3));
+  assert.equal(p.score - before, 2000, "×2 without speed bonus = 2 × full points, and no streak bonus");
+  assert.equal(p.lastBonus, 0);
+  g.close();
+
+  // Streak bonus doubles with the multiplier.
+  const d = reg.create({ ...quiz, questions: [quiz.questions[0], quiz.questions[0], quiz.questions[0]], segments: [seg(0, 3, { pointsMultiplier: 2 })] });
+  const dp = d.addPlayer("D", "sd");
+  d.next(); d.answer(dp, 1); d.next(); d.next(); d.answer(dp, 1);
+  assert.equal(dp.lastBonus, 2 * streakBonus(2), "streak bonus × multiplier");
+  d.close();
+}
+
+// ---------------- automatic Battle Royale eliminations ----------------
+{
+  assert.deepEqual(autoEliminationPoints(12, 3), [2, 5, 8]);
+  assert.deepEqual(autoEliminationPoints(5, 1), [2]);
+  assert.deepEqual(autoEliminationPoints(2, 3), [0], "never after the last question, no repeats");
+  assert.equal(finalistsCut(20, 2, 5), 10, "20 → 10 → 5");
+  assert.equal(finalistsCut(10, 1, 5), 5);
+  assert.equal(finalistsCut(4, 1, 5), 1, "fewer players than the target: still cut one");
+  assert.equal(finalistsCut(2, 3, 5), 1);
+  assert.equal(finalistsCut(1, 1, 5), 0, "never the last player");
+
+  const six = ["x1", "x2", "x3", "x4", "x5", "x6"].map((id) => brq(id));
+  const rules: QuizFull = { ...brQuiz, questions: six, segments: [], royaleAuto: { count: 2, mode: "rules", rules: [{ type: "bottom_n", value: 1 }, { type: "bottom_n", value: 2 }], finalists: 5 } };
+  const ar = reg.create(rules);
+  const ps = ["A", "B", "C", "D", "E"].map((n, i) => ar.addPlayer(n, "ar" + i));
+  const play = () => { for (const p of ar.alivePlayers()) ar.answer(p, p.name === "A" ? 0 : 1); };
+  ar.next(); play(); ar.next(); // Q1 → leaderboard (no elimination yet)
+  assert.equal(ar.hostState().royale!.nextRule, null);
+  ar.next(); play(); ar.next(); // Q2 (index 1) ends the first third
+  assert.deepEqual(ar.hostState().royale!.nextRule, { type: "bottom_n", value: 1 });
+  ar.next(); assert.equal(ar.phase, "elimination");
+  ar.close();
+
+  // Segment eliminations take over from the automatic ones.
+  const both = reg.create({ ...rules, segments: [seg(0, 1, { eliminationAfter: { type: "bottom_n", value: 3 } })] });
+  both.addPlayer("A", "bo1"); both.next();
+  assert.deepEqual(both.hostState().royale!.nextRule, { type: "bottom_n", value: 3 });
+  both.close();
+
+  const fin = reg.create({ ...rules, royaleAuto: { count: 1, mode: "finalists", rules: [], finalists: 2 } });
+  for (const n of ["A", "B", "C", "D", "E", "F", "G", "H"]) fin.addPlayer(n, "f" + n);
+  for (let i = 0; i < 7; i++) fin.next(); // Q1 → reveal → board → Q2 → reveal → board → Q3 (host ends each question)
+  assert.equal(fin.questionIndex, 2);
+  assert.deepEqual(fin.hostState().royale!.nextRule, { type: "bottom_n", value: 6 }, "8 players, aim for 2 finalists in one cut");
+  fin.close();
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

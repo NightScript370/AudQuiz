@@ -304,27 +304,40 @@ export interface MusicSlot {
   loop: boolean;
 }
 
-/** Screens of a live game that can have their own music. */
-export const MUSIC_SCREENS = ["lobby", "question", "reveal", "leaderboard", "elimination", "final"] as const;
+/** Screens of a live game that can have their own music ("intro" = a segment's title screen). */
+export const MUSIC_SCREENS = ["lobby", "intro", "question", "reveal", "leaderboard", "elimination", "final"] as const;
 export type MusicScreen = (typeof MUSIC_SCREENS)[number];
 
-/** Screens a single question can override (elimination only on a question that ends a group). */
-export const QUESTION_MUSIC_SCREENS = ["question", "reveal", "leaderboard", "elimination"] as const;
+/** Screens a single question can override. */
+export const QUESTION_MUSIC_SCREENS = ["question", "reveal", "leaderboard"] as const;
 export type QuestionMusicScreen = (typeof QUESTION_MUSIC_SCREENS)[number];
+
+/** Screens a segment can override (elimination: after the segment, in Battle Royale). */
+export const SEGMENT_MUSIC_SCREENS = ["intro", "question", "reveal", "leaderboard", "elimination"] as const;
+export type SegmentMusicScreen = (typeof SEGMENT_MUSIC_SCREENS)[number];
 
 /** Quiz-wide music: a general default plus one optional slot per screen. */
 export type QuizMusic = Partial<Record<"default" | MusicScreen, MusicSlot>>;
 export type QuestionMusic = Partial<Record<QuestionMusicScreen, MusicSlot>>;
+export type SegmentMusic = Partial<Record<SegmentMusicScreen, MusicSlot>>;
 
 /**
- * Picks the track for a screen: question override → quiz slot for that screen → quiz default.
- * Returns null for silence (nothing set anywhere).
+ * Picks the track for a screen: question override → segment override → quiz slot for that
+ * screen → quiz default. Returns null for silence (nothing set anywhere).
  */
-export function resolveMusic(screen: MusicScreen, quiz: QuizMusic, question?: QuestionMusic | null): MusicSlot | null {
+export function resolveMusic(
+  screen: MusicScreen,
+  quiz: QuizMusic,
+  segment?: SegmentMusic | null,
+  question?: QuestionMusic | null,
+): MusicSlot | null {
   const fromQuestion = question && (QUESTION_MUSIC_SCREENS as readonly string[]).includes(screen)
     ? question[screen as QuestionMusicScreen]
     : undefined;
-  return fromQuestion ?? quiz[screen] ?? quiz.default ?? null;
+  const fromSegment = segment && (SEGMENT_MUSIC_SCREENS as readonly string[]).includes(screen)
+    ? segment[screen as SegmentMusicScreen]
+    : undefined;
+  return fromQuestion ?? fromSegment ?? quiz[screen] ?? quiz.default ?? null;
 }
 
 export interface QuestionInput {
@@ -334,8 +347,6 @@ export interface QuestionInput {
   music: QuestionMusic | null;
   transition: Transition | null; // null = use quiz default
   theme: ThemeOverride | null;
-  /** Battle Royale only: elimination after this question (ends a group). */
-  eliminationAfter: EliminationRule | null;
   /** Picture, video or audio clip shown with the question on the projector. */
   mediaId: string | null;
   /** Only matters for a video/audio clip: "after_media" opens answers when the clip ends. */
@@ -353,9 +364,115 @@ export interface QuizInput {
   theme: Theme;
   music: QuizMusic;
   transition: Transition;
-  /** Play the questions in a new random order each game (within elimination groups in Battle Royale). */
+  /** Play the questions in a new random order each game, within their segment (all of them when there are no segments). */
   shuffleQuestions: boolean;
+  /** Play the segments in a new random order each game; questions outside segments keep their place. */
+  shuffleSegments: boolean;
+  /** Battle Royale without segment eliminations: eliminations spread evenly over the game. */
+  royaleAuto: RoyaleAuto | null;
   questions: QuestionInput[];
+  /** Sorted, non-overlapping ranges of `questions`. */
+  segments: SegmentInput[];
+}
+
+// ---------- Segments ----------
+
+/** "every": leaderboard after each question; "end": only after the segment's last question. */
+export const LEADERBOARD_AFTER = ["every", "end"] as const;
+export type LeaderboardAfter = (typeof LEADERBOARD_AFTER)[number];
+export const POINTS_MULTIPLIERS = [1, 2, 3] as const;
+export const MAX_SEGMENT_NAME_LENGTH = 80;
+export const MAX_SEGMENT_DESCRIPTION_LENGTH = 200;
+
+/**
+ * A run of consecutive questions (a round): its own title screen, look, music, scoring,
+ * leaderboard timing and (Battle Royale) the elimination after it.
+ */
+export interface SegmentInput {
+  id?: string;
+  name: string;
+  description: string;
+  /** Picture on the title screen (images only). */
+  mediaId: string | null;
+  /** Show a title screen before the segment's first question. */
+  showIntro: boolean;
+  /** The segment holds questions[start] … questions[start + count - 1]. */
+  start: number;
+  count: number;
+  theme: ThemeOverride | null;
+  music: SegmentMusic | null;
+  transition: Transition | null; // null = quiz default
+  /** Editor only: time limit for questions added to this segment. */
+  defaultTimeLimitSec: number | null;
+  /** Points (and streak bonus) multiplied by this. */
+  pointsMultiplier: number;
+  /** Streak bonuses paid during this segment (streaks keep counting either way). */
+  streaks: boolean;
+  /** Faster answers score more; off = every correct answer scores full points. */
+  speedBonus: boolean;
+  leaderboard: LeaderboardAfter;
+  /** Battle Royale: elimination after the segment's last question. */
+  eliminationAfter: EliminationRule | null;
+}
+
+export type SavedSegment = SegmentInput & { id: string };
+
+/** Index of the segment holding question `index`, or -1 for a question outside segments. */
+export function segmentIndexAt(segments: readonly { start: number; count: number }[], index: number): number {
+  return segments.findIndex((s) => s.count > 0 && index >= s.start && index < s.start + s.count);
+}
+
+/** Points for an answer under a segment's scoring rules. */
+export function segmentScore(
+  correct: boolean,
+  elapsedMs: number,
+  limitMs: number,
+  seg?: { speedBonus: boolean; pointsMultiplier: number } | null,
+): number {
+  const base = seg && !seg.speedBonus ? (correct ? MAX_POINTS : 0) : scoreFor(correct, elapsedMs, limitMs);
+  return base * (seg?.pointsMultiplier ?? 1);
+}
+
+// ---------- Battle Royale: automatic eliminations ----------
+
+export const ROYALE_AUTO_MODES = ["rules", "finalists"] as const;
+export type RoyaleAutoMode = (typeof ROYALE_AUTO_MODES)[number];
+export const ROYALE_AUTO_LIMITS = { count: { min: 1, max: 50 }, finalists: { min: 1, max: 10_000 } };
+
+/**
+ * `count` eliminations spread evenly over the game. "rules": each has its own rule (rules.length === count).
+ * "finalists": the game cuts players so about `finalists` are left for the last part (at least one each time).
+ */
+export interface RoyaleAuto {
+  count: number;
+  mode: RoyaleAutoMode;
+  rules: EliminationRule[];
+  finalists: number;
+}
+
+/**
+ * Question indexes after which the automatic eliminations happen: evenly spaced, never after
+ * the last question. 12 questions, 3 eliminations → after indexes 2, 5, 8.
+ */
+export function autoEliminationPoints(total: number, count: number): number[] {
+  const out: number[] = [];
+  for (let k = 1; k <= count; k++) {
+    const at = Math.round((total * k) / (count + 1)) - 1;
+    if (at >= 0 && at < total - 1 && !out.includes(at)) out.push(at);
+  }
+  return out;
+}
+
+/**
+ * "Aim for N finalists": how many to cut now, with `alive` players and `roundsLeft` eliminations
+ * still to come (this one included). Shrinks the field by the same ratio each time; cuts at least
+ * one player (while two or more are left) and never everyone.
+ */
+export function finalistsCut(alive: number, roundsLeft: number, finalists: number): number {
+  if (alive < 2) return 0;
+  const target = Math.max(1, finalists);
+  const keep = alive > target ? Math.round(alive * Math.pow(target / alive, 1 / Math.max(1, roundsLeft))) : alive - 1;
+  return Math.min(alive - 1, Math.max(1, alive - keep));
 }
 
 // ---------- Battle Royale ----------
@@ -366,7 +483,7 @@ export type QuizMode = (typeof QUIZ_MODES)[number];
 export const ELIMINATION_TYPES = ["percent", "min_points", "bottom_n"] as const;
 export type EliminationType = (typeof ELIMINATION_TYPES)[number];
 
-/** Applied after the question that carries it; that question ends a group. */
+/** Applied after a segment (or at an automatic elimination point). */
 export interface EliminationRule {
   type: EliminationType;
   value: number; // percent 1–99, minimum total points, or number of players
@@ -431,11 +548,12 @@ export type SavedQuestion = Omit<QuestionInput, "options"> & {
   mediaKind: MediaKind | null;
 };
 
-export interface QuizFull extends Omit<QuizInput, "questions"> {
+export interface QuizFull extends Omit<QuizInput, "questions" | "segments"> {
   id: string;
   createdAt: string;
   updatedAt: string;
   questions: SavedQuestion[];
+  segments: SavedSegment[];
 }
 
 export interface QuizSummary {
@@ -530,8 +648,26 @@ export interface TeamsState {
 
 // ---------- Live game ----------
 
-/** "teams" = the hidden-teams reveal screen between the lobby and the first question. */
-export type Phase = "lobby" | "teams" | "question" | "reveal" | "leaderboard" | "elimination" | "final";
+/**
+ * "teams" = the hidden-teams reveal screen between the lobby and the first question.
+ * "intro" = a segment's title screen before its first question.
+ */
+export type Phase = "lobby" | "teams" | "intro" | "question" | "reveal" | "leaderboard" | "elimination" | "final";
+
+/** The segment being played (or introduced), for the top-bar pill and the title screen. */
+export interface SegmentState {
+  name: string;
+  description: string;
+  mediaUrl: string | null;
+  /** 1-based number of the current question within the segment; null on the title screen. */
+  position: number | null;
+  count: number;
+  pointsMultiplier: number;
+  speedBonus: boolean;
+  leaderboard: LeaderboardAfter;
+  /** Quiz theme with the segment's look applied (the title screen uses it). */
+  theme: Theme;
+}
 
 export interface LeaderboardEntry {
   playerId: string;
@@ -587,6 +723,7 @@ export interface HostState {
   teams: TeamsState | null; // null when the host hasn't set up teams
   /** Streak bonuses on; the host sets this in the lobby. */
   streaks: boolean;
+  segment: SegmentState | null;
   /** Solo play (the presenter answers on this screen); null in a normal game. */
   solo: {
     score: number;
@@ -635,6 +772,8 @@ export interface PlayerState {
   team: { id: string; name: string; color: string; score: number; rank: number; teamCount: number } | null;
   /** Set when the player must pick a team themselves ("players choose"). */
   teamChoice: { id: string; name: string; color: string; members: number; full: boolean }[] | null;
+  /** On a segment's title screen: what is coming up. */
+  segment: { name: string; description: string; pointsMultiplier: number } | null;
 }
 
 export interface Ack<T = {}> {
