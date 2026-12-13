@@ -3,11 +3,14 @@ import { OPTION_LETTERS, OPTION_SHAPES } from "../lib";
 
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-/** The question text, typed out letter by letter with a blinking terminal cursor at the end. */
-function TypedText({ text }: { text: string }) {
-  const [shown, setShown] = useState(prefersReducedMotion() ? text.length : 0);
+/**
+ * The question text, typed out letter by letter with a blinking terminal cursor at the end.
+ * `instant` skips the typing (the reveal screen shows the already-asked question right away).
+ */
+function TypedText({ text, instant }: { text: string; instant?: boolean }) {
+  const [shown, setShown] = useState(instant || prefersReducedMotion() ? text.length : 0);
   useEffect(() => {
-    if (prefersReducedMotion()) {
+    if (instant || prefersReducedMotion()) {
       setShown(text.length);
       return;
     }
@@ -19,7 +22,7 @@ function TypedText({ text }: { text: string }) {
       if (i >= text.length) clearInterval(id);
     }, 16);
     return () => clearInterval(id);
-  }, [text]);
+  }, [text, instant]);
   return (
     <>
       {text.slice(0, shown)}
@@ -117,7 +120,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
             onChange={(e) => edit.onText(e.target.value.replace(/\n/g, " "))}
           />
         ) : (
-          <div className="question-text"><TypedText text={text} /></div>
+          <div className="question-text"><TypedText text={text} instant={!!reveal} /></div>
         )}
         {sideInfo && <div className="question-side">{sideInfo}</div>}
         {fraction !== null && (
