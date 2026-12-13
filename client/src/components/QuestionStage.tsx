@@ -33,6 +33,10 @@ interface Props {
   /** The question's picture / clip (see QuestionMedia). */
   media?: React.ReactNode;
   edit?: StageEdit;
+  /** Solo play: the answers are buttons the presenter clicks. */
+  onPick?: (i: number) => void;
+  /** Solo play: the answer the presenter picked, marked at the reveal. */
+  picked?: number | null;
 }
 
 /** A textarea that grows with its text, so it looks like the text it replaces. */
@@ -67,7 +71,7 @@ function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { v
 }
 
 /** The projector view of a question. Colors come from the --aq-* CSS variables. */
-export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit }: Props) {
+export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked }: Props) {
   // The number is rounded up, so the time really left is between N-1 and N: the bar
   // slides toward N-1 over each second, which keeps it moving smoothly.
   const fraction =
@@ -99,8 +103,14 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
       <div className={`answers ${media ? "compact" : ""}`}>
         {options.map((o, i) => {
           const cls = reveal ? (o.isCorrect ? "correct" : "dim") : edit && o.isCorrect ? "marked" : "";
+          const Tile = onPick ? "button" : "div";
           return (
-            <div key={i} className={`answer ${cls}`} style={{ background: `var(--aq-option-${i + 1})` }}>
+            <Tile
+              key={i}
+              {...(onPick ? { type: "button" as const, onClick: () => onPick(i) } : {})}
+              className={`answer ${cls} ${onPick ? "pickable" : ""} ${picked === i ? "picked" : ""}`}
+              style={{ background: `var(--aq-option-${i + 1})` }}
+            >
               <span className="shape" aria-hidden>{OPTION_SHAPES[i]}</span>
               {edit ? edit.optionPicture(i) : o.mediaUrl && <img className="answer-img" src={o.mediaUrl} alt="" />}
               {edit ? (
@@ -121,6 +131,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                 </span>
               )}
               {reveal?.counts && <span className="count">{reveal.counts[i] ?? 0}</span>}
+              {picked === i && <span className="count">Your answer</span>}
               {edit && (
                 <span className="answer-tools">
                   {edit.optionPictureAdd(i)}
@@ -153,7 +164,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                   )}
                 </span>
               )}
-            </div>
+            </Tile>
           );
         })}
         {edit?.onAddOption && (

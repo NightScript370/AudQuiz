@@ -108,6 +108,7 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
     royale: quiz.mode === "battle_royale" ? { aliveCount: 6, nextRule: null, lastElimination: null } : null,
     teams: null,
     streaks: true,
+    solo: null,
   };
 }
 

@@ -66,6 +66,7 @@ export function attachSocketHandlers(io: Server) {
       }
       room.hostSocketId = socket.id;
       room.hostLeftAt = null;
+      room.soloPlayer(socket.id); // solo play: the player is this screen
       reply({ ok: true, data: { code: room.code } });
       room.broadcast();
     });
@@ -93,6 +94,22 @@ export function attachSocketHandlers(io: Server) {
       if (!room) return reply({ ok: false, error: "Not hosting a room" });
       room.openAnswers(Number(questionIndex));
       reply({ ok: true });
+    });
+
+    // Solo play: the presenter plays the quiz on the projector (only from an empty lobby).
+    on(socket, "host:solo", (_p, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      const err = room.startSolo(socket.id);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
+    on(socket, "host:answer", ({ optionIndex }, reply) => {
+      const room = hostRoomOf(socket);
+      const player = room?.soloPlayer();
+      if (!room || !player) return reply({ ok: false, error: "Not playing solo" });
+      const err = room.answer(player, Number(optionIndex));
+      reply(err ? { ok: false, error: err } : { ok: true });
     });
 
     on(socket, "host:end", (_p, reply) => {
@@ -166,6 +183,7 @@ export function attachSocketHandlers(io: Server) {
       const room = rooms.get(code);
       if (!room) return reply({ ok: false, error: "No game with that code" });
       if (room.phase === "final") return reply({ ok: false, error: "This game has finished" });
+      if (room.solo) return reply({ ok: false, error: "This game is being played solo" });
       const checked = cleanName(name);
       if ("error" in checked) return reply({ ok: false, error: checked.error });
       const clean = checked.name;

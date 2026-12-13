@@ -111,7 +111,10 @@ function HostStage({
   const [playersOpen, setPlayersOpen] = useState(false);
   /** Lobby: the player whose name was clicked (rename / remove). */
   const [actionsFor, setActionsFor] = useState<string | null>(null);
-  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null;
+  /** Start pressed with nobody in the room: offer to play it yourself. */
+  const [soloAsk, setSoloAsk] = useState(false);
+  const solo = state.solo;
+  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null || soloAsk;
   const idle = useIdle(3000);
   // A question clip is playing: the background music pauses meanwhile.
   const [clipPlaying, setClipPlaying] = useState(false);
@@ -123,11 +126,17 @@ function HostStage({
     lobby: "Start", // no hint on the projector that hidden teams exist
     teams: "First question",
     question: awaitingMedia ? "Open answers" : "End question",
-    reveal: state.questionIndex + 1 < state.totalQuestions ? "Leaderboard" : "Final results",
+    reveal: state.questionIndex + 1 < state.totalQuestions ? (solo ? "Next question" : "Leaderboard") : "Final results",
     leaderboard: royale?.nextRule ? "Eliminate ⚔" : "Next question",
     elimination: royale && royale.aliveCount <= 1 ? "Final results" : "Next question",
     final: "",
   };
+
+  // An empty lobby's Start asks whether the presenter wants to play it solo.
+  const advance = useCallback(() => {
+    if (state.phase === "lobby" && state.players.length === 0) setSoloAsk(true);
+    else onNext();
+  }, [state.phase, state.players.length, onNext]);
 
   // Space / Enter / → advance the game (handy with a presentation clicker).
   useEffect(() => {
@@ -137,12 +146,24 @@ function HostStage({
       if (t && ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
       if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
-        onNext();
+        advance();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.phase, onNext, dialogOpen]);
+  }, [state.phase, advance, dialogOpen]);
+
+  const soloPick = solo?.pick ?? null;
+  const soloSide =
+    state.phase === "reveal"
+      ? soloPick
+        ? state.question?.options[soloPick.optionIndex]?.isCorrect
+          ? <div className="side-pill"><span className="solo-result">✅ +{soloPick.points}</span></div>
+          : <div className="side-pill"><span className="solo-result">❌ Wrong</span></div>
+        : <div className="side-pill"><span className="solo-result">⏱ Time's up</span></div>
+      : awaitingMedia
+        ? <div className="side-pill small">Answers open when the clip ends</div>
+        : <div className="side-pill small">Click your answer</div>;
 
   return (
     <div className={`stage reveal-${theme.reveal?.kind ?? "outline"} ${idle && !dialogOpen ? "idle" : ""}`} style={themeStyle(theme)}>
@@ -155,17 +176,17 @@ function HostStage({
         )}
         {royale && <span className="pill">⚔ Battle Royale{state.phase !== "lobby" ? ` · ${royale.aliveCount} left` : ""}</span>}
         <div className="spacer" />
-        <JoinPill joinUrl={joinUrl} code={state.code} />
+        {solo ? <span className="pill">🎮 Solo · <strong className="accent">{solo.score}</strong> pts</span> : <JoinPill joinUrl={joinUrl} code={state.code} />}
         <Music track={state.music} paused={clipPlaying} />
         <div className="host-controls" aria-label="Host controls (they fade out while the mouse is still)">
-          <button onClick={() => setPlayersOpen(true)}>🧑 Players</button>
-          {state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
-          {state.phase !== "final" && <button className="primary" onClick={onNext}>{nextLabel[state.phase]} ▶</button>}
+          {!solo && <button onClick={() => setPlayersOpen(true)}>🧑 Players</button>}
+          {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
+          {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} ▶</button>}
           <button onClick={onEnd}>End game</button>
         </div>
       </div>
 
-      <div key={`${state.phase}-${state.questionIndex}`} className={`stage-body aq-enter-${state.phase === "question" ? transition : "fade"} ${state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
+      <div key={`${state.phase}-${state.questionIndex}`} className={`stage-body aq-enter-${state.phase === "question" ? transition : "fade"} ${!solo && state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
         {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} onPlayer={setActionsFor} />}
         {state.phase === "teams" && <TeamReveal state={state} />}
 
@@ -175,7 +196,9 @@ function HostStage({
             options={state.question.options}
             secondsLeft={state.phase === "question" ? secondsLeft : null}
             totalSeconds={state.question.timeLimitSec}
-            reveal={state.phase === "reveal" ? { counts: state.answerCounts } : null}
+            reveal={state.phase === "reveal" ? { counts: solo ? null : state.answerCounts } : null}
+            onPick={solo && state.phase === "question" && !awaitingMedia ? (i) => emit("host:answer", { optionIndex: i }) : undefined}
+            picked={solo && state.phase === "reveal" ? soloPick?.optionIndex ?? null : null}
             media={
               state.question.media ? (
                 <QuestionMedia
@@ -187,7 +210,7 @@ function HostStage({
               ) : null
             }
             sideInfo={
-              awaitingMedia ? (
+              solo ? soloSide : awaitingMedia ? (
                 <div className="side-pill small">Answers open when the clip ends</div>
               ) : state.phase === "question" ? (
                 <div className="side-pill">
@@ -200,10 +223,10 @@ function HostStage({
 
         {state.phase === "leaderboard" && <Leaderboard state={state} />}
         {state.phase === "elimination" && <Elimination state={state} />}
-        {state.phase === "final" && <Final state={state} />}
+        {state.phase === "final" && (solo?.review ? <SoloReview solo={solo} /> : <Final state={state} />)}
       </div>
       {/* Small QR in the corner during the game, for late joiners. */}
-      {state.phase !== "lobby" && state.phase !== "final" && (
+      {!solo && state.phase !== "lobby" && state.phase !== "final" && (
         <CornerQr url={qrUrl} code={state.code} />
       )}
       {teamsOpen && (
@@ -213,9 +236,76 @@ function HostStage({
           onPopOut={(hidden) => { setTeamsOpen(false); onTeamsWindow(hidden); }}
         />
       )}
+      {soloAsk && (
+        <SoloConfirm
+          onClose={() => setSoloAsk(false)}
+          onPlay={() => {
+            setSoloAsk(false);
+            emit("host:solo");
+          }}
+        />
+      )}
       {playersOpen && <PlayersDialog state={state} onClose={() => setPlayersOpen(false)} />}
       {actionsFor && <PlayerActions state={state} playerId={actionsFor} onClose={() => setActionsFor(null)} />}
     </div>
+  );
+}
+
+/** Start with an empty room: play the quiz yourself on this screen? */
+function SoloConfirm({ onClose, onPlay }: { onClose: () => void; onPlay: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-label="Play it yourself?">
+        <h2 style={{ margin: 0 }}>🎮 Nobody has joined yet</h2>
+        <p className="muted" style={{ margin: 0 }}>
+          Do you want to play this quiz yourself? You answer by clicking the answers on this screen. The room
+          closes to other players, and at the end you see the right answers next to yours.
+        </p>
+        <div className="row">
+          <div className="spacer" />
+          <button onClick={onClose}>Keep waiting</button>
+          <button className="primary" autoFocus onClick={onPlay}>Play it myself ▶</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Solo play's final screen: every question, the right answers and what was picked. */
+function SoloReview({ solo }: { solo: NonNullable<HostState["solo"]> }) {
+  const review = solo.review ?? [];
+  const right = review.filter((r) => r.pick && r.options[r.pick.optionIndex]?.isCorrect).length;
+  return (
+    <>
+      <h1 className="stage-title smaller">🏁 {solo.score} points</h1>
+      <div className="stage-subtitle">{right} of {review.length} right</div>
+      <div className="solo-review">
+        {review.map((r, i) => {
+          const ok = !!r.pick && !!r.options[r.pick.optionIndex]?.isCorrect;
+          return (
+            <div key={i} className="solo-review-row" style={{ animationDelay: `${Math.min(i, 12) * 60}ms` }}>
+              <span className="mark" aria-label={ok ? "Right" : r.pick ? "Wrong" : "No answer"}>{ok ? "✅" : r.pick ? "❌" : "⏱"}</span>
+              <span className="q">{i + 1}. {r.text}</span>
+              <span className="pts">{r.pick && r.pick.points > 0 ? `+${r.pick.points}` : "0"}</span>
+              <div className="opts">
+                {r.options.map((o, j) => (
+                  <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.optionIndex === j ? "mine" : ""}`}>
+                    {o.isCorrect ? "✓ " : r.pick?.optionIndex === j ? "✗ " : ""}
+                    {o.text || (o.mediaUrl ? "🖼 picture" : "")}
+                    {r.pick?.optionIndex === j && " (you)"}
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }
 

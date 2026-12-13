@@ -89,6 +89,31 @@ export class Room {
   players = new Map<string, Player>();
   answers = new Map<string, Answer>(); // current question, by player id
 
+  /**
+   * Solo play: the presenter answers on the projector itself. The room is locked,
+   * teams and Battle Royale are off, and the leaderboard screens are skipped.
+   */
+  solo: { playerId: string; picks: ({ optionIndex: number; points: number } | null)[] } | null = null;
+
+  /** Starts solo play from an empty lobby; the player is bound to the host's socket. */
+  startSolo(socketId: string): string | null {
+    if (this.phase !== "lobby") return "The game has already started";
+    if (this.players.size > 0) return "Players have already joined";
+    this.clearTeams();
+    const p = this.addPlayer("You", socketId);
+    this.solo = { playerId: p.id, picks: [] };
+    this.startQuestion(0);
+    this.broadcast();
+    return null;
+  }
+
+  /** The solo player, re-bound to a (new) host socket. */
+  soloPlayer(socketId?: string): Player | undefined {
+    const p = this.solo ? this.players.get(this.solo.playerId) : undefined;
+    if (p && socketId !== undefined) p.socketId = socketId;
+    return p;
+  }
+
   constructor(code: string, readonly quiz: QuizFull, private emitter: Emitter, private onClose: (r: Room) => void) {
     this.code = code;
   }
@@ -166,7 +191,7 @@ export class Room {
   }
 
   get royale() {
-    return this.quiz.mode === "battle_royale";
+    return this.quiz.mode === "battle_royale" && !this.solo;
   }
 
   alivePlayers() {
@@ -345,7 +370,9 @@ export class Room {
         else this.endQuestion();
         return; // both broadcast
       case "reveal":
-        this.phase = hasMore ? "leaderboard" : "final";
+        // Solo play skips the one-person leaderboard.
+        if (this.solo && hasMore) this.startQuestion(this.questionIndex + 1);
+        else this.phase = hasMore ? "leaderboard" : "final";
         break;
       case "leaderboard":
         if (this.currentRule()) {
@@ -436,6 +463,11 @@ export class Room {
       } else {
         p.streak = 0;
       }
+    }
+    if (this.solo) {
+      const a = this.answers.get(this.solo.playerId);
+      const p = this.players.get(this.solo.playerId);
+      this.solo.picks[this.questionIndex] = a ? { optionIndex: a.optionIndex, points: a.points + (p?.lastBonus ?? 0) } : null;
     }
     this.phase = "reveal";
     this.endsAt = null;
@@ -547,6 +579,25 @@ export class Room {
       royale: this.royaleState(),
       teams: this.teamsState(),
       streaks: this.streaks,
+      solo: this.solo && this.soloState(),
+    };
+  }
+
+  /** Solo: this question's pick and score, plus the full answer review on the final screen. */
+  private soloState(): NonNullable<HostState["solo"]> {
+    const solo = this.solo!;
+    const me = this.players.get(solo.playerId);
+    const pick = this.phase === "reveal" ? solo.picks[this.questionIndex] ?? null : null;
+    return {
+      score: me?.score ?? 0,
+      pick,
+      review: this.phase === "final"
+        ? this.quiz.questions.map((q, i) => ({
+            text: q.text,
+            options: q.options.map((o) => ({ text: o.text, isCorrect: o.isCorrect, mediaUrl: mediaUrl(o.mediaId) })),
+            pick: solo.picks[i] ?? null,
+          }))
+        : null,
     };
   }
 

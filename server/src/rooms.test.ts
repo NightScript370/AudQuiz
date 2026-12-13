@@ -467,5 +467,42 @@ mr.close();
   assert.equal(standingOf("zz", board), null);
 }
 
+// ---- solo play (the presenter answers on the projector) ----
+{
+  const sr = reg.create({ ...brQuiz, questions: [brq("p1", { type: "bottom_n", value: 1 }), brq("p2", null)] });
+  sr.hostSocketId = "h-solo";
+  assert.equal(sr.setupTeams({ by: "count", value: 2, assignment: "shuffle", nameStyle: "colors", hidden: false }), null);
+  assert.equal(sr.startSolo("h-solo"), null);
+  assert.equal(sr.phase, "question");
+  assert.equal(sr.royale, false, "no Battle Royale in solo");
+  assert.equal(sr.teamConfig, null, "no teams in solo");
+  const me = sr.soloPlayer()!;
+  assert.equal(me.name, "You");
+  assert.equal(me.socketId, "h-solo");
+  const correct = sr.quiz.questions[0].options.findIndex((o) => o.isCorrect);
+  assert.equal(sr.answer(me, correct), null);
+  assert.equal(sr.phase, "reveal", "the only player answered: reveal at once");
+  assert.equal(sr.hostState().solo!.pick!.optionIndex, correct);
+  assert.ok(sr.hostState().solo!.pick!.points > 0);
+  sr.next();
+  assert.equal(sr.phase, "question", "solo skips the leaderboard (and elimination)");
+  sr.next(); // time runs out without an answer
+  assert.equal(sr.hostState().solo!.pick, null);
+  sr.next();
+  assert.equal(sr.phase, "final");
+  const review = sr.hostState().solo!.review!;
+  assert.equal(review.length, 2);
+  assert.equal(review[0].pick!.optionIndex, correct);
+  assert.equal(review[1].pick, null);
+  assert.ok(review[0].options.some((o) => o.isCorrect), "the review shows the right answers");
+  assert.equal(sr.soloPlayer("h-new")!.socketId, "h-new", "a reloaded host screen takes the player over");
+  sr.close();
+
+  const busy = reg.create(quiz);
+  busy.addPlayer("Zed", "z1");
+  assert.match(busy.startSolo("h2")!, /already joined/);
+  busy.close();
+}
+
 console.log("rooms engine: all assertions passed; events sent:", sent.length);
 process.exit(0);

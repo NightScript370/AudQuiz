@@ -587,6 +587,19 @@ export interface HostState {
   teams: TeamsState | null; // null when the host hasn't set up teams
   /** Streak bonuses on; the host sets this in the lobby. */
   streaks: boolean;
+  /** Solo play (the presenter answers on this screen); null in a normal game. */
+  solo: {
+    score: number;
+    /** At the reveal: what was picked (null = time ran out). */
+    pick: SoloPick | null;
+    /** On the final screen: every question with the right answers and the pick. */
+    review: { text: string; options: { text: string; isCorrect: boolean; mediaUrl: string | null }[]; pick: SoloPick | null }[] | null;
+  } | null;
+}
+
+export interface SoloPick {
+  optionIndex: number;
+  points: number;
 }
 
 /** What an attendee's device sees. No question text, no correct answers until reveal. */
