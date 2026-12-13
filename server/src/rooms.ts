@@ -66,6 +66,8 @@ export interface Team {
   color: string;
 }
 
+export type QuestionFix = { correct: number[] } | { voided: true };
+
 interface Answer {
   optionIndex: number;
   elapsedMs: number;
@@ -95,6 +97,13 @@ export class Room {
 
   players = new Map<string, Player>();
   answers = new Map<string, Answer>(); // current question, by player id
+  /**
+   * Host fixes for this game only, by question index: other correct answers, or a voided
+   * question (no points, streaks untouched, no leaderboard or elimination after it).
+   */
+  fixes = new Map<number, QuestionFix>();
+  /** Player standings from before the current question was scored, so a fix can score it again. */
+  private beforeScoring: { players: Map<string, { score: number; correctTimeMs: number; streak: number }>; streakIds: Set<string> } | null = null;
 
   /**
    * Solo play: the presenter answers on the projector itself. The room is locked,
@@ -418,9 +427,9 @@ export class Room {
         else this.endQuestion();
         return; // both broadcast
       case "reveal":
-        // Solo play skips the one-person leaderboard.
         if (!hasMore) this.phase = "final";
-        else if (this.solo) this.goTo(this.questionIndex + 1);
+        // Solo play skips the one-person leaderboard; a voided question skips the leaderboard and any elimination.
+        else if (this.solo || this.voidedAt(this.questionIndex)) this.goTo(this.questionIndex + 1);
         else {
           // A segment may show its leaderboard only at its end (an elimination always shows it).
           const seg = this.segmentAt(this.questionIndex);
@@ -495,7 +504,53 @@ export class Room {
     if (this.phase !== "question") return;
     this.clearTimer();
     this.awaitingMedia = false;
+    // Everyone who could answer this question keeps or loses their streak; a missed question counts as wrong.
+    const streakIds = new Set(
+      [...this.players.values()]
+        .filter((p) => !p.left && p.joinedAt <= this.questionStartedAt && p.eliminatedAfter === null)
+        .map((p) => p.id),
+    );
+    this.beforeScoring = {
+      players: new Map([...this.players.values()].map((p) => [p.id, { score: p.score, correctTimeMs: p.correctTimeMs, streak: p.streak }])),
+      streakIds,
+    };
+    this.scoreQuestion();
+    this.phase = "reveal";
+    this.endsAt = null;
+    this.broadcast();
+  }
+
+  /** Which options count as right for question i (a host fix overrides the quiz). */
+  correctAt(i: number): boolean[] {
+    const q = this.quiz.questions[i];
+    const fix = this.fixes.get(i);
+    if (fix && "correct" in fix) return q.options.map((_, k) => fix.correct.includes(k));
+    return q.options.map((o) => o.isCorrect);
+  }
+
+  voidedAt(i: number): boolean {
+    const fix = this.fixes.get(i);
+    return !!fix && "voided" in fix;
+  }
+
+  /** Scores the current question from the standings before it, using the correct answers in force. */
+  private scoreQuestion() {
+    const before = this.beforeScoring!;
+    for (const [id, b] of before.players) {
+      const p = this.players.get(id);
+      if (!p) continue;
+      Object.assign(p, b);
+      p.lastPoints = 0;
+      p.lastBonus = 0;
+    }
+    const i = this.questionIndex;
+    const q = this.quiz.questions[i];
+    const seg = this.segmentAt(i);
+    const voided = this.voidedAt(i);
+    const right = this.correctAt(i);
     for (const [playerId, a] of this.answers) {
+      a.correct = !voided && right[a.optionIndex];
+      a.points = voided ? 0 : segmentScore(a.correct, a.elapsedMs, q.timeLimitSec * 1000, seg);
       const p = this.players.get(playerId);
       if (p) {
         p.score += a.points;
@@ -503,31 +558,50 @@ export class Room {
         if (a.correct) p.correctTimeMs += a.elapsedMs;
       }
     }
-    // Streaks: everyone who could answer this question keeps or loses theirs; a missed question counts as wrong.
-    for (const p of this.players.values()) {
-      p.lastBonus = 0;
-      if (p.left || p.joinedAt > this.questionStartedAt || p.eliminatedAfter !== null) continue;
-      const a = this.answers.get(p.id);
-      if (a?.correct) {
-        p.streak += 1;
-        if (this.streaks) {
-          const seg = this.segmentAt(this.questionIndex);
-          p.lastBonus = seg?.streaks === false ? 0 : streakBonus(p.streak) * (seg?.pointsMultiplier ?? 1);
-          p.score += p.lastBonus;
-          p.lastPoints += p.lastBonus;
+    // A voided question leaves streaks as they were.
+    if (!voided) {
+      for (const id of before.streakIds) {
+        const p = this.players.get(id);
+        if (!p) continue;
+        if (this.answers.get(id)?.correct) {
+          p.streak += 1;
+          if (this.streaks) {
+            p.lastBonus = seg?.streaks === false ? 0 : streakBonus(p.streak) * (seg?.pointsMultiplier ?? 1);
+            p.score += p.lastBonus;
+            p.lastPoints += p.lastBonus;
+          }
+        } else {
+          p.streak = 0;
         }
-      } else {
-        p.streak = 0;
       }
     }
     if (this.solo) {
       const a = this.answers.get(this.solo.playerId);
       const p = this.players.get(this.solo.playerId);
-      this.solo.picks[this.questionIndex] = a ? { optionIndex: a.optionIndex, points: a.points + (p?.lastBonus ?? 0) } : null;
+      this.solo.picks[i] = a ? { optionIndex: a.optionIndex, points: a.points + (p?.lastBonus ?? 0) } : null;
     }
-    this.phase = "reveal";
-    this.endsAt = null;
+  }
+
+  /**
+   * Host fix on the answer reveal, for this game only: other correct answers, or void the
+   * question. null undoes the fix. Scores, streaks and phones update at once.
+   */
+  fixQuestion(fix: QuestionFix | null): string | null {
+    if (this.phase !== "reveal" || !this.beforeScoring) return "Answers can only be fixed on the answer screen";
+    const q = this.quiz.questions[this.questionIndex];
+    if (fix && "correct" in fix) {
+      const c = fix.correct;
+      if (!Array.isArray(c) || c.length === 0 || c.some((k) => !Number.isInteger(k) || k < 0 || k >= q.options.length) || new Set(c).size !== c.length) {
+        return "Pick at least one correct answer";
+      }
+      const same = q.options.every((o, k) => o.isCorrect === c.includes(k));
+      fix = same ? null : { correct: [...c].sort((a, b) => a - b) };
+    }
+    if (fix) this.fixes.set(this.questionIndex, fix);
+    else this.fixes.delete(this.questionIndex);
+    this.scoreQuestion();
     this.broadcast();
+    return null;
   }
 
   /** "Leave game": the player keeps their points but is out of the room for good. */
@@ -610,8 +684,10 @@ export class Room {
       totalQuestions: this.quiz.questions.length,
       question: q && {
         text: q.text,
-        options: q.options.map((o) => ({
-          id: o.id, text: o.text, isCorrect: showResults || this.phase === "leaderboard" ? o.isCorrect : false,
+        options: q.options.map((o, k) => ({
+          id: o.id, text: o.text,
+          // A voided question shows no right answer.
+          isCorrect: (showResults || this.phase === "leaderboard") && !this.voidedAt(this.questionIndex) ? this.correctAt(this.questionIndex)[k] : false,
           mediaUrl: mediaUrl(o.mediaId),
         })),
         media: q.mediaId && q.mediaKind && q.mediaKind !== "font" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
@@ -637,6 +713,13 @@ export class Room {
       streaks: this.streaks,
       segment: this.segmentState(),
       solo: this.solo && this.soloState(),
+      fix: this.phase === "reveal" && this.questionIndex >= 0
+        ? {
+            voided: this.voidedAt(this.questionIndex),
+            changed: this.fixes.has(this.questionIndex),
+            original: q!.options.map((o) => o.isCorrect),
+          }
+        : null,
     };
   }
 
@@ -677,7 +760,7 @@ export class Room {
       review: this.phase === "final"
         ? this.quiz.questions.map((q, i) => ({
             text: q.text,
-            options: q.options.map((o) => ({ text: o.text, isCorrect: o.isCorrect, mediaUrl: mediaUrl(o.mediaId) })),
+            options: q.options.map((o, k) => ({ text: o.text, isCorrect: this.correctAt(i)[k], mediaUrl: mediaUrl(o.mediaId) })),
             pick: solo.picks[i] ?? null,
           }))
         : null,
@@ -736,6 +819,7 @@ export class Room {
       result: revealed && q && p.joinedAt <= this.questionStartedAt && (p.eliminatedAfter === null || p.eliminatedAfter >= this.questionIndex)
         ? {
             correct: a?.correct ?? false,
+            voided: this.voidedAt(this.questionIndex),
             points: (a?.points ?? 0) + p.lastBonus,
             streak: this.streaks ? p.streak : 0,
             streakBonus: p.lastBonus,

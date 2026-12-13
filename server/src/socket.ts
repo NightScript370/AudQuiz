@@ -89,6 +89,20 @@ export function attachSocketHandlers(io: Server) {
       reply({ ok: true });
     });
 
+    // Answer reveal: accept other answers or void the question, for this game only (fix null = undo).
+    on(socket, "host:fix", ({ fix }, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      const parsed =
+        fix === null ? null
+        : fix && fix.voided === true ? { voided: true as const }
+        : fix && Array.isArray(fix.correct) ? { correct: fix.correct as number[] }
+        : undefined;
+      if (parsed === undefined) return reply({ ok: false, error: "Invalid fix" });
+      const err = room.fixQuestion(parsed);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
     on(socket, "host:mediaEnded", ({ questionIndex }, reply) => {
       const room = hostRoomOf(socket);
       if (!room) return reply({ ok: false, error: "Not hosting a room" });

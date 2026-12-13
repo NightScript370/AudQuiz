@@ -732,6 +732,11 @@ export interface HostState {
     /** On the final screen: every question with the right answers and the pick. */
     review: { text: string; options: { text: string; isCorrect: boolean; mediaUrl: string | null }[]; pick: SoloPick | null }[] | null;
   } | null;
+  /**
+   * On the answer reveal: the host's fix for this game only (question.options already show
+   * the fixed correct answers). original = the quiz's own correct answers.
+   */
+  fix: { voided: boolean; changed: boolean; original: boolean[] } | null;
 }
 
 export interface SoloPick {
@@ -757,7 +762,7 @@ export interface PlayerState {
   awaitingMedia: boolean;
   answeredOption: number | null; // index
   /** Set at reveal. points includes streakBonus. */
-  result: { correct: boolean; points: number; streak: number; streakBonus: number } | null;
+  result: { correct: boolean; voided: boolean; points: number; streak: number; streakBonus: number } | null;
   /** Streak bonuses are on in this game. */
   streaks: boolean;
   score: number;

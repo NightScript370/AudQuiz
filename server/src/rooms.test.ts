@@ -623,5 +623,67 @@ mr.close();
   fin.close();
 }
 
+// ---------------- Host fixes on the answer reveal ----------------
+{
+  const fq: QuizFull = { ...brQuiz, questions: [brq("f1"), brq("f2"), brq("f3")], segments: [seg(0, 2, { eliminationAfter: { type: "bottom_n", value: 1 } }), seg(2, 1)] };
+  const fr = reg.create(fq);
+  const [fa, fb, fc] = ["FA", "FB", "FC"].map((n, i) => fr.addPlayer(n, "f" + i));
+  fr.next(); // f1: all right -> streak 1
+  fr.answer(fa, 0); fr.answer(fb, 0); fr.answer(fc, 0);
+  fr.next(); fr.next(); // leaderboard -> f2
+  assert.equal(fr.questionIndex, 1);
+  const before = new Map([fa, fb, fc].map((p) => [p.id, { score: p.score, streak: p.streak, t: p.correctTimeMs }]));
+  assert.equal(fr.fixQuestion({ voided: true }), "Answers can only be fixed on the answer screen");
+  fr.answer(fa, 0); fr.answer(fb, 1); fr.answer(fc, 1); // FA right, FB/FC picked the "wrong" one
+  assert.equal(fr.phase, "reveal");
+  assert.equal(fb.streak, 0);
+  const faPts = fa.score - before.get(fa.id)!.score;
+  assert.ok(faPts > 1000, "right answer with a streak bonus");
+
+  // Also accept option 1: FB and FC score too, streaks continue.
+  assert.equal(fr.fixQuestion({ correct: [0, 1] }), null);
+  assert.equal(fr.hostState().question!.options[1].isCorrect, true);
+  assert.deepEqual(fr.hostState().fix, { voided: false, changed: true, original: [true, false] });
+  assert.ok(fb.score - before.get(fb.id)!.score > 1000);
+  assert.equal(fb.streak, 2);
+  assert.equal(fa.score - before.get(fa.id)!.score, faPts, "FA unchanged");
+  assert.equal(fr.playerState(fb).result!.correct, true);
+
+  // Swap: only option 1 is right, FA loses the points and the streak.
+  fr.fixQuestion({ correct: [1] });
+  assert.equal(fa.score, before.get(fa.id)!.score);
+  assert.equal(fa.streak, 0);
+  assert.equal(fa.correctTimeMs, before.get(fa.id)!.t);
+  assert.equal(fr.playerState(fa).result!.correct, false);
+
+  // Void: nobody gains anything, streaks as before.
+  fr.fixQuestion({ voided: true });
+  for (const p of [fa, fb, fc]) {
+    assert.equal(p.score, before.get(p.id)!.score);
+    assert.equal(p.streak, before.get(p.id)!.streak);
+    assert.equal(p.lastPoints, 0);
+  }
+  assert.equal(fr.playerState(fa).result!.voided, true);
+  assert.equal(fr.hostState().question!.options.some((o) => o.isCorrect), false, "a voided question shows no right answer");
+
+  // Undo: back to the quiz's own answer.
+  fr.fixQuestion(null);
+  assert.equal(fa.score - before.get(fa.id)!.score, faPts);
+  assert.equal(fb.streak, 0);
+  assert.equal(fr.hostState().fix!.changed, false);
+  // Giving the original answers back counts as no fix.
+  fr.fixQuestion({ correct: [0] });
+  assert.equal(fr.hostState().fix!.changed, false);
+  assert.match(fr.fixQuestion({ correct: [] })!, /at least one/);
+  assert.match(fr.fixQuestion({ correct: [5] })!, /at least one/);
+
+  // A voided question skips the leaderboard and the elimination after it, and goes to the next question.
+  fr.fixQuestion({ voided: true });
+  fr.next();
+  assert.equal(fr.phase, "question");
+  assert.equal(fr.questionIndex, 2);
+  assert.equal(fr.hostState().fix, null);
+}
+
 console.log("rooms engine: all assertions passed; events sent:", sent.length);
 process.exit(0);

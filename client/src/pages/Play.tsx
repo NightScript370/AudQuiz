@@ -182,6 +182,16 @@ function StandingLine({ state }: { state: PlayerState }) {
 
 function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerState["result"]> }) {
   const shown = useCountUp(r.points);
+  if (r.voided) {
+    return (
+      <>
+        <div className="result-badge">🚫</div>
+        <h2 className="flush">Question voided</h2>
+        <p className="muted">The host cancelled this question: no points for anyone, and streaks stay as they were.</p>
+        <StandingLine state={state} />
+      </>
+    );
+  }
   return (
     <>
       <div className="result-badge">{r.correct ? "✅" : "❌"}</div>

@@ -113,6 +113,7 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
     streaks: true,
     segment: null,
     solo: null,
+    fix: null,
   };
 }
 

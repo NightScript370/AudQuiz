@@ -6,7 +6,7 @@ import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
 import { PlayersDialog, PlayerActions } from "../components/Players";
-import { api, emit, getSocket, keyFromHash, themeStyle, useCountdown, usePublicOrigin } from "../lib";
+import { api, emit, getSocket, keyFromHash, OPTION_LETTERS, themeStyle, useCountdown, usePublicOrigin } from "../lib";
 import JoinQr from "../components/JoinQr";
 import { describeRule, type HostState, type QuizSummary } from "../../../shared/types";
 
@@ -117,8 +117,12 @@ function HostStage({
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   /** Start pressed with nobody in the room: offer to play it yourself. */
   const [soloAsk, setSoloAsk] = useState(false);
+  /** Answer reveal: fix the answer (accept others, swap, void) for this game only. */
+  const [fixOpen, setFixOpen] = useState(false);
   const solo = state.solo;
-  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null || soloAsk;
+  const fix = state.phase === "reveal" ? state.fix : null;
+  useEffect(() => { if (state.phase !== "reveal") setFixOpen(false); }, [state.phase]);
+  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null || soloAsk || fixOpen;
   const idle = useIdle(3000);
   // A question clip is playing: the background music pauses meanwhile.
   const [clipPlaying, setClipPlaying] = useState(false);
@@ -132,8 +136,8 @@ function HostStage({
     intro: "Begin",
     question: awaitingMedia ? "Open answers" : "End question",
     reveal: state.questionIndex + 1 >= state.totalQuestions ? "Final results"
-      // A segment showing its leaderboard only at its end (an elimination always shows it).
-      : solo || (seg?.leaderboard === "end" && seg.position !== null && seg.position < seg.count && !royale?.nextRule) ? "Next question"
+      // A voided question, or a segment showing its leaderboard only at its end (an elimination always shows it).
+      : solo || fix?.voided || (seg?.leaderboard === "end" && seg.position !== null && seg.position < seg.count && !royale?.nextRule) ? "Next question"
       : "Leaderboard",
     leaderboard: royale?.nextRule ? "Eliminate ⚔" : "Next question",
     elimination: royale && royale.aliveCount <= 1 ? "Final results" : "Next question",
@@ -162,8 +166,13 @@ function HostStage({
   }, [state.phase, advance, dialogOpen]);
 
   const soloPick = solo?.pick ?? null;
+  // After a host fix the audience sees what changed.
+  const fixNote = fix?.voided
+    ? <div className="side-pill"><span className="solo-result">🚫 Question voided</span><br /><small>No points for anyone</small></div>
+    : fix?.changed ? <div className="side-pill small">✎ Answer corrected by the host</div> : null;
   const soloSide =
-    state.phase === "reveal"
+    state.phase === "reveal" && fix?.voided ? fixNote
+    : state.phase === "reveal"
       ? soloPick
         ? state.question?.options[soloPick.optionIndex]?.isCorrect
           ? <div className="side-pill"><span className="solo-result">✅ +{soloPick.points}</span></div>
@@ -190,6 +199,7 @@ function HostStage({
         <div className="host-controls" aria-label="Host controls (they fade out while the mouse is still)">
           {!solo && <button onClick={() => setPlayersOpen(true)}>🧑 Players</button>}
           {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
+          {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}>✎ Fix answer</button>}
           {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} ▶</button>}
           <button onClick={onEnd}>End game</button>
         </div>
@@ -226,7 +236,7 @@ function HostStage({
                 <div className="side-pill">
                   <strong>{state.answeredCount} / {state.eligibleCount}</strong> answered
                 </div>
-              ) : null
+              ) : fixNote
             }
           />
         )}
@@ -255,8 +265,73 @@ function HostStage({
           }}
         />
       )}
+      {fixOpen && state.question && fix && <FixDialog state={state} fix={fix} onClose={() => setFixOpen(false)} />}
       {playersOpen && <PlayersDialog state={state} onClose={() => setPlayersOpen(false)} />}
       {actionsFor && <PlayerActions state={state} playerId={actionsFor} onClose={() => setActionsFor(null)} />}
+    </div>
+  );
+}
+
+/**
+ * The crowd disagrees with the answer: accept other answers (or swap the right one), or void
+ * the question. Only this game changes; the saved quiz stays as it is. Undo works until Next.
+ */
+function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable<HostState["fix"]>; onClose: () => void }) {
+  const options = state.question!.options;
+  // Currently in force (a voided question starts from the quiz's own answers).
+  const current = fix.voided ? fix.original : options.map((o) => o.isCorrect);
+  const [picked, setPicked] = useState<boolean[]>(current);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const send = async (payload: { correct: number[] } | { voided: true } | null) => {
+    const ack = await emit("host:fix", { fix: payload });
+    if (!ack.ok) setError(ack.error ?? "Could not fix the answer");
+    else onClose();
+  };
+  const unchanged = !fix.voided && picked.every((p, i) => p === current[i]);
+  const counts = state.answerCounts;
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal fix-dialog" role="dialog" aria-label="Fix the answer">
+        <h2 style={{ margin: 0 }}>✎ Fix the answer</h2>
+        <p className="muted" style={{ margin: 0 }}>
+          Tick every answer that should count as right. Players who picked a ticked answer score as if right
+          (speed points and streak included); the others lose this question's points. Only this game changes.
+        </p>
+        <div className="fix-options">
+          {options.map((o, i) => (
+            <label key={o.id} className={`fix-option ${picked[i] ? "on" : ""}`}>
+              <input
+                type="checkbox"
+                checked={picked[i]}
+                onChange={(e) => setPicked(picked.map((p, k) => (k === i ? e.target.checked : p)))}
+              />
+              <strong>{OPTION_LETTERS[i]}.</strong> <span className="fix-text">{o.text || (o.mediaUrl ? "(picture)" : "")}</span>
+              {fix.original[i] && <span className="tag">quiz answer</span>}
+              {counts && <span className="muted">{counts[i]} picked</span>}
+            </label>
+          ))}
+        </div>
+        {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+        <div className="row">
+          {fix.changed && <button onClick={() => send(null)}>↺ Undo fix</button>}
+          {!fix.voided && <button className="danger" onClick={() => send({ voided: true })}>🚫 Void question</button>}
+          <div className="spacer" />
+          <button onClick={onClose}>Cancel</button>
+          <button
+            className="primary"
+            disabled={unchanged || !picked.some(Boolean)}
+            title={!picked.some(Boolean) ? "Tick at least one answer, or void the question" : undefined}
+            onClick={() => send({ correct: picked.flatMap((p, i) => (p ? [i] : [])) })}
+          >
+            Apply
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
