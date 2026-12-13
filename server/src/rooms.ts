@@ -427,7 +427,9 @@ export class Room {
         else this.endQuestion();
         return; // both broadcast
       case "reveal":
-        if (!hasMore) this.phase = "final";
+        // Solo play: a results screen for the segment that just ended (the last one too).
+        if (this.solo && this.segmentEndsAt(this.questionIndex)) this.phase = "leaderboard";
+        else if (!hasMore) this.phase = "final";
         // Solo play skips the one-person leaderboard; a voided question skips the leaderboard and any elimination.
         else if (this.solo || this.voidedAt(this.questionIndex)) this.goTo(this.questionIndex + 1);
         else {
@@ -439,7 +441,10 @@ export class Room {
         }
         break;
       case "leaderboard":
-        if (this.currentRule()) {
+        if (this.solo) {
+          if (hasMore) this.goTo(this.questionIndex + 1);
+          else this.phase = "final";
+        } else if (this.currentRule()) {
           this.applyElimination();
           this.phase = "elimination";
         } else {
@@ -754,17 +759,39 @@ export class Room {
     const solo = this.solo!;
     const me = this.players.get(solo.playerId);
     const pick = this.phase === "reveal" ? solo.picks[this.questionIndex] ?? null : null;
+    const reviewOf = (i: number) => {
+      const q = this.quiz.questions[i];
+      return {
+        text: q.text,
+        options: q.options.map((o, k) => ({ text: o.text, isCorrect: this.correctAt(i)[k], mediaUrl: mediaUrl(o.mediaId) })),
+        pick: solo.picks[i] ?? null,
+      };
+    };
+    // After a segment's last question: that segment's answers and what comes next.
+    const seg = this.phase === "leaderboard" ? this.segmentAt(this.questionIndex) : null;
+    const next = this.questionIndex + 1;
+    const nextSeg = next < this.quiz.questions.length ? this.segmentAt(next) : null;
     return {
       score: me?.score ?? 0,
       pick,
-      review: this.phase === "final"
-        ? this.quiz.questions.map((q, i) => ({
-            text: q.text,
-            options: q.options.map((o, k) => ({ text: o.text, isCorrect: this.correctAt(i)[k], mediaUrl: mediaUrl(o.mediaId) })),
-            pick: solo.picks[i] ?? null,
-          }))
+      review: this.phase === "final" ? this.quiz.questions.map((_, i) => reviewOf(i)) : null,
+      segmentResults: seg
+        ? {
+            name: seg.name,
+            firstNumber: seg.start + 1,
+            review: Array.from({ length: seg.count }, (_, k) => reviewOf(seg.start + k)),
+            next: next >= this.quiz.questions.length ? { kind: "final" }
+              : nextSeg && nextSeg.start === next ? { kind: "segment", name: nextSeg.name }
+              : { kind: "question", number: next + 1 },
+          }
         : null,
     };
+  }
+
+  /** True when question i is the last question of its segment. */
+  private segmentEndsAt(i: number): boolean {
+    const seg = this.segmentAt(i);
+    return !!seg && i === seg.start + seg.count - 1;
   }
 
   /** Every phase is a music screen; question-level overrides apply while a question is current. */

@@ -8,7 +8,7 @@ import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
 import { PlayersDialog, PlayerActions } from "../components/Players";
 import { api, emit, getSocket, keyFromHash, OPTION_LETTERS, themeStyle, useCountdown, usePublicOrigin } from "../lib";
 import JoinQr from "../components/JoinQr";
-import { describeRule, type HostState, type QuizSummary } from "../../../shared/types";
+import { describeRule, type HostState, type QuizSummary, type SoloReviewItem } from "../../../shared/types";
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
@@ -151,7 +151,8 @@ function HostStage({
       // A voided question, or a segment showing its leaderboard only at its end (an elimination always shows it).
       : solo || fix?.voided || (seg?.leaderboard === "end" && seg.position !== null && seg.position < seg.count && !royale?.nextRule) ? "Next question"
       : "Leaderboard",
-    leaderboard: royale?.nextRule ? "Eliminate ⚔" : "Next question",
+    leaderboard: solo ? (solo.segmentResults?.next.kind === "final" ? "Final results" : "Continue")
+      : royale?.nextRule ? "Eliminate ⚔" : "Next question",
     elimination: royale && royale.aliveCount <= 1 ? "Final results" : "Next question",
     final: "",
   };
@@ -253,7 +254,7 @@ function HostStage({
           />
         )}
 
-        {state.phase === "leaderboard" && <Leaderboard state={state} />}
+        {state.phase === "leaderboard" && (solo?.segmentResults ? <SoloSegmentResults results={solo.segmentResults} /> : <Leaderboard state={state} />)}
         {state.phase === "elimination" && <Elimination state={state} />}
         {state.phase === "final" && (solo?.review ? <SoloReview solo={solo} /> : <Final state={state} />)}
       </div>
@@ -376,33 +377,57 @@ function SoloConfirm({ onClose, onPlay }: { onClose: () => void; onPlay: () => v
 /** Solo play's final screen: every question, the right answers and what was picked. */
 function SoloReview({ solo }: { solo: NonNullable<HostState["solo"]> }) {
   const review = solo.review ?? [];
-  const right = review.filter((r) => r.pick && r.options[r.pick.optionIndex]?.isCorrect).length;
   return (
     <>
       <h1 className="stage-title smaller">🏁 {solo.score} points</h1>
-      <div className="stage-subtitle">{right} of {review.length} right</div>
-      <div className="solo-review">
-        {review.map((r, i) => {
-          const ok = !!r.pick && !!r.options[r.pick.optionIndex]?.isCorrect;
-          return (
-            <div key={i} className="solo-review-row" style={{ animationDelay: `${Math.min(i, 12) * 60}ms` }}>
-              <span className="mark" aria-label={ok ? "Right" : r.pick ? "Wrong" : "No answer"}>{ok ? "✅" : r.pick ? "❌" : "⏱"}</span>
-              <span className="q">{i + 1}. {r.text}</span>
-              <span className="pts">{r.pick && r.pick.points > 0 ? `+${r.pick.points}` : "0"}</span>
-              <div className="opts">
-                {r.options.map((o, j) => (
-                  <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.optionIndex === j ? "mine" : ""}`}>
-                    {o.isCorrect ? "✓ " : r.pick?.optionIndex === j ? "✗ " : ""}
-                    {o.text || (o.mediaUrl ? "🖼 picture" : "")}
-                    {r.pick?.optionIndex === j && " (you)"}
-                  </span>
-                ))}
-              </div>
-            </div>
-          );
-        })}
+      <div className="stage-subtitle">{rightCount(review)} of {review.length} right</div>
+      <ReviewList items={review} firstNumber={1} />
+    </>
+  );
+}
+
+/** Solo play, after a segment's last question: its answers and what comes next. */
+function SoloSegmentResults({ results }: { results: NonNullable<NonNullable<HostState["solo"]>["segmentResults"]> }) {
+  const n = results.next;
+  return (
+    <>
+      <h1 className="stage-title smaller">{results.name} complete</h1>
+      <div className="stage-subtitle">{rightCount(results.review)} of {results.review.length} right</div>
+      <ReviewList items={results.review} firstNumber={results.firstNumber} />
+      <div className="solo-next">
+        Up next: <strong>{n.kind === "final" ? "Final results" : n.kind === "segment" ? n.name : `Question ${n.number}`}</strong>
       </div>
     </>
+  );
+}
+
+const pickedRight = (r: SoloReviewItem) => !!r.pick && !!r.options[r.pick.optionIndex]?.isCorrect;
+const rightCount = (items: SoloReviewItem[]) => items.filter(pickedRight).length;
+
+/** Each question with the right answers and what was picked. */
+function ReviewList({ items, firstNumber }: { items: SoloReviewItem[]; firstNumber: number }) {
+  return (
+    <div className="solo-review">
+      {items.map((r, i) => {
+        const ok = pickedRight(r);
+        return (
+          <div key={i} className="solo-review-row" style={{ animationDelay: `${Math.min(i, 12) * 60}ms` }}>
+            <span className="mark" aria-label={ok ? "Right" : r.pick ? "Wrong" : "No answer"}>{ok ? "✅" : r.pick ? "❌" : "⏱"}</span>
+            <span className="q">{firstNumber + i}. {r.text}</span>
+            <span className="pts">{r.pick && r.pick.points > 0 ? `+${r.pick.points}` : "0"}</span>
+            <div className="opts">
+              {r.options.map((o, j) => (
+                <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.optionIndex === j ? "mine" : ""}`}>
+                  {o.isCorrect ? "✓ " : r.pick?.optionIndex === j ? "✗ " : ""}
+                  {o.text || (o.mediaUrl ? "🖼 picture" : "")}
+                  {r.pick?.optionIndex === j && " (you)"}
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

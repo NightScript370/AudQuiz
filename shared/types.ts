@@ -730,13 +730,27 @@ export interface HostState {
     /** At the reveal: what was picked (null = time ran out). */
     pick: SoloPick | null;
     /** On the final screen: every question with the right answers and the pick. */
-    review: { text: string; options: { text: string; isCorrect: boolean; mediaUrl: string | null }[]; pick: SoloPick | null }[] | null;
+    review: SoloReviewItem[] | null;
+    /** After a segment's last question: that segment's answers and what comes next. */
+    segmentResults: {
+      name: string;
+      /** Question number of the segment's first question (1-based), for numbering the review. */
+      firstNumber: number;
+      review: SoloReviewItem[];
+      next: { kind: "segment"; name: string } | { kind: "question"; number: number } | { kind: "final" };
+    } | null;
   } | null;
   /**
    * On the answer reveal: the host's fix for this game only (question.options already show
    * the fixed correct answers). original = the quiz's own correct answers.
    */
   fix: { voided: boolean; changed: boolean; original: boolean[] } | null;
+}
+
+export interface SoloReviewItem {
+  text: string;
+  options: { text: string; isCorrect: boolean; mediaUrl: string | null }[];
+  pick: SoloPick | null;
 }
 
 export interface SoloPick {

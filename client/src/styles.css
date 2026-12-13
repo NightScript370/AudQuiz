@@ -175,6 +175,7 @@ button.answer { border: none; font-family: inherit; text-align: left; }
 .solo-review-row .opt.right { opacity: 1; background: #16a34a; color: #fff; }
 .solo-review-row .opt.mine:not(.right) { opacity: 1; background: #dc2626; color: #fff; }
 .solo-review-row .opt.mine { outline: 2px solid #fff; }
+.solo-next { text-align: center; font-size: 1.3rem; margin-top: 4px; }
 
 .leaderboard { display: flex; flex-direction: column; gap: 10px; max-width: 900px; width: 100%; margin: 0 auto; }
 .lb-row {

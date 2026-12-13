@@ -508,9 +508,25 @@ mr.close();
   assert.equal(sr.hostState().solo!.pick!.optionIndex, correct);
   assert.ok(sr.hostState().solo!.pick!.points > 0);
   sr.next();
-  assert.equal(sr.phase, "question", "solo skips the leaderboard (and elimination)");
+  // The segment ended: its results instead of the room leaderboard (and no elimination).
+  assert.equal(sr.phase, "leaderboard");
+  let sres = sr.hostState().solo!.segmentResults!;
+  assert.equal(sres.name, "Seg 0");
+  assert.equal(sres.firstNumber, 1);
+  assert.equal(sres.review.length, 1);
+  assert.equal(sres.review[0].pick!.optionIndex, correct);
+  assert.deepEqual(sres.next, { kind: "segment", name: "Seg 1" });
+  sr.next();
+  assert.equal(sr.phase, "question", "solo skips the elimination");
+  assert.equal(sr.hostState().solo!.segmentResults, null);
   sr.next(); // time runs out without an answer
   assert.equal(sr.hostState().solo!.pick, null);
+  sr.next();
+  assert.equal(sr.phase, "leaderboard", "the last segment gets its results too");
+  sres = sr.hostState().solo!.segmentResults!;
+  assert.equal(sres.firstNumber, 2);
+  assert.equal(sres.review[0].pick, null);
+  assert.deepEqual(sres.next, { kind: "final" });
   sr.next();
   assert.equal(sr.phase, "final");
   const review = sr.hostState().solo!.review!;
@@ -525,6 +541,22 @@ mr.close();
   busy.addPlayer("Zed", "z1");
   assert.match(busy.startSolo("h2")!, /already joined/);
   busy.close();
+}
+
+// Solo without segments (or a loose question) goes straight on; "up next" can be a loose question.
+{
+  const sl = reg.create({ ...quiz, questions: [brq("l1"), brq("l2"), brq("l3")], segments: [seg(0, 1)] });
+  sl.hostSocketId = "h-sl";
+  sl.startSolo("h-sl");
+  sl.next(); // time up on l1 (in a segment)
+  sl.next();
+  assert.equal(sl.phase, "leaderboard");
+  assert.deepEqual(sl.hostState().solo!.segmentResults!.next, { kind: "question", number: 2 });
+  sl.next(); sl.next(); // l2 loose: reveal
+  sl.next();
+  assert.equal(sl.phase, "question", "a loose question has no results screen");
+  assert.equal(sl.questionIndex, 2);
+  sl.close();
 }
 
 // ---------------- segments in a game ----------------
