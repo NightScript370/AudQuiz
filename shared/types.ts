@@ -745,6 +745,13 @@ export interface HostState {
    * the fixed correct answers). original = the quiz's own correct answers.
    */
   fix: { voided: boolean; changed: boolean; original: boolean[] } | null;
+  /** No unplayed question is left after the current one: Next leads to the final results. */
+  lastQuestion: boolean;
+  /** Between questions: the outline the host can jump to (null while a question is open or at the end). */
+  jump: {
+    questions: { text: string; segment: number | null; played: boolean }[];
+    segments: { name: string; start: number; count: number; unplayed: number }[];
+  } | null;
 }
 
 export interface SoloReviewItem {

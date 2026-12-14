@@ -262,6 +262,19 @@ button.answer { border: none; font-family: inherit; text-align: left; }
 .modal .danger { border-color: var(--danger); }
 .modal-body { overflow-y: auto; min-height: 0; }
 .fix-dialog { width: min(640px, 100%); }
+.jump-dialog { width: min(720px, 100%); }
+.jump-list { display: flex; flex-direction: column; gap: 4px; }
+.jump-seg { display: flex; align-items: center; gap: 10px; padding: 10px 4px 4px; }
+.jump-q {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left;
+  padding: 8px 12px; border-radius: 8px; background: var(--panel-2);
+}
+.jump-q.in-seg { margin-left: 18px; width: calc(100% - 18px); }
+.jump-q.played { opacity: 0.65; }
+.jump-q.current { outline: 2px solid var(--brand); opacity: 1; }
+.jump-q .num { font-weight: 700; min-width: 2.2em; }
+.jump-q .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump-q .state { font-size: 0.85rem; white-space: nowrap; }
 .fix-options { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; }
 .fix-option {
   display: flex; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer;

@@ -49,7 +49,7 @@ export interface Player {
   lastPoints: number;
   /** Total time spent on correct answers; lower wins Battle Royale ties. */
   correctTimeMs: number;
-  /** Battle Royale: question index after which the player was eliminated. */
+  /** Battle Royale: when the player was eliminated, as a count of questions asked so far (order of play, not quiz position). */
   eliminatedAfter: number | null;
   teamId: string | null;
   /** Pressed "Leave game": can't come back with this session, but keeps their points on the board. */
@@ -102,6 +102,16 @@ export class Room {
    * question (no points, streaks untouched, no leaderboard or elimination after it).
    */
   fixes = new Map<number, QuestionFix>();
+  /** Questions that have been played (scored), by index. */
+  played = new Set<number>();
+  /** Questions asked so far, counting replays: the order of play. */
+  asked = 0;
+  /** What each player earned on each played question, taken back when the question is replayed. */
+  private earned = new Map<number, Map<string, { points: number; correctTimeMs: number }>>();
+  /** Battle Royale: elimination points (by question index) already done, or dropped by a jump. */
+  private eliminationsDone = new Set<number>();
+  /** After an elimination done at a jump: the question to go to next. */
+  private jumpTarget: number | null = null;
   /** Player standings from before the current question was scored, so a fix can score it again. */
   private beforeScoring: { players: Map<string, { score: number; correctTimeMs: number; streak: number }>; streakIds: Set<string> } | null = null;
 
@@ -225,10 +235,15 @@ export class Room {
    * after a segment's last question; a quiz without them can spread automatic ones evenly.
    */
   currentRule(): EliminationRule | null {
-    if (!this.royale || this.questionIndex < 0) return null;
-    const qi = this.questionIndex;
+    if (this.questionIndex < 0 || this.nextIndex() === null) return null; // the game ends after the last question
+    return this.ruleAt(this.questionIndex);
+  }
+
+  /** The elimination after question qi, if one is planned there and hasn't been done or dropped. */
+  private ruleAt(qi: number): EliminationRule | null {
+    if (!this.royale || qi < 0 || this.eliminationsDone.has(qi)) return null;
     const total = this.quiz.questions.length;
-    if (qi >= total - 1) return null; // the game ends after the last question
+    if (qi >= total - 1) return null;
     if (this.quiz.segments.some((sg) => sg.eliminationAfter && sg.count > 0)) {
       const seg = this.segmentAt(qi);
       return seg?.eliminationAfter && qi === seg.start + seg.count - 1 ? seg.eliminationAfter : null;
@@ -250,10 +265,27 @@ export class Room {
   /** The question whose segment title screen is showing ("intro" phase). */
   introAt = -1;
 
-  /** Goes to question `index`, through its segment's title screen when it starts one. */
-  private goTo(index: number) {
+  /**
+   * The question to play after the current one: the next unplayed one after it, else the first
+   * unplayed one (questions skipped by a jump come back at the end); null = nothing left.
+   */
+  nextIndex(from = this.questionIndex): number | null {
+    const total = this.quiz.questions.length;
+    for (let i = from + 1; i < total; i++) if (!this.played.has(i)) return i;
+    for (let i = 0; i < from; i++) if (!this.played.has(i)) return i;
+    return null;
+  }
+
+  /** Goes to question `index` (or the final results), through its segment's title screen when entering a segment. */
+  private goTo(index: number | null) {
+    if (index === null) {
+      this.clearTimer();
+      this.phase = "final";
+      this.endsAt = null;
+      return;
+    }
     const seg = this.segmentAt(index);
-    if (seg && seg.showIntro && seg.start === index) {
+    if (seg && seg.showIntro && this.segmentAt(this.questionIndex) !== seg) {
       this.clearTimer();
       this.introAt = index;
       this.phase = "intro";
@@ -406,17 +438,18 @@ export class Room {
    * Battle Royale ends early once one player is left.
    */
   next() {
-    const hasMore = this.questionIndex + 1 < this.quiz.questions.length;
+    const next = this.nextIndex();
+    const hasMore = next !== null;
     switch (this.phase) {
       case "lobby":
         // Hidden teams: reveal them on their own screen before the first question.
         if (this.teamConfig?.hidden) {
           this.fillUnassigned();
           this.phase = "teams";
-        } else this.goTo(0);
+        } else this.goTo(this.nextIndex(-1));
         break;
       case "teams":
-        this.goTo(0);
+        this.goTo(this.nextIndex(-1));
         break;
       case "intro":
         this.startQuestion(this.introAt);
@@ -431,30 +464,32 @@ export class Room {
         if (this.solo && this.segmentEndsAt(this.questionIndex)) this.phase = "leaderboard";
         else if (!hasMore) this.phase = "final";
         // Solo play skips the one-person leaderboard; a voided question skips the leaderboard and any elimination.
-        else if (this.solo || this.voidedAt(this.questionIndex)) this.goTo(this.questionIndex + 1);
+        else if (this.solo || this.voidedAt(this.questionIndex)) this.goTo(next);
         else {
           // A segment may show its leaderboard only at its end (an elimination always shows it).
           const seg = this.segmentAt(this.questionIndex);
           const board = !seg || seg.leaderboard === "every" || this.questionIndex === seg.start + seg.count - 1 || !!this.currentRule();
           if (board) this.phase = "leaderboard";
-          else this.goTo(this.questionIndex + 1);
+          else this.goTo(next);
         }
         break;
       case "leaderboard":
         if (this.solo) {
-          if (hasMore) this.goTo(this.questionIndex + 1);
-          else this.phase = "final";
+          this.goTo(next);
         } else if (this.currentRule()) {
-          this.applyElimination();
+          this.applyElimination(this.questionIndex);
           this.phase = "elimination";
         } else {
-          this.goTo(this.questionIndex + 1);
+          this.goTo(next);
         }
         break;
-      case "elimination":
-        if (this.alivePlayers().length <= 1) this.phase = "final";
-        else this.goTo(this.questionIndex + 1);
+      case "elimination": {
+        const target = this.jumpTarget ?? next;
+        this.jumpTarget = null;
+        if (this.alivePlayers().length <= 1) this.goTo(null);
+        else this.goTo(target);
         break;
+      }
       case "final":
         return;
     }
@@ -463,19 +498,81 @@ export class Room {
 
   lastElimination: { rule: EliminationRule; ids: string[] } | null = null;
 
-  private applyElimination() {
-    const rule = this.currentRule()!;
+  private applyElimination(qi: number) {
+    const rule = this.ruleAt(qi)!;
+    this.eliminationsDone.add(qi);
     const out = selectEliminated(this.alivePlayers(), rule);
-    for (const p of out) p.eliminatedAfter = this.questionIndex;
+    for (const p of out) p.eliminatedAfter = this.asked;
     this.lastElimination = { rule, ids: out.map((p) => p.id) };
   }
+  /**
+   * Host jump, between questions only: to a question (an already-played one is replayed, its
+   * points taken back first), to a segment's first unplayed question, or to the final results.
+   * Questions jumped over come back after the end of the quiz. In Battle Royale, the first
+   * elimination jumped over happens before the jump; the others jumped over are dropped.
+   */
+  jumpTo(target: { question: number } | { segment: number } | { final: true }): string | null {
+    if (!["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)) {
+      return "You can jump between questions only";
+    }
+    let index: number;
+    if ("final" in target) {
+      this.jumpTarget = null;
+      this.goTo(null);
+      this.broadcast();
+      return null;
+    } else if ("segment" in target) {
+      const seg = this.quiz.segments[target.segment];
+      if (!Number.isInteger(target.segment) || !seg) return "No such segment";
+      const first = Array.from({ length: seg.count }, (_, k) => seg.start + k).find((i) => !this.played.has(i));
+      if (first === undefined) return "Every question of this segment has been played";
+      index = first;
+    } else {
+      index = target.question;
+      if (!Number.isInteger(index) || index < 0 || index >= this.quiz.questions.length) return "No such question";
+    }
+
+    // Battle Royale: eliminations between here and a later target were jumped over.
+    // (At an answer screen or leaderboard, the current question's own elimination hasn't happened yet.)
+    const from = this.questionIndex < 0 ? 0 : this.phase === "elimination" || this.phase === "intro" ? this.questionIndex + 1 : this.questionIndex;
+    const over: number[] = [];
+    if (this.royale && this.played.size > 0) {
+      for (let i = from; i < index; i++) if (this.ruleAt(i)) over.push(i);
+    }
+    this.jumpTarget = null;
+    if (over.length) {
+      this.applyElimination(over[0]);
+      for (const i of over.slice(1)) this.eliminationsDone.add(i);
+      this.phase = "elimination";
+      this.jumpTarget = index;
+      this.endsAt = null;
+    } else {
+      // Jumping away from a segment title screen: leave it as if it was never entered.
+      if (this.phase === "intro") this.introAt = -1;
+      this.goTo(index);
+    }
+    this.broadcast();
+    return null;
+  }
+
 
   private startQuestion(index: number) {
     const q = this.quiz.questions[index];
     // Players still without a team are dropped into the smallest teams.
     this.fillUnassigned();
+    // A replayed question: take back what everyone earned on it the first time.
+    const earned = this.earned.get(index);
+    if (earned) {
+      for (const [id, e] of earned) {
+        const p = this.players.get(id);
+        if (p) { p.score -= e.points; p.correctTimeMs -= e.correctTimeMs; }
+      }
+      this.earned.delete(index);
+      this.played.delete(index);
+    }
     this.phase = "question";
     this.questionIndex = index;
+    this.asked += 1;
     this.answers.clear();
     for (const p of this.players.values()) p.lastPoints = 0;
     this.clearTimer();
@@ -580,6 +677,11 @@ export class Room {
         }
       }
     }
+    this.played.add(i);
+    this.earned.set(i, new Map([...before.players].flatMap(([id, b]) => {
+      const p = this.players.get(id);
+      return p ? [[id, { points: p.score - b.score, correctTimeMs: p.correctTimeMs - b.correctTimeMs }]] : [];
+    })));
     if (this.solo) {
       const a = this.answers.get(this.solo.playerId);
       const p = this.players.get(this.solo.playerId);
@@ -718,6 +820,22 @@ export class Room {
       streaks: this.streaks,
       segment: this.segmentState(),
       solo: this.solo && this.soloState(),
+      lastQuestion: this.questionIndex >= 0 && this.nextIndex() === null,
+      jump: ["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)
+        ? {
+            questions: this.quiz.questions.map((qq, i) => ({
+              text: qq.text,
+              segment: segmentIndexAt(this.quiz.segments, i) >= 0 ? segmentIndexAt(this.quiz.segments, i) : null,
+              played: this.played.has(i),
+            })),
+            segments: this.quiz.segments.map((sg) => ({
+              name: sg.name,
+              start: sg.start,
+              count: sg.count,
+              unplayed: Array.from({ length: sg.count }, (_, k) => sg.start + k).filter((i) => !this.played.has(i)).length,
+            })),
+          }
+        : null,
       fix: this.phase === "reveal" && this.questionIndex >= 0
         ? {
             voided: this.voidedAt(this.questionIndex),
@@ -769,8 +887,8 @@ export class Room {
     };
     // After a segment's last question: that segment's answers and what comes next.
     const seg = this.phase === "leaderboard" ? this.segmentAt(this.questionIndex) : null;
-    const next = this.questionIndex + 1;
-    const nextSeg = next < this.quiz.questions.length ? this.segmentAt(next) : null;
+    const next = this.nextIndex();
+    const nextSeg = next !== null ? this.segmentAt(next) : null;
     return {
       score: me?.score ?? 0,
       pick,
@@ -780,8 +898,8 @@ export class Room {
             name: seg.name,
             firstNumber: seg.start + 1,
             review: Array.from({ length: seg.count }, (_, k) => reviewOf(seg.start + k)),
-            next: next >= this.quiz.questions.length ? { kind: "final" }
-              : nextSeg && nextSeg.start === next ? { kind: "segment", name: nextSeg.name }
+            next: next === null ? { kind: "final" }
+              : nextSeg && nextSeg !== seg ? { kind: "segment", name: nextSeg.name }
               : { kind: "question", number: next + 1 },
           }
         : null,
@@ -843,7 +961,7 @@ export class Room {
       awaitingMedia: this.awaitingMedia,
       answeredOption: a ? a.optionIndex : null,
       // No result for a question the player didn't take part in (joined late or already out).
-      result: revealed && q && p.joinedAt <= this.questionStartedAt && (p.eliminatedAfter === null || p.eliminatedAfter >= this.questionIndex)
+      result: revealed && q && p.joinedAt <= this.questionStartedAt && (p.eliminatedAfter === null || p.eliminatedAfter >= this.asked)
         ? {
             correct: a?.correct ?? false,
             voided: this.voidedAt(this.questionIndex),

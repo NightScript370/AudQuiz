@@ -114,6 +114,8 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
     segment: null,
     solo: null,
     fix: null,
+    lastQuestion: false,
+    jump: null,
   };
 }
 

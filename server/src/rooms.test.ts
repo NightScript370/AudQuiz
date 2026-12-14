@@ -717,5 +717,103 @@ mr.close();
   assert.equal(fr.hostState().fix, null);
 }
 
+// ---------------- Host jumps ----------------
+{
+  const jq: QuizFull = {
+    ...quiz, mode: "classic",
+    questions: ["j0", "j1", "j2", "j3", "j4", "j5"].map((id) => brq(id)),
+    segments: [seg(0, 2), seg(2, 2, { showIntro: true }), seg(4, 2)],
+  };
+  const jr = reg.create(jq);
+  const [ja, jb] = ["JA", "JB"].map((n, i) => jr.addPlayer(n, "j" + i));
+  const play = (pickA: number, pickB: number) => { jr.answer(ja, pickA); jr.answer(jb, pickB); };
+  // From the lobby straight to question 5 (index 4): its segment has no title screen.
+  assert.equal(jr.jumpTo({ question: 4 }), null);
+  assert.equal(jr.phase, "question");
+  assert.equal(jr.questionIndex, 4);
+  assert.equal(jr.jumpTo({ question: 0 }), "You can jump between questions only");
+  play(0, 1);
+  assert.equal(jr.hostState().lastQuestion, false);
+  jr.next(); jr.next(); // leaderboard -> j5
+  assert.equal(jr.questionIndex, 5);
+  play(0, 0);
+  // j5 is last in the quiz, but j0-j3 were skipped: they come back.
+  assert.equal(jr.hostState().lastQuestion, false);
+  jr.next(); assert.equal(jr.phase, "leaderboard");
+  jr.next(); assert.equal(jr.questionIndex, 0, "skipped questions come back after the end");
+  play(0, 0);
+  // Jump back to j4 (played): JA's points from it are taken back, then it is scored again.
+  const aBefore = ja.score;
+  assert.equal(jr.jumpTo({ question: 4 }), null);
+  assert.equal(jr.questionIndex, 4);
+  assert.ok(ja.score < aBefore, "replaying takes back the points earned on it");
+  const aMid = ja.score;
+  play(1, 0); // JA wrong this time, JB right
+  assert.equal(ja.score, aMid);
+  assert.equal(jr.played.has(4), true);
+  // After the replay, Next goes on with the next unplayed question (j1), not j5.
+  jr.next(); jr.next();
+  assert.equal(jr.questionIndex, 1);
+  play(0, 0);
+  // Jump to segment 2 (j2, j3): its title screen first, then its first unplayed question.
+  assert.equal(jr.jumpTo({ segment: 1 }), null);
+  assert.equal(jr.phase, "intro");
+  jr.next();
+  assert.equal(jr.questionIndex, 2);
+  play(0, 0);
+  assert.equal(jr.jumpTo({ segment: 0 }), "Every question of this segment has been played");
+  assert.equal(jr.hostState().jump!.segments[1].unplayed, 1);
+  assert.equal(jr.hostState().jump!.questions[3].played, false);
+  // Final results now, with j3 never played.
+  assert.equal(jr.jumpTo({ final: true }), null);
+  assert.equal(jr.phase, "final");
+  jr.close();
+
+  // Linear end: the last unplayed question leads to the final results.
+  const jl = reg.create({ ...jq, segments: [] });
+  const jx = jl.addPlayer("JX", "jx");
+  jl.jumpTo({ question: 1 }); jl.answer(jx, 0);
+  for (const i of [2, 3, 4, 5, 0]) { jl.next(); jl.next(); assert.equal(jl.questionIndex, i); jl.answer(jx, 0); }
+  assert.equal(jl.hostState().lastQuestion, true);
+  jl.next();
+  assert.equal(jl.phase, "final", "the last question goes straight to the final results");
+  jl.close();
+}
+// Battle Royale: the first elimination jumped over happens at the jump; the others are dropped.
+{
+  const jq: QuizFull = {
+    ...brQuiz,
+    questions: ["k0", "k1", "k2", "k3", "k4", "k5"].map((id) => brq(id)),
+    segments: [seg(0, 2, { eliminationAfter: { type: "bottom_n", value: 1 } }), seg(2, 2, { eliminationAfter: { type: "bottom_n", value: 1 } }), seg(4, 2)],
+  };
+  const kr = reg.create(jq);
+  const ks = ["K1", "K2", "K3", "K4"].map((n, i) => kr.addPlayer(n, "k" + i));
+  kr.next(); // k0
+  ks.forEach((p, i) => kr.answer(p, i === 3 ? 1 : 0)); // K4 wrong
+  assert.equal(kr.phase, "reveal");
+  assert.equal(kr.jumpTo({ question: 4 }), null);
+  assert.equal(kr.phase, "elimination", "an elimination was jumped over: it happens first");
+  assert.deepEqual(kr.hostState().royale!.lastElimination!.eliminated.map((e) => e.name), ["K4"]);
+  kr.next();
+  assert.equal(kr.phase, "question");
+  assert.equal(kr.questionIndex, 4);
+  ks.slice(0, 3).forEach((p) => kr.answer(p, 0));
+  kr.next(); kr.next(); // leaderboard -> k5
+  assert.equal(kr.questionIndex, 5);
+  ks.slice(0, 3).forEach((p) => kr.answer(p, 0));
+  kr.next(); kr.next(); // -> k1 (skipped, comes back)
+  assert.equal(kr.questionIndex, 1);
+  assert.equal(kr.hostState().royale!.nextRule, null, "the elimination after k1 was already done");
+  ks.slice(0, 3).forEach((p) => kr.answer(p, 0));
+  kr.next(); kr.next();
+  assert.equal(kr.questionIndex, 2);
+  ks.slice(0, 3).forEach((p) => kr.answer(p, 0));
+  kr.next(); kr.next();
+  assert.equal(kr.questionIndex, 3);
+  assert.equal(kr.hostState().royale!.nextRule, null, "the second jumped-over elimination was dropped");
+  assert.equal(kr.hostState().royale!.aliveCount, 3);
+  kr.close();
+}
+
 console.log("rooms engine: all assertions passed; events sent:", sent.length);
 process.exit(0);

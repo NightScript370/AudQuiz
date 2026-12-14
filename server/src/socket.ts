@@ -103,6 +103,20 @@ export function attachSocketHandlers(io: Server) {
       reply(err ? { ok: false, error: err } : { ok: true });
     });
 
+    // Between questions: jump to a question, a segment's first unplayed question, or the final results.
+    on(socket, "host:jump", (payload, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      const target =
+        payload.final === true ? { final: true as const }
+        : typeof payload.segment === "number" ? { segment: payload.segment }
+        : typeof payload.question === "number" ? { question: payload.question }
+        : null;
+      if (!target) return reply({ ok: false, error: "Invalid jump" });
+      const err = room.jumpTo(target);
+      reply(err ? { ok: false, error: err } : { ok: true });
+    });
+
     on(socket, "host:mediaEnded", ({ questionIndex }, reply) => {
       const room = hostRoomOf(socket);
       if (!room) return reply({ ok: false, error: "Not hosting a room" });

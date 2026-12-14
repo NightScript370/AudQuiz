@@ -131,10 +131,13 @@ function HostStage({
   const [soloAsk, setSoloAsk] = useState(false);
   /** Answer reveal: fix the answer (accept others, swap, void) for this game only. */
   const [fixOpen, setFixOpen] = useState(false);
+  /** Between questions: jump to a question or segment, or straight to the final results. */
+  const [jumpOpen, setJumpOpen] = useState(false);
   const solo = state.solo;
   const fix = state.phase === "reveal" ? state.fix : null;
   useEffect(() => { if (state.phase !== "reveal") setFixOpen(false); }, [state.phase]);
-  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null || soloAsk || fixOpen;
+  useEffect(() => { if (!state.jump) setJumpOpen(false); }, [state.jump]);
+  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null || soloAsk || fixOpen || jumpOpen;
   const idle = useIdle(3000);
   // A question clip is playing: the background music pauses meanwhile.
   const [clipPlaying, setClipPlaying] = useState(false);
@@ -147,7 +150,7 @@ function HostStage({
     teams: "First question",
     intro: "Begin",
     question: awaitingMedia ? "Open answers" : "End question",
-    reveal: state.questionIndex + 1 >= state.totalQuestions ? "Final results"
+    reveal: state.lastQuestion ? "Final results"
       // A voided question, or a segment showing its leaderboard only at its end (an elimination always shows it).
       : solo || fix?.voided || (seg?.leaderboard === "end" && seg.position !== null && seg.position < seg.count && !royale?.nextRule) ? "Next question"
       : "Leaderboard",
@@ -213,6 +216,7 @@ function HostStage({
           {!solo && <button onClick={() => setPlayersOpen(true)}>🧑 Players</button>}
           {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
           {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}>✎ Fix answer</button>}
+          {state.jump && <button onClick={() => setJumpOpen(true)}>⤳ Jump</button>}
           {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} ▶</button>}
           <button onClick={onEnd}>End game</button>
         </div>
@@ -278,6 +282,7 @@ function HostStage({
           }}
         />
       )}
+      {jumpOpen && state.jump && <JumpDialog state={state} jump={state.jump} onClose={() => setJumpOpen(false)} />}
       {fixOpen && state.question && fix && <FixDialog state={state} fix={fix} onClose={() => setFixOpen(false)} />}
       {playersOpen && <PlayersDialog state={state} onClose={() => setPlayersOpen(false)} />}
       {actionsFor && <PlayerActions state={state} playerId={actionsFor} onClose={() => setActionsFor(null)} />}
@@ -344,6 +349,99 @@ function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable
             Apply
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Between questions: jump to any question (a played one is replayed, its points taken back first),
+ * to a segment's first unplayed question, or straight to the final results. Questions jumped over
+ * come back after the end of the quiz.
+ */
+function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNullable<HostState["jump"]>; onClose: () => void }) {
+  type Target = { question: number } | { segment: number } | { final: true };
+  /** A jump that needs a second click (replaying a question, ending early). */
+  const [confirm, setConfirm] = useState<{ target: Target; text: string } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (confirm ? setConfirm(null) : onClose());
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, confirm]);
+  const go = async (target: Target) => {
+    const ack = await emit("host:jump", target);
+    if (!ack.ok) setError(ack.error ?? "Could not jump");
+    else onClose();
+  };
+  const unplayed = jump.questions.filter((q) => !q.played).length;
+  const current = ["reveal", "leaderboard", "elimination"].includes(state.phase) ? state.questionIndex : -1;
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal jump-dialog" role="dialog" aria-label="Jump to">
+        <h2 style={{ margin: 0 }}>⤳ Jump to…</h2>
+        <p className="muted" style={{ margin: 0 }}>
+          Questions you jump over come back after the end of the quiz. A question already played is asked again:
+          the points from the first time are taken back.
+          {state.royale && " If you jump ahead over an elimination, that elimination happens first; any others you jump over are dropped."}
+        </p>
+        {confirm ? (
+          <>
+            <p style={{ margin: 0 }}><strong>{confirm.text}</strong></p>
+            <div className="row">
+              <div className="spacer" />
+              <button onClick={() => setConfirm(null)}>Back</button>
+              <button className="primary" autoFocus onClick={() => go(confirm.target)}>Yes, jump</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="modal-body jump-list">
+              {jump.questions.map((q, i) => {
+                const k = q.segment;
+                const sg = k !== null ? jump.segments[k] : null;
+                return (
+                  <div key={i}>
+                    {sg && k !== null && sg.start === i && (
+                      <div className="jump-seg">
+                        <strong>{sg.name}</strong>
+                        <span className="muted">{sg.unplayed ? `${sg.unplayed} of ${sg.count} not played` : "all played"}</span>
+                        <div className="spacer" />
+                        <button disabled={!sg.unplayed} onClick={() => go({ segment: k })}>Start segment ▶</button>
+                      </div>
+                    )}
+                    <button
+                      className={`jump-q ${sg ? "in-seg" : ""} ${q.played ? "played" : ""} ${i === current ? "current" : ""}`}
+                      onClick={() =>
+                        q.played
+                          ? setConfirm({ target: { question: i }, text: `Replay question ${i + 1}? The points everyone earned on it are taken back, then it is scored again.` })
+                          : go({ question: i })
+                      }
+                    >
+                      <span className="num">{i + 1}.</span>
+                      <span className="text">{q.text || "(no text)"}</span>
+                      <span className="state">{i === current ? "now" : q.played ? "✓ played · replay" : ""}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+            <div className="row">
+              <button
+                onClick={() =>
+                  unplayed
+                    ? setConfirm({ target: { final: true }, text: `Go to the final results now? ${unplayed} question${unplayed === 1 ? "" : "s"} not played yet will be dropped.` })
+                    : go({ final: true })
+                }
+              >
+                🏁 Final results now
+              </button>
+              <div className="spacer" />
+              <button onClick={onClose}>Cancel</button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
