@@ -2,6 +2,7 @@
 // Hosting one sends its questions to the server for that game only; its media stays here.
 import {
   DEFAULT_THEME,
+  NEW_QUIZ_THEME,
   FONT_EXTENSIONS,
   cleanThemeMedia,
   mediaKindOf,
@@ -91,7 +92,7 @@ export function blankQuiz(title: string): QuizInput {
     description: "",
     isPublic: false,
     mode: "classic",
-    theme: DEFAULT_THEME,
+    theme: NEW_QUIZ_THEME,
     music: {},
     transition: "fade",
     shuffleQuestions: false,

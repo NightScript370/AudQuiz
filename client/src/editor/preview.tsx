@@ -8,6 +8,7 @@ import { themeStyle } from "../lib";
 import { useFocusTrap } from "../components/Modal";
 import { useT } from "../i18n";
 import { answerTextColor, type HostState, type PlayerState, type QuizInput, type Theme } from "../../../shared/types";
+import Vignette from "../components/Vignette";
 
 /** The editor draws the projector at this size, then scales it to fit its panel. */
 export const STAGE_W = 1280;
@@ -74,6 +75,7 @@ export function StageFrame({ theme, quizTitle, progress, segment, royale, corner
         style={fluid ? themeStyle(theme) : { ...themeStyle(theme), width: STAGE_W, height: STAGE_H, zoom: scale }}
       >
         <Backdrop backdrop={theme.backdrop} />
+        <Vignette theme={theme} />
         <div className="stage-bar">
           <span className="pill" dir="auto">{quizTitle || t.editor.untitled}</span>
           {progress && <ProgressCounter style={theme.progress} index={progress.index} total={progress.total} />}

@@ -50,6 +50,8 @@ export interface Theme {
   progress?: ProgressStyle | null;
   /** How the correct answer is highlighted at the reveal. */
   reveal?: RevealStyle | null;
+  /** Darker edges on the projector screen, under everything on it; missing/null = off. */
+  vignette?: VignetteKind | null;
   /** Quiz-wide only (ignored in question overrides): greeting on the lobby screen. */
   lobby?: LobbyGreeting | null;
   /** Quiz-wide only (ignored in question overrides): pictures that pour down on the final results. */
@@ -73,6 +75,9 @@ export interface ProgressStyle {
   /** Candle and holder color. */
   baseColor: string;
 }
+
+export const VIGNETTE_KINDS = ["off", "subtle", "strong"] as const;
+export type VignetteKind = (typeof VIGNETTE_KINDS)[number];
 
 export const REVEAL_KINDS = ["outline", "glow", "pulse", "flicker"] as const;
 export type RevealKind = (typeof REVEAL_KINDS)[number];
@@ -227,6 +232,12 @@ export const DEFAULT_THEME: Theme = {
   // All six take light text at 4.5:1 or better (answers share one text polarity).
   optionColors: ["#e11d48", "#2563eb", "#a16207", "#15803d", "#9333ea", "#c2410c"],
 };
+
+/**
+ * The look of a brand-new quiz: the default theme with a subtle vignette. (Not part of DEFAULT_THEME,
+ * which fills in missing fields of saved quizzes: quizzes made before the vignette keep none.)
+ */
+export const NEW_QUIZ_THEME: Theme = { ...DEFAULT_THEME, vignette: "subtle" };
 
 /** A question-level theme overrides only the fields it sets. */
 export type ThemeOverride = Partial<Theme>;

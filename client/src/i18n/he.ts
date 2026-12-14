@@ -286,7 +286,7 @@ export const he: Messages = {
     quizLook: (ownQuestion: number | null) => `העיצוב של החידון${ownQuestion !== null ? ` (לשאלה ${ownQuestion} יש שינויים משלה, שלא מוצגים כאן)` : ""}`,
     themeSettings: "🎨 הגדרות עיצוב",
     presetTitle: "התחילו מערכת עיצוב מוכנה",
-    presetHint: "מחליף צבעים, גופן, אפקטי רקע, מונה והדגשה. ברכת הלובי והחגיגה נשארות.",
+    presetHint: "מחליף צבעים, גופן, אפקטי רקע, מונה והדגשה. הכהיית השוליים, ברכת הלובי והחגיגה נשארות.",
     presets: {
       classic: "קלאסי",
       neon: "לילה בניאון",
@@ -453,7 +453,9 @@ export const he: Messages = {
         progress: "מונה שאלות",
         reveal: "הדגשת התשובה הנכונה",
         backdrop: "אפקטי רקע",
+        vignette: "הכהיית שוליים",
       },
+      vignetteKinds: { off: "כבויה", subtle: "עדינה", strong: "חזקה" },
       fonts: { system: "מערכת", serif: "עם סריפים", rounded: "מעוגל", typewriter: "מכונת כתיבה", impact: "עבה", readable: "קריא (Atkinson Hyperlegible)" },
       answerColor: (letter: string) => `צבע תשובה ${letter}`,
       answerTextButton: (letter: string) => `צבע הטקסט של תשובה ${letter}`,

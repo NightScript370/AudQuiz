@@ -23,6 +23,8 @@ import {
   type FallingLayer,
   PROGRESS_KINDS,
   REVEAL_KINDS,
+  VIGNETTE_KINDS,
+  type VignetteKind,
   CELEBRATION_LIMITS,
   DEFAULT_PROGRESS,
   DEFAULT_REVEAL,
@@ -288,6 +290,7 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
           // The font is one choice: start the override from the quiz's family and uploaded font together.
           if (k === "fontFamily") return onChange({ ...theme, fontFamily: value("fontFamily"), fontMediaId: value("fontMediaId") ?? null });
           if (k === "optionColors") return onChange({ ...theme, optionColors: value("optionColors"), optionTextColors: value("optionTextColors") ?? null });
+          if (k === "vignette") return set(k, value(k) ?? "off");
           set(k, value(k));
         }}
       />
@@ -403,6 +406,14 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
         ) : (
           <RevealFields value={value("reveal") ?? DEFAULT_REVEAL} onChange={(r) => set("reveal", r)} />
         )}
+      </div>
+      <div className="row theme-font backdrop-fields">
+        <OverrideToggle k="vignette" />
+        <Field label={f.themeKeys.vignette}>
+          <select value={value("vignette") ?? "off"} disabled={isOverride && theme.vignette === undefined} onChange={(e) => set("vignette", e.target.value as VignetteKind)}>
+            {VIGNETTE_KINDS.map((k) => <option key={k} value={k}>{f.vignetteKinds[k]}</option>)}
+          </select>
+        </Field>
       </div>
       <div className="stack backdrop-fields">
         <span className="row" style={{ gap: 6 }}>

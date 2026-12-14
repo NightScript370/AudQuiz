@@ -1013,3 +1013,10 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
   .connection-notice { animation: none; }
   .connection-spinner { animation: none; border-top-color: #f59e0b; }
 }
+
+/* ---------- vignette: darker edges, under everything on the stage ---------- */
+.aq-vignette {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 40%,
+    color-mix(in srgb, color-mix(in srgb, var(--aq-bg) 30%, black) var(--aq-vignette-alpha), transparent) 100%);
+}

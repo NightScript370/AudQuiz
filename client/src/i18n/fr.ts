@@ -288,7 +288,7 @@ export const fr: Messages = {
     quizLook: (ownQuestion: number | null) => `Le style du quiz${ownQuestion !== null ? ` (la question ${ownQuestion} a ses propres modifications, non affichées ici)` : ""}`,
     themeSettings: "🎨 Réglages du thème",
     presetTitle: "Partir d'un préréglage",
-    presetHint: "Remplace les couleurs, la police, les effets d'arrière-plan, le compteur et la mise en évidence. Votre message d'accueil et votre célébration restent.",
+    presetHint: "Remplace les couleurs, la police, les effets d'arrière-plan, le compteur et la mise en évidence. Votre vignettage, votre message d'accueil et votre célébration restent.",
     presets: {
       classic: "Classique",
       neon: "Nuit néon",
@@ -455,7 +455,9 @@ export const fr: Messages = {
         progress: "Compteur de questions",
         reveal: "Mise en évidence de la bonne réponse",
         backdrop: "Effets d'arrière-plan",
+        vignette: "Vignettage (bords assombris)",
       },
+      vignetteKinds: { off: "Désactivé", subtle: "Léger", strong: "Prononcé" },
       fonts: { system: "Système", serif: "Avec empattements", rounded: "Arrondie", typewriter: "Machine à écrire", impact: "Impact", readable: "Lisible (Atkinson Hyperlegible)" },
       answerColor: (letter: string) => `Couleur de la réponse ${letter}`,
       answerTextButton: (letter: string) => `Couleur du texte de la réponse ${letter}`,

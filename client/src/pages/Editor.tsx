@@ -45,6 +45,7 @@ import { langNow, ruleText, tNow, useT } from "../i18n";
 import { ContrastWarnings } from "../editor/contrast";
 import {
   DEFAULT_THEME,
+  NEW_QUIZ_THEME,
   MAX_OPTIONS,
   MIN_OPTIONS,
   MAX_TIME_LIMIT_SEC,
@@ -1275,7 +1276,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
         </Section>
         <Section title={e.customize}>
           <ThemeFields theme={theme} media={media} onUpload={upload} onChange={(th) => setTheme(th as Theme)} />
-          <div><button onClick={() => { setUndo({ theme, name: e.defaultName }); setTheme({ ...DEFAULT_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null }); }}>{e.resetTheme}</button></div>
+          <div><button onClick={() => { setUndo({ theme, name: e.defaultName }); setTheme({ ...NEW_QUIZ_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null }); }}>{e.resetTheme}</button></div>
         </Section>
       </Inspector>
     </div>

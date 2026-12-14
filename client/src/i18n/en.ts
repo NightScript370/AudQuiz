@@ -286,7 +286,7 @@ export const en = {
     quizLook: (ownQuestion: number | null) => `The quiz's look${ownQuestion !== null ? ` (question ${ownQuestion} has its own changes, not shown here)` : ""}`,
     themeSettings: "🎨 Theme settings",
     presetTitle: "Start from a preset",
-    presetHint: "Replaces colors, font, background effects, counter and highlight. Your lobby greeting and celebration stay.",
+    presetHint: "Replaces colors, font, background effects, counter and highlight. Your vignette, lobby greeting and celebration stay.",
     presets: {
       classic: "Classic",
       neon: "Neon night",
@@ -453,7 +453,9 @@ export const en = {
         progress: "Question counter",
         reveal: "Correct answer highlight",
         backdrop: "Background effects",
+        vignette: "Vignette (darker edges)",
       },
+      vignetteKinds: { off: "Off", subtle: "Subtle", strong: "Strong" },
       fonts: { system: "System", serif: "Serif", rounded: "Rounded", typewriter: "Typewriter", impact: "Impact", readable: "Readable (Atkinson Hyperlegible)" },
       answerColor: (letter: string) => `Answer ${letter} color`,
       answerTextButton: (letter: string) => `Answer ${letter} text color`,

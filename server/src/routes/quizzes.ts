@@ -38,6 +38,8 @@ import {
   CELEBRATION_LIMITS as CL,
   PROGRESS_KINDS,
   REVEAL_KINDS,
+  VIGNETTE_KINDS,
+  NEW_QUIZ_THEME,
   FONT_EXTENSIONS,
   mediaKindOf,
   QUIZ_ONLY_THEME_KEYS,
@@ -104,6 +106,7 @@ const themeSchema = z.object({
   backdrop: backdropSchema.nullable().optional(),
   progress: progressSchema.nullable().optional(),
   reveal: revealSchema.nullable().optional(),
+  vignette: z.enum(VIGNETTE_KINDS).nullable().optional(),
   lobby: lobbySchema.nullable().optional(),
   celebration: celebrationSchema.nullable().optional(),
 });
@@ -315,7 +318,7 @@ quizzesRouter.post(
     if (!(await hasRoomFor(user))) return res.status(409).json({ ...msg("quizLimit", { max: quizLimitOf(user) ?? 0 }), atCap: true });
     const title = typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim().slice(0, 200) : "Untitled quiz";
     const quiz = await prisma.quiz.create({
-      data: { title, ownerId: user.id, editKey: newSecret(), hostKey: newSecret(), theme: DEFAULT_THEME as any, transition: "fade" },
+      data: { title, ownerId: user.id, editKey: newSecret(), hostKey: newSecret(), theme: NEW_QUIZ_THEME as any, transition: "fade" },
     });
     res.status(201).json({ id: quiz.id, title: quiz.title });
   }),
