@@ -273,7 +273,7 @@ function HostStage({
           ]}
         >
           {state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro" && (
-            <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} />
+            <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} results={state.solo?.results} />
           )}
           {solo && <span>🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span>}
         </GameMenu>

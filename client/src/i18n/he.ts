@@ -643,6 +643,7 @@ export const he: Messages = {
   },
 
   host: {
+    soloTally: (right: number, wrong: number) => `נכונות: ${right}, שגויות: ${wrong}`,
     couldNotOpen: "אי אפשר לפתוח חדר",
     endConfirm: "לסיים את המשחק ולסגור את החדר?",
     openRoom: "פתיחת חדר",

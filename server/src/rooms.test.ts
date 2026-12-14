@@ -510,6 +510,7 @@ mr.close();
   assert.equal(sr.phase, "reveal", "the only player answered: reveal at once");
   assert.equal(sr.hostState().solo!.pick!.optionIndex, correct);
   assert.ok(sr.hostState().solo!.pick!.points > 0);
+  assert.deepEqual(sr.hostState().solo!.results, ["right", null], "the question bar: answered right, the next not played");
   sr.next();
   // The segment ended: its results instead of the room leaderboard (and no elimination).
   assert.equal(sr.phase, "leaderboard");
@@ -522,8 +523,10 @@ mr.close();
   sr.next();
   assert.equal(sr.phase, "question", "solo skips the elimination");
   assert.equal(sr.hostState().solo!.segmentResults, null);
+  assert.deepEqual(sr.hostState().solo!.results, ["right", null], "an open question isn't colored yet");
   sr.next(); // time runs out without an answer
   assert.equal(sr.hostState().solo!.pick, null);
+  assert.deepEqual(sr.hostState().solo!.results, ["right", "wrong"], "time running out counts as wrong");
   sr.next();
   assert.equal(sr.phase, "leaderboard", "the last segment gets its results too");
   sres = sr.hostState().solo!.segmentResults!;

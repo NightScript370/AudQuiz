@@ -36,6 +36,7 @@ import {
   type TeamAutoName,
   type ReportQuestion,
   type ReportElimination,
+  type SoloResult,
   type GameReportData,
 } from "../../shared/types";
 
@@ -1006,8 +1007,15 @@ export class Room {
     const seg = this.phase === "leaderboard" ? this.segmentAt(this.questionIndex) : null;
     const next = this.nextIndex();
     const nextSeg = next !== null ? this.segmentAt(next) : null;
+    const results = this.quiz.questions.map((_, i): SoloResult => {
+      if (!this.played.has(i)) return null;
+      if (this.voidedAt(i)) return "void";
+      const p = solo.picks[i];
+      return p && this.correctAt(i)[p.optionIndex] ? "right" : "wrong";
+    });
     return {
       score: me?.score ?? 0,
+      results,
       pick,
       review: this.phase === "final" ? this.quiz.questions.map((_, i) => reviewOf(i)) : null,
       segmentResults: seg

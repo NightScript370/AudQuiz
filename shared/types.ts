@@ -944,6 +944,8 @@ export interface HostState {
   /** Solo play (the presenter answers on this screen); null in a normal game. */
   solo: {
     score: number;
+    /** How each question went, by question number (for the colored question bar); null = not played yet. */
+    results: SoloResult[];
     /** At the reveal: what was picked (null = time ran out). */
     pick: SoloPick | null;
     /** On the final screen: every question with the right answers and the pick. */
@@ -976,6 +978,9 @@ export interface SoloReviewItem {
   options: { text: string; isCorrect: boolean; mediaUrl: string | null }[];
   pick: SoloPick | null;
 }
+
+/** A played solo question: answered right, wrong (or time ran out), or voided by a host fix. */
+export type SoloResult = "right" | "wrong" | "void" | null;
 
 export interface SoloPick {
   optionIndex: number;

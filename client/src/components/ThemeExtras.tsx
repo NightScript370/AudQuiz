@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { litCandles, uploadedFontFamily, type Celebration as CelebrationConfig, type ProgressStyle } from "../../../shared/types";
+import { litCandles, uploadedFontFamily, type Celebration as CelebrationConfig, type ProgressStyle, type SoloResult } from "../../../shared/types";
 import { FallingLayerView } from "./Backdrop";
 import { useT } from "../i18n";
 import { mediaSrc as localSrc } from "../lib";
@@ -19,15 +19,40 @@ export function useUploadedFont(mediaId: string | null | undefined) {
   }, [mediaId]);
 }
 
-/** The "Question n / total" counter in the top bar, in the theme's style. */
-export function ProgressCounter({ style, index, total }: { style: ProgressStyle | null | undefined; index: number; total: number }) {
-  const label = useT().play.questionOf(index + 1, total);
+/** Solo play's wrong answers on the question bar: red, and clearly darker than most bar colors (it reads without color too). */
+const WRONG_COLOR = "#991b1b";
+
+/**
+ * The filled part of the question bar as hard color stops: in solo play each question gets its
+ * own slice, red where it was answered wrong, the bar color otherwise (and for questions not
+ * played yet, or voided).
+ */
+function fillBackground(color: string, filled: number, results: SoloResult[] | undefined): string {
+  if (!results?.some((r, i) => i < filled && r === "wrong")) return color;
+  const stops: string[] = [];
+  let start = 0;
+  for (let i = 1; i <= filled; i++) {
+    const c = (k: number) => (results[k] === "wrong" ? WRONG_COLOR : color);
+    if (i === filled || c(i) !== c(start)) {
+      stops.push(`${c(start)} ${(start / filled) * 100}% ${(i / filled) * 100}%`);
+      start = i;
+    }
+  }
+  return `linear-gradient(to right, ${stops.join(", ")})`;
+}
+
+/** The "Question n / total" counter in the top bar, in the theme's style. `results`: solo play's answers so far. */
+export function ProgressCounter({ style, index, total, results }: { style: ProgressStyle | null | undefined; index: number; total: number; results?: SoloResult[] }) {
+  const t = useT();
+  const right = results?.filter((r) => r === "right").length ?? 0;
+  const wrong = results?.filter((r) => r === "wrong").length ?? 0;
+  const label = t.play.questionOf(index + 1, total) + (results && right + wrong > 0 ? `, ${t.host.soloTally(right, wrong)}` : "");
   if (!style || style.kind === "text") return <span className="pill">{label}</span>;
   if (style.kind === "bar") {
     return (
       <span className="pill progress-bar-pill" role="img" aria-label={label}>
         <span className="progress-track" style={{ background: style.baseColor }}>
-          <span className="progress-fill" style={{ width: `${((index + 1) / total) * 100}%`, background: style.color }} />
+          <span className="progress-fill" style={{ width: `${((index + 1) / total) * 100}%`, background: fillBackground(style.color, index + 1, results) }} />
         </span>
         <span aria-hidden="true">{index + 1} / {total}</span>
       </span>

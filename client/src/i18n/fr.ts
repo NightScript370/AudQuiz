@@ -645,6 +645,7 @@ export const fr: Messages = {
   },
 
   host: {
+    soloTally: (right: number, wrong: number) => `réussies\u00a0: ${right}, ratées\u00a0: ${wrong}`,
     couldNotOpen: "Impossible d'ouvrir une salle",
     endConfirm: "Terminer la partie et fermer la salle ?",
     openRoom: "Ouvrir une salle",

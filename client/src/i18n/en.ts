@@ -643,6 +643,7 @@ export const en = {
   },
 
   host: {
+    soloTally: (right: number, wrong: number) => `${right} right, ${wrong} wrong`,
     couldNotOpen: "Could not open a room",
     endConfirm: "End the game and close the room?",
     openRoom: "Open a room",
