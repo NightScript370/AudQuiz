@@ -1,5 +1,6 @@
 import { useT } from "../i18n";
-import { contrastRatio, type Theme } from "../../../shared/types";
+import { answerTextColor, answerTextSide, contrastRatio, ANSWER_TEXT_CONTRAST, type Theme } from "../../../shared/types";
+import { OPTION_LETTERS } from "../lib";
 
 export { contrastRatio };
 
@@ -13,7 +14,13 @@ export function contrastProblems(theme: Theme, labels: ReturnType<typeof useT>["
     { what: labels.textOnBackground, fg: theme.text, bg: theme.background, need: TEXT },
     { what: labels.textOnPanels, fg: theme.text, bg: theme.surface, need: TEXT },
     { what: labels.accentOnBackground, fg: theme.accent, bg: theme.background, need: LARGE },
-    // Answer text needs no check: it is a shade of each answer color picked to reach 4.5:1.
+    // Answer text is all light or all dark, so an answer color on the wrong side can fall short.
+    ...theme.optionColors.map((bg, i) => ({
+      what: labels.answerText(OPTION_LETTERS[i], answerTextSide(theme.optionColors) === "light"),
+      fg: answerTextColor(theme, i),
+      bg,
+      need: ANSWER_TEXT_CONTRAST,
+    })),
   ];
   return pairs
     .map((p) => ({ ...p, ratio: contrastRatio(p.fg, p.bg) }))
@@ -33,7 +40,7 @@ export function ContrastWarnings({ theme }: { theme: Theme }) {
         {problems.map((p) => (
           <li key={p.what}>
             <span className="contrast-swatch" style={{ background: p.bg, color: p.fg }} aria-hidden="true">Aa</span>{" "}
-            {c.pair(p.what, p.ratio.toFixed(1), String(p.need))}
+            {c.pair(p.what, (Math.floor(p.ratio * 10) / 10).toFixed(1), String(p.need))}
           </li>
         ))}
       </ul>

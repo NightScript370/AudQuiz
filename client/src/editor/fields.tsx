@@ -6,6 +6,7 @@ import { OPTION_LETTERS } from "../lib";
 import {
   DEFAULT_THEME,
   answerTextColor,
+  answerTextSide,
   MAX_OPTIONS,
   ELIMINATION_LIMITS,
   uploadedFontFamily,
@@ -371,6 +372,7 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
         <AnswerTextPicker
           index={textFor}
           background={colorAt(textFor)}
+          side={answerTextSide(Array.from({ length: MAX_OPTIONS }, (_, k) => colorAt(k)))}
           current={optionTextColors[textFor] ?? null}
           shown={answerTextColor({ optionColors, optionTextColors }, textFor)}
           onPick={(c) => {

@@ -224,7 +224,8 @@ export const DEFAULT_THEME: Theme = {
   text: "#ffffff",
   accent: "#facc15",
   fontFamily: "system-ui, sans-serif",
-  optionColors: ["#e11d48", "#2563eb", "#ca8a04", "#16a34a", "#9333ea", "#ea580c"],
+  // All six take light text at 4.5:1 or better (answers share one text polarity).
+  optionColors: ["#e11d48", "#2563eb", "#a16207", "#15803d", "#9333ea", "#c2410c"],
 };
 
 /** A question-level theme overrides only the fields it sets. */
@@ -276,17 +277,43 @@ export const ANSWER_TEXT_CONTRAST = 4.5;
  * reach 4.5:1 — so with no `wanted` it's a shade of the background. At worst it ends at white or
  * black, so it always passes; a `wanted` that already passes is returned as is.
  */
-export function textColorOn(bg: string, wanted?: string | null): string {
+/**
+ * All answers share one text polarity (light or dark), so the tiles look even: the side most
+ * answer colors prefer, and on a tie the side whose hardest answer reads best.
+ */
+export function answerTextSide(colors: string[]): "light" | "dark" {
+  let light = 0;
+  let worstLight = Infinity;
+  let worstDark = Infinity;
+  for (const c of colors) {
+    const w = contrastRatio("#ffffff", c);
+    const b = contrastRatio("#000000", c);
+    if (w >= b) light++;
+    worstLight = Math.min(worstLight, w);
+    worstDark = Math.min(worstDark, b);
+  }
+  const dark = colors.length - light;
+  if (light !== dark) return light > dark ? "light" : "dark";
+  return worstLight >= worstDark ? "light" : "dark";
+}
+
+/**
+ * Text for a background: the wanted color if it reads at 4.5:1 (and is on the given side), else
+ * the smallest step from it toward white or black that does. If even white or black falls short
+ * on that side, white or black itself (the editor warns about it).
+ */
+export function textColorOn(bg: string, wanted?: string | null, side?: "light" | "dark"): string {
   const hex = /^#?([0-9a-f]{6})$/i;
   if (!hex.test(bg.trim())) return "#ffffff";
   const from = wanted && hex.test(wanted.trim()) ? wanted.trim() : bg;
   const n = parseInt(hex.exec(from)![1], 16);
   const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   // Toward whichever of white or black stands out more on the background.
-  const target = contrastRatio("#ffffff", bg) >= contrastRatio("#000000", bg) ? 255 : 0;
+  const target = side ? (side === "light" ? 255 : 0) : contrastRatio("#ffffff", bg) >= contrastRatio("#000000", bg) ? 255 : 0;
+  const onSide = (c: string) => (target === 255 ? luminance(c) > luminance(bg) : luminance(c) < luminance(bg));
   const mix = (t: number) =>
     "#" + rgb.map((v) => Math.round(v + (target - v) * t).toString(16).padStart(2, "0")).join("");
-  if (from !== bg && contrastRatio(from, bg) >= ANSWER_TEXT_CONTRAST) return from.toLowerCase();
+  if (from !== bg && onSide(from) && contrastRatio(from, bg) >= ANSWER_TEXT_CONTRAST) return from.toLowerCase();
   // The smallest step toward white/black that reaches 4.5:1 (contrast grows with the step).
   let lo = 0;
   let hi = 1;
@@ -300,7 +327,7 @@ export function textColorOn(bg: string, wanted?: string | null): string {
 
 /** The text color answer `i` is shown in: the author's pick (kept readable) or automatic. */
 export function answerTextColor(theme: Pick<Theme, "optionColors" | "optionTextColors">, i: number): string {
-  return textColorOn(theme.optionColors[i] ?? DEFAULT_THEME.optionColors[i], theme.optionTextColors?.[i]);
+  return textColorOn(theme.optionColors[i] ?? DEFAULT_THEME.optionColors[i], theme.optionTextColors?.[i], answerTextSide(theme.optionColors));
 }
 
 export function themeToCssVars(theme: Theme): Record<string, string> {

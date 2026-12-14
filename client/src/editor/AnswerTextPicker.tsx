@@ -41,9 +41,9 @@ function column(x: number): [number, number] {
  * The field for one answer color. Across: hues, then gray. Down: from the readable shade
  * nearest the answer color (top) toward white or black (bottom). Every point passes 4.5:1.
  */
-export function readableField(bg: string) {
-  // Light answers take dark text, dark answers light text: the side with more room.
-  const darkText = contrastRatio("#000000", bg) > contrastRatio("#ffffff", bg);
+export function readableField(bg: string, side: "light" | "dark") {
+  // All answers share one side (light or dark text), chosen for the whole set.
+  const darkText = side === "dark";
   const end = darkText ? 0 : 100;
   const edges = new Map<number, number>();
   // The edge: the readable lightness closest to the answer color, for one column.
@@ -82,9 +82,11 @@ function nearest(field: ReturnType<typeof readableField>, color: string): [numbe
   return best;
 }
 
-export default function AnswerTextPicker({ index, background, current, shown, onPick, onClose }: {
+export default function AnswerTextPicker({ index, background, side, current, shown, onPick, onClose }: {
   index: number;
   background: string;
+  /** Light or dark text, shared by every answer. */
+  side: "light" | "dark";
   /** The author's pick, or null for automatic. */
   current: string | null;
   /** The text color now shown (automatic or the pick, made readable). */
@@ -95,7 +97,9 @@ export default function AnswerTextPicker({ index, background, current, shown, on
   const tr = useT();
   const f = tr.editor.fields;
   const letter = OPTION_LETTERS[index];
-  const field = useMemo(() => readableField(background), [background]);
+  const field = useMemo(() => readableField(background, side), [background, side]);
+  // Even white (or black) falls short on this answer color.
+  const noneReadable = contrastRatio(side === "light" ? "#ffffff" : "#000000", background) < ANSWER_TEXT_CONTRAST;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [point, setPoint] = useState<[number, number] | null>(() => (current ? nearest(field, current) : null));
   const rtl = document.documentElement.dir === "rtl";
@@ -154,13 +158,14 @@ export default function AnswerTextPicker({ index, background, current, shown, on
     });
     return f.hues[HUE_KEYS[best]];
   };
-  const ratio = contrastRatio(shown, background).toFixed(1);
+  const ratio = (Math.floor(contrastRatio(shown, background) * 10) / 10).toFixed(1);
   const valueText = point ? `${f.answerTextCell(hueName(point[0]), Math.round(point[1] * 100), 100)}, ${ratio}:1` : `${f.answerTextAuto}, ${ratio}:1`;
 
   return (
     <Modal onClose={onClose} labelledBy="answer-text-title" className="answer-text-dialog">
       <h2 id="answer-text-title" style={{ margin: 0 }}>{f.answerTextTitle(letter)}</h2>
       <p className="muted hint" style={{ margin: 0 }}>{f.answerTextHelp}</p>
+      {noneReadable && <p className="inspector-warn" role="status" style={{ margin: 0 }}>⚠ {f.answerTextNone(side === "light")}</p>}
       <div className="answer-text-preview" style={{ background, color: shown }} aria-hidden="true">
         <span>{OPTION_SHAPES[index]}</span> <span>{letter}.</span> <span>{f.answerTextSample}</span>
       </div>

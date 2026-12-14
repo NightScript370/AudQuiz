@@ -107,7 +107,7 @@ Target: WCAG 2.2 AA. The statement is at `/accessibility`.
 | Screen readers | Phones announce each new screen, 10 and 5 seconds left, the result, score and rank. The host screen announces phase changes. |
 | Phone display ("Aa") | Bigger text (two steps), a readable font (Atkinson Hyperlegible, self-hosted) and **Show questions on my phone** (off by default): the question and answer words on the phone. Kept on the device. |
 | Motion | With the system's reduced-motion setting, animations, transitions, falling pictures and typing effects stop. |
-| Colors | Answer text is a lighter or darker shade of its answer's own color, just enough for 4.5:1 contrast. Authors can pick another text color per answer (the "Aa" chip beside each answer color) from a grid that offers only colors reaching 4.5:1; if the answer color changes later, the pick is moved toward white or black until it reads. The editor's Theme panel warns when other theme colors are below AA contrast (4.5:1 text, 3:1 accent). Answers are also told apart by letter and shape. |
+| Colors | Answer text is a lighter or darker shade of its answer's own color, just enough for 4.5:1 contrast. All answers share one polarity (light or dark text, whichever most answer colors prefer), and the Theme panel names any answer color that can't reach 4.5:1 that way. Authors can pick another text color per answer (the "Aa" chip beside each answer color) from a gradient that offers only colors on that side reaching 4.5:1; if the answer color changes later, the pick is moved toward white or black until it reads. The Theme panel also warns when other theme colors are below AA contrast (4.5:1 text, 3:1 accent). Answers are also told apart by letter and shape. |
 
 
 Requires Node 20+ and PostgreSQL.

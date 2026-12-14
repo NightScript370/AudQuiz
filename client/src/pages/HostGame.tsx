@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { TopBar } from "./Home";
 import Backdrop from "../components/Backdrop";
@@ -14,6 +14,7 @@ import { ReportView } from "../components/ReportView";
 import { createPortal } from "react-dom";
 import Modal from "../components/Modal";
 import LiveRegion from "../components/LiveRegion";
+import Marquee from "../components/Marquee";
 import { ruleText, teamLabel, useT } from "../i18n";
 import { type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
 
@@ -227,7 +228,7 @@ function HostStage({
         : <div className="side-pill"><span className="solo-result">⏱ {h.timesUp}</span></div>
       : awaitingMedia
         ? <div className="side-pill small">{h.answersAfterClip}</div>
-        : <div className="side-pill small">{h.clickAnswer}</div>;
+        : null; // the solo intro explains clicking an answer; nothing here keeps the question centered
 
   // Spoken by screen readers when the screen changes (the projector's host may use one).
   const spoken =
@@ -245,23 +246,30 @@ function HostStage({
       {state.phase === "final" && <Celebration config={state.quizTheme.celebration} />}
       <div className="stage-bar">
         <LiveRegion message={spoken} />
-        <span className="pill" dir="auto">{state.quizTitle}</span>
-        {state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro" && (
-          <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} />
-        )}
+        <Marquee className="pill" text={state.quizTitle} />
         {seg && state.phase !== "intro" && <SegmentPill segment={seg} />}
         {royale && <span className="pill">⚔ {h.battleRoyale}{state.phase !== "lobby" ? ` · ${h.left(royale.aliveCount)}` : ""}</span>}
         <div className="spacer" />
-        {solo ? <span className="pill">🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span> : <JoinPill joinUrl={joinUrl} code={state.code} />}
+        {!solo && <JoinPill joinUrl={joinUrl} code={state.code} />}
+        {/* Progress and the solo score, which also open the game menu (Jump, End game). */}
+        <GameMenu
+          items={[
+            ...(state.jump ? [{ label: <><span aria-hidden="true">⤳ </span>{h.jump}</>, onClick: () => setJumpOpen(true) }] : []),
+            { label: h.endGame, onClick: onEnd },
+          ]}
+        >
+          {state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro" && (
+            <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} />
+          )}
+          {solo && <span>🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span>}
+        </GameMenu>
         <Music track={state.music} paused={clipPlaying} />
         <div className="host-controls" role="group" aria-label={h.controls}>
           {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
           {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
           {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
-          {state.jump && <button onClick={() => setJumpOpen(true)}><span aria-hidden="true">⤳ </span>{h.jump}</button>}
           {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
           {state.phase === "final" && !solo && <FinalReportButton />}
-          <button onClick={onEnd}>{h.endGame}</button>
         </div>
       </div>
 
@@ -477,6 +485,58 @@ function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNulla
 }
 
 /** Start with an empty room: play the quiz yourself on this screen? */
+/**
+ * The game menu: a pill showing progress (and the solo score) that opens Jump and End game.
+ * With nothing to show yet (the lobby), it reads "Menu".
+ */
+function GameMenu({ items, children }: { items: { label: ReactNode; onClick: () => void }[]; children: ReactNode }) {
+  const h = useT().host;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  const hasContent = Array.isArray(children) ? children.some(Boolean) : !!children;
+  return (
+    <div className="game-menu" ref={box}>
+      <button ref={button} className="pill game-menu-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="sr-only">{h.gameMenu}: </span>
+        {hasContent ? children : <span aria-hidden="true">{h.menu}</span>}
+        <span className="game-menu-caret" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="game-menu-list aq-pop">
+          {items.map((it, i) => (
+            <button
+              key={i}
+              autoFocus={i === 0}
+              onClick={() => {
+                setOpen(false);
+                it.onClick();
+              }}
+            >
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SoloConfirm({ onClose, onPlay }: { onClose: () => void; onPlay: () => void }) {
   const h = useT().host;
   return (

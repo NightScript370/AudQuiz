@@ -56,7 +56,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     theme: {
       background: "#0b1d4a", surface: "#13306e", text: "#ffffff", accent: "#fbbf24",
       fontFamily: "Georgia, serif", fontMediaId: null,
-      optionColors: ["#2563eb", "#0ea5e9", "#ca8a04", "#7c3aed", "#0d9488", "#db2777"],
+      optionColors: ["#2563eb", "#0369a1", "#a16207", "#7c3aed", "#0f766e", "#db2777"],
       backdrop: { pattern: { kind: "stars", mediaId: null, size: 90, speed: 15, direction: "down", color: "#93c5fd", opacity: 0.14 }, falling: null },
       progress: { kind: "candles", count: 8, helper: true, color: "#fbbf24", baseColor: "#e2e8f0" },
       reveal: { kind: "flicker", color: "#fbbf24" },
@@ -67,7 +67,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     theme: {
       background: "#1c0a00", surface: "#3b1606", text: "#fff7ed", accent: "#fb923c",
       fontFamily: "Impact, 'Arial Black', sans-serif", fontMediaId: null,
-      optionColors: ["#dc2626", "#ea580c", "#ca8a04", "#65a30d", "#0891b2", "#9333ea"],
+      optionColors: ["#ef4444", "#ea580c", "#ca8a04", "#65a30d", "#0891b2", "#a855f7"],
       backdrop: { pattern: { kind: "flames", mediaId: null, size: 80, speed: 25, direction: "up", color: "#f97316", opacity: 0.16 }, falling: null },
       progress: { kind: "bar", count: 8, helper: true, color: "#fb923c", baseColor: "#431407" },
       reveal: { kind: "flicker", color: "#fdba74" },

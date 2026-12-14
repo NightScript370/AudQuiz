@@ -125,7 +125,12 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
         ) : (
           <div className="question-text" dir="auto"><TypedText text={text} instant={!!reveal} /></div>
         )}
-        {sideInfo && <div className="question-side">{sideInfo}</div>}
+        {sideInfo ? (
+          <div className="question-side">{sideInfo}</div>
+        ) : (
+          // Nothing beside the question: an invisible twin of the timer keeps it centered.
+          secondsLeft !== null && <div className="timer timer-twin" aria-hidden="true">{secondsLeft}</div>
+        )}
         {fraction !== null && (
           <div className="timer-bar" aria-hidden>
             <div style={{ width: `${fraction * 100}%` }} />

@@ -300,7 +300,7 @@ export function Accessibility() {
         <li>Screen readers hear what happens in a game: new questions, time running out, whether an answer was right, the score and the rank.</li>
         <li>Players can turn on <strong>Show questions on my phone</strong> (the "Aa" button) to read the question and the answers on their own phone instead of the big screen, make the text bigger, and switch to a more readable font (Atkinson Hyperlegible).</li>
         <li>Answers are told apart by letter and shape as well as by color.</li>
-        <li>Answer text is automatically a lighter or darker shade of the answer's color, with enough contrast to read easily.</li>
+        <li>Answer text is automatically a lighter or darker shade of the answer's color, with enough contrast to read easily. All answers use light text or all use dark text, so the answers look even; the quiz editor warns its author when an answer color can't reach enough contrast that way.</li>
         <li>If your device asks for reduced motion, animations, falling pictures and typing effects are turned off.</li>
         <li>AudQuiz is available in English, Hebrew (right to left) and French. Quiz text is shown in the direction it was written in.</li>
         <li>The quiz editor warns when a theme's colors don't contrast enough to read easily.</li>
