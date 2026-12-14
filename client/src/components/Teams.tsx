@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { emit } from "../lib";
 import { KickButton, PlayerNameEdit } from "./Players";
+import Modal from "./Modal";
+import { teamLabel, useT } from "../i18n";
 import {
   TEAM_SIZING_LIMITS,
   MAX_TEAM_NAME_LENGTH,
@@ -11,11 +13,7 @@ import {
 
 type Tab = "setup" | "drag" | "list";
 
-const ASSIGNMENT_LABELS: Record<TeamConfig["assignment"], [string, string]> = {
-  shuffle: ["Shuffle", "Players are split randomly and evenly; you can still move them afterwards."],
-  manual: ["Place by hand", "You put every player into a team yourself."],
-  choose: ["Players choose", "Each player picks a team on their phone."],
-};
+const ASSIGNMENTS: TeamConfig["assignment"][] = ["shuffle", "manual", "choose"];
 
 /**
  * Host teams controls: set up teams, then move players by drag and drop or from a list.
@@ -32,21 +30,16 @@ export function TeamsDialog({
   onPopOut?: (hidden: boolean) => void;
   startHidden?: boolean;
 }) {
+  const t = useT();
+  const tt = t.teamsDialog;
   const teams = state.teams;
   const [tab, setTab] = useState<Tab>(teams ? "drag" : "setup");
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (mode === "window") return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, mode]);
-
   async function send(event: string, payload: unknown = {}) {
     setError("");
     const ack = await emit(event, payload);
-    if (!ack.ok) setError(ack.error ?? "Something went wrong");
+    if (!ack.ok) setError(ack.error ?? t.errors.generic);
     return ack.ok;
   }
 
@@ -54,26 +47,26 @@ export function TeamsDialog({
   if (mode === "modal" && teams?.secret) {
     return (
       <Frame mode={mode} onClose={onClose}>
-        <p>🙈 These teams are <strong>hidden</strong>. They are managed in the separate Teams window so nobody can see them on this screen. They are revealed when you press Start.</p>
+        <p><span aria-hidden="true">🙈 </span>{tt.hiddenNotice}</p>
         <div className="row">
-          <button className="primary" onClick={() => onPopOut?.(true)}>Open the Teams window</button>
-          <button className="danger" onClick={async () => { if (confirm("Turn teams off? Every player's team will be cleared.")) await send("host:teams:off"); }}>
-            Turn teams off
+          <button className="primary" onClick={() => onPopOut?.(true)}>{tt.openWindow}</button>
+          <button className="danger" onClick={async () => { if (confirm(tt.offConfirm)) await send("host:teams:off"); }}>
+            {tt.turnOff}
           </button>
         </div>
-        {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+        {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
       </Frame>
     );
   }
 
   return (
     <Frame mode={mode} onClose={onClose}>
-        <div className="tabs">
-          <button className={tab === "setup" ? "active" : ""} onClick={() => setTab("setup")}>Setup</button>
-          <button className={tab === "drag" ? "active" : ""} onClick={() => setTab("drag")} disabled={!teams}>Drag &amp; drop</button>
-          <button className={tab === "list" ? "active" : ""} onClick={() => setTab("list")} disabled={!teams}>List</button>
+        <div className="tabs" role="group" aria-label={tt.views}>
+          <button className={tab === "setup" ? "active" : ""} aria-pressed={tab === "setup"} onClick={() => setTab("setup")}>{tt.setup}</button>
+          <button className={tab === "drag" ? "active" : ""} aria-pressed={tab === "drag"} onClick={() => setTab("drag")} disabled={!teams}>{tt.drag}</button>
+          <button className={tab === "list" ? "active" : ""} aria-pressed={tab === "list"} onClick={() => setTab("list")} disabled={!teams}>{tt.list}</button>
         </div>
-        {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+        {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
         <div className="modal-body">
           {tab === "setup" && (
             <SetupTab state={state} send={send} onCreated={() => setTab("drag")} mode={mode} onPopOut={onPopOut} startHidden={startHidden} />
@@ -86,19 +79,16 @@ export function TeamsDialog({
 }
 
 function Frame({ mode, onClose, children }: { mode: "modal" | "window"; onClose: () => void; children: React.ReactNode }) {
+  const t = useT();
   const head = (
     <div className="row">
-      <h2 style={{ margin: 0 }}>👥 Teams</h2>
+      <h2 id="teams-title" style={{ margin: 0 }}><span aria-hidden="true">👥 </span>{t.host.teams}</h2>
       <div className="spacer" />
-      <button onClick={onClose}>Close</button>
+      <button onClick={onClose}>{t.common.close}</button>
     </div>
   );
-  if (mode === "window") return <div className="modal teams-window">{head}{children}</div>;
-  return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Teams">{head}{children}</div>
-    </div>
-  );
+  if (mode === "window") return <main className="modal teams-window">{head}{children}</main>;
+  return <Modal onClose={onClose} labelledBy="teams-title">{head}{children}</Modal>;
 }
 
 type Send = (event: string, payload?: unknown) => Promise<boolean>;
@@ -109,6 +99,8 @@ function SetupTab({
   state: HostState; send: Send; onCreated: () => void;
   mode: "modal" | "window"; onPopOut?: (hidden: boolean) => void; startHidden: boolean;
 }) {
+  const t = useT();
+  const tt = t.teamsDialog;
   const current = state.teams?.config;
   const [config, setConfig] = useState<TeamConfig>(
     current ?? { by: "count", value: 2, assignment: "shuffle", nameStyle: "colors", hidden: startHidden },
@@ -123,23 +115,23 @@ function SetupTab({
 
   async function create() {
     if (!createHere) return onPopOut?.(true);
-    if (state.teams && !confirm("This replaces the current teams and clears every player's team. Continue?")) return;
+    if (state.teams && !confirm(tt.replaceConfirm)) return;
     if (await send("host:teams:setup", { ...config, hidden })) onCreated();
   }
 
   async function turnOff() {
-    if (!confirm("Turn teams off? Every player's team will be cleared.")) return;
+    if (!confirm(tt.offConfirm)) return;
     await send("host:teams:off");
   }
 
   return (
     <div className="stack">
       <fieldset className="choice-group">
-        <legend>Make teams by</legend>
-        <label><input type="radio" checked={config.by === "count"} onChange={() => set({ by: "count", value: 2 })} /> Number of teams</label>
-        <label><input type="radio" checked={config.by === "size"} onChange={() => set({ by: "size", value: 4 })} /> People per team</label>
+        <legend>{tt.makeBy}</legend>
+        <label><input type="radio" name="team-by" checked={config.by === "count"} onChange={() => set({ by: "count", value: 2 })} /> {tt.byCount}</label>
+        <label><input type="radio" name="team-by" checked={config.by === "size"} onChange={() => set({ by: "size", value: 4 })} /> {tt.bySize}</label>
         <label className="field" style={{ maxWidth: 200 }}>
-          {config.by === "count" ? "Teams" : "People per team"} ({limits.min}–{limits.max})
+          {config.by === "count" ? t.host.teams : tt.bySize} ({limits.min}–{limits.max})
           <input
             type="number"
             min={limits.min}
@@ -149,40 +141,37 @@ function SetupTab({
           />
         </label>
         {config.by === "size" && (
-          <p className="muted" style={{ margin: 0 }}>
-            Teams are opened to fit everyone in the room; when every team is full, a new one opens for the next player.
-          </p>
+          <p className="muted" style={{ margin: 0 }}>{tt.sizeHelp}</p>
         )}
       </fieldset>
 
       <fieldset className="choice-group">
-        <legend>Who places players</legend>
-        {(Object.keys(ASSIGNMENT_LABELS) as TeamConfig["assignment"][]).map((a) => (
+        <legend>{tt.whoPlaces}</legend>
+        {ASSIGNMENTS.map((a) => (
           <label key={a} className={hidden && a === "choose" ? "muted" : ""}>
             <input
               type="radio"
+              name="team-assignment"
               checked={config.assignment === a}
               disabled={hidden && a === "choose"}
               onChange={() => set({ assignment: a })}
             />{" "}
-            <strong>{ASSIGNMENT_LABELS[a][0]}</strong> <span className="muted">— {ASSIGNMENT_LABELS[a][1]}</span>
+            <strong>{tt.assignments[a][0]}</strong> <span className="muted">— {tt.assignments[a][1]}</span>
           </label>
         ))}
-        <p className="muted" style={{ margin: 0 }}>
-          Players who join later go into the smallest team. Anyone still without a team when the next question starts is placed automatically.
-        </p>
+        <p className="muted" style={{ margin: 0 }}>{tt.laterJoiners}</p>
       </fieldset>
 
       <fieldset className="choice-group">
-        <legend>Team names</legend>
-        <label><input type="radio" checked={config.nameStyle === "colors"} onChange={() => set({ nameStyle: "colors" })} /> Colors (Red, Blue, Green…)</label>
-        <label><input type="radio" checked={config.nameStyle === "numbers"} onChange={() => set({ nameStyle: "numbers" })} /> Numbers (Team 1, Team 2…)</label>
-        <p className="muted" style={{ margin: 0 }}>You can rename any team once it's created.</p>
+        <legend>{tt.names}</legend>
+        <label><input type="radio" name="team-names" checked={config.nameStyle === "colors"} onChange={() => set({ nameStyle: "colors" })} /> {tt.colors}</label>
+        <label><input type="radio" name="team-names" checked={config.nameStyle === "numbers"} onChange={() => set({ nameStyle: "numbers" })} /> {tt.numbers}</label>
+        <p className="muted" style={{ margin: 0 }}>{tt.renameLater}</p>
       </fieldset>
 
       {canHide && (
         <fieldset className="choice-group">
-          <legend>Hidden teams</legend>
+          <legend>{tt.hidden}</legend>
           <label className={config.assignment === "choose" ? "muted" : ""}>
             <input
               type="checkbox"
@@ -190,26 +179,23 @@ function SetupTab({
               disabled={config.assignment === "choose"}
               onChange={(e) => set({ hidden: e.target.checked })}
             />{" "}
-            Keep teams secret until the game starts
+            {tt.keepSecret}
           </label>
-          <p className="muted" style={{ margin: 0 }}>
-            Teams are set up in a separate window you can drag to another monitor. Nobody sees them, on the big screen or on
-            phones, until you press Start, which shows a team reveal screen first. Not available with "Players choose".
-          </p>
+          <p className="muted" style={{ margin: 0 }}>{tt.hiddenHelp}</p>
         </fieldset>
       )}
 
       <div className="row">
         <button className="primary" onClick={create}>
-          {!createHere ? "Open the Teams window" : state.teams ? "Re-create teams" : "Create teams"}
+          {!createHere ? tt.openWindow : state.teams ? tt.recreate : tt.create}
         </button>
-        {state.teams && <button className="danger" onClick={turnOff}>Turn teams off</button>}
+        {state.teams && <button className="danger" onClick={turnOff}>{tt.turnOff}</button>}
       </div>
 
       {state.teams && (
         <fieldset className="choice-group">
-          <legend>Rename teams</legend>
-          {state.teams.teams.map((t) => <RenameField key={t.id} team={t} send={send} />)}
+          <legend>{tt.renameTeams}</legend>
+          {state.teams.teams.map((team) => <RenameField key={team.id} team={team} send={send} />)}
         </fieldset>
       )}
     </div>
@@ -217,33 +203,40 @@ function SetupTab({
 }
 
 function RenameField({ team, send }: { team: TeamStanding; send: Send }) {
-  const [name, setName] = useState(team.name);
-  useEffect(() => setName(team.name), [team.name]);
-  const save = () => name.trim() !== team.name && send("host:teams:rename", { teamId: team.id, name });
+  const t = useT();
+  const label = teamLabel(t, team);
+  const [name, setName] = useState(label);
+  useEffect(() => setName(label), [label]);
+  const save = () => name.trim() !== label && send("host:teams:rename", { teamId: team.id, name });
   return (
     <label className="row" style={{ gap: 8 }}>
       <span className="team-dot" style={{ background: team.color }} />
       <input
+        aria-label={t.teamsDialog.renameTeam(label)}
+        dir="auto"
         value={name}
         maxLength={MAX_TEAM_NAME_LENGTH}
         onChange={(e) => setName(e.target.value)}
         onBlur={save}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       />
-      <span className="muted">{team.memberIds.length} player{team.memberIds.length === 1 ? "" : "s"}</span>
+      <span className="muted">{t.common.players(team.memberIds.length)}</span>
     </label>
   );
 }
 
 /** Columns per team; drag a name, or tap a name and then tap a column. */
 function DragTab({ state, send }: { state: HostState; send: Send }) {
+  const t = useT();
+  const tt = t.teamsDialog;
   const [picked, setPicked] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const teams = state.teams!.teams;
   const columns: { id: string | null; name: string; color: string; capacity: number | null }[] = [
-    ...teams.map((t) => ({ id: t.id, name: t.name, color: t.color, capacity: t.capacity })),
-    { id: null, name: "No team", color: "#475569", capacity: null },
+    ...teams.map((x) => ({ id: x.id, name: teamLabel(t, x), color: x.color, capacity: x.capacity })),
+    { id: null, name: tt.noTeam, color: "#475569", capacity: null },
   ];
+  const pickedName = picked ? state.players.find((p) => p.id === picked)?.name ?? "" : "";
 
   async function move(playerId: string, teamId: string | null) {
     setPicked(null);
@@ -253,9 +246,7 @@ function DragTab({ state, send }: { state: HostState; send: Send }) {
 
   return (
     <>
-      <p className="muted" style={{ marginTop: 0 }}>
-        Drag a name into another team — or tap a name, then tap the team to move it to.
-      </p>
+      <p className="muted" style={{ marginTop: 0 }}>{tt.dragHelp}</p>
       <div className="team-columns">
         {columns.map((c) => {
           const members = state.players.filter((p) => p.teamId === c.id);
@@ -278,48 +269,57 @@ function DragTab({ state, send }: { state: HostState; send: Send }) {
             >
               <div className="team-col-head">
                 <span className="team-dot" style={{ background: c.color }} />
-                <strong>{c.name}</strong>
+                <strong dir="auto">{c.name}</strong>
                 <span className="muted">{members.length}{c.capacity !== null ? ` / ${c.capacity}` : ""}</span>
               </div>
+              {/* Keyboard: pick a name (Enter), then the "Move here" button of a team. */}
+              {picked && !members.some((p) => p.id === picked) && (
+                <button className="team-move-here" onClick={(e) => { e.stopPropagation(); move(picked, c.id); }}>
+                  {tt.moveHere(pickedName, c.name)}
+                </button>
+              )}
               {members.map((p) => (
-                <div
+                <button
                   key={p.id}
+                  type="button"
                   className={`team-member ${picked === p.id ? "picked" : ""} ${p.connected ? "" : "off"}`}
+                  aria-pressed={picked === p.id}
                   draggable
                   onDragStart={(e) => { e.dataTransfer.setData("text/plain", p.id); setPicked(null); }}
                   onClick={(e) => { e.stopPropagation(); setPicked((x) => (x === p.id ? null : p.id)); }}
                 >
-                  {p.name}
-                </div>
+                  <bdi>{p.name}</bdi>
+                </button>
               ))}
             </div>
           );
         })}
       </div>
-      {state.players.length === 0 && <p className="muted">No players yet.</p>}
+      {state.players.length === 0 && <p className="muted">{tt.noPlayers}</p>}
     </>
   );
 }
 
 /** One row per player: rename, team picker, remove. */
 function ListTab({ state, send, onError }: { state: HostState; send: Send; onError: (e: string) => void }) {
+  const t = useT();
   const teams = state.teams!.teams;
   const players = [...state.players].sort((a, b) => a.name.localeCompare(b.name));
-  if (players.length === 0) return <p className="muted">No players yet.</p>;
+  if (players.length === 0) return <p className="muted">{t.teamsDialog.noPlayers}</p>;
   return (
     <div className="team-list">
       {players.map((p) => (
         <div key={p.id} className={`team-list-row ${p.connected ? "" : "off"}`}>
           <PlayerNameEdit player={p} onError={onError} />
           <select
-            aria-label={`Team of ${p.name}`}
+            aria-label={t.teamsDialog.teamOf(p.name)}
             value={p.teamId ?? ""}
             onChange={(e) => send("host:teams:move", { playerId: p.id, teamId: e.target.value || null })}
           >
-            <option value="">— No team —</option>
-            {teams.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name} ({t.memberIds.length}{t.capacity !== null ? ` / ${t.capacity}` : ""})
+            <option value="">— {t.teamsDialog.noTeam} —</option>
+            {teams.map((x) => (
+              <option key={x.id} value={x.id}>
+                {teamLabel(t, x)} ({x.memberIds.length}{x.capacity !== null ? ` / ${x.capacity}` : ""})
               </option>
             ))}
           </select>
@@ -332,6 +332,7 @@ function ListTab({ state, send, onError }: { state: HostState; send: Send; onErr
 
 /** Team standings for the projector: teams with members, best average first. */
 export function TeamStandings({ state, limit = 12, compact = false }: { state: HostState; limit?: number; compact?: boolean }) {
+  const tr = useT();
   const rows = (state.teams?.teams ?? [])
     .filter((t) => t.memberIds.length > 0)
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
@@ -340,11 +341,11 @@ export function TeamStandings({ state, limit = 12, compact = false }: { state: H
   return (
     <div className="leaderboard">
       {rows.map((t, i) => (
-        <div key={t.id} className="lb-row team-row" style={{ animationDelay: `${i * 60}ms`, borderLeftColor: t.color, fontSize: compact ? "1.2rem" : undefined }}>
+        <div key={t.id} className="lb-row team-row" style={{ animationDelay: `${i * 60}ms`, borderInlineStartColor: t.color, fontSize: compact ? "1.2rem" : undefined }}>
           <span>#{t.rank}</span>
-          <span>{t.name} <span className="team-count">{t.memberIds.length} player{t.memberIds.length === 1 ? "" : "s"}</span></span>
+          <span><bdi>{teamLabel(tr, t)}</bdi> <span className="team-count">{tr.common.players(t.memberIds.length)}</span></span>
           <span />
-          <span title="Average points per member">{t.score}</span>
+          <span title={tr.teamsDialog.average}>{t.score}</span>
         </div>
       ))}
     </div>
@@ -353,6 +354,7 @@ export function TeamStandings({ state, limit = 12, compact = false }: { state: H
 
 /** Small color dot for a player's team, if any. */
 export function TeamDot({ state, teamId }: { state: HostState; teamId: string | null }) {
+  const tr = useT();
   const t = teamId ? state.teams?.teams.find((x) => x.id === teamId) : undefined;
-  return t ? <span className="team-dot" style={{ background: t.color }} title={t.name} /> : null;
+  return t ? <span className="team-dot" style={{ background: t.color }} title={teamLabel(tr, t)} role="img" aria-label={teamLabel(tr, t)} /> : null;
 }

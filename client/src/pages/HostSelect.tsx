@@ -4,8 +4,11 @@ import { TopBar } from "./Home";
 import { api, parseQuizLink, useMe } from "../lib";
 import { listLocalQuizzes, type LocalQuizMeta } from "../localQuizzes";
 import type { QuizSummary } from "../../../shared/types";
+import { useT } from "../i18n";
 
 export default function HostSelect() {
+  const t = useT();
+  const hs = t.hostSelect;
   const navigate = useNavigate();
   const [publicQuizzes, setPublicQuizzes] = useState<QuizSummary[] | null>(null);
   const [error, setError] = useState("");
@@ -25,31 +28,32 @@ export default function HostSelect() {
 
   function openPasted() {
     const parsed = parseQuizLink(pasted);
-    if (!parsed) return setError("That doesn't look like a host link.");
+    if (!parsed) return setError(hs.badLink);
     navigate(`/host/${parsed.id}${parsed.key ? `#key=${encodeURIComponent(parsed.key)}` : ""}`);
   }
 
   return (
     <div className="page">
       <TopBar />
+      <h1 className="sr-only">{t.home.host}</h1>
       <div className="stack" style={{ gap: 24 }}>
         <div className="card stack">
-          <h2>Host a private quiz</h2>
+          <h2>{hs.private}</h2>
           <div className="row">
-            <input placeholder="Paste the quiz's host link" value={pasted} onChange={(e) => setPasted(e.target.value)} style={{ flex: 1 }} />
-            <button className="primary" onClick={openPasted}>Open</button>
+            <input aria-label={hs.pasteLink} placeholder={hs.pasteLink} value={pasted} onChange={(e) => setPasted(e.target.value)} style={{ flex: 1 }} />
+            <button className="primary" onClick={openPasted}>{hs.open}</button>
           </div>
-          {error && <div className="error">{error}</div>}
+          {error && <div className="error" role="alert">{error}</div>}
         </div>
 
         {mine.length > 0 && (
           <div className="stack">
-            <h2>Your quizzes</h2>
+            <h2>{hs.yours}</h2>
             <div className="grid-cards">
               {mine.map((q) => (
                 <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
-                  <h3>{q.title}</h3>
-                  <span className="muted">{q.questionCount} question{q.questionCount === 1 ? "" : "s"} · Host →</span>
+                  <h3 dir="auto">{q.title}</h3>
+                  <span className="muted">{t.common.questions(q.questionCount)} · {hs.hostArrow}</span>
                 </Link>
               ))}
             </div>
@@ -58,12 +62,12 @@ export default function HostSelect() {
 
         {locals.length > 0 && (
           <div className="stack">
-            <h2>On this device only</h2>
+            <h2>{hs.device}</h2>
             <div className="grid-cards">
               {locals.map((q) => (
                 <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
-                  <h3>{q.title}</h3>
-                  <span className="muted">{q.questionCount} question{q.questionCount === 1 ? "" : "s"} · Host →</span>
+                  <h3 dir="auto">{q.title}</h3>
+                  <span className="muted">{t.common.questions(q.questionCount)} · {hs.hostArrow}</span>
                 </Link>
               ))}
             </div>
@@ -71,15 +75,15 @@ export default function HostSelect() {
         )}
 
         <div className="stack">
-          <h2>Public quizzes</h2>
-          {publicQuizzes === null && !error && <p className="muted">Loading…</p>}
-          {publicQuizzes?.length === 0 && <p className="muted">No public quizzes yet.</p>}
+          <h2>{hs.public}</h2>
+          {publicQuizzes === null && !error && <p className="muted">{t.common.loading}</p>}
+          {publicQuizzes?.length === 0 && <p className="muted">{hs.noPublic}</p>}
           <div className="grid-cards">
             {publicQuizzes?.map((q) => (
               <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
-                <h3>{q.title}</h3>
-                {q.description && <p className="muted">{q.description}</p>}
-                <span className="muted">{q.questionCount} question{q.questionCount === 1 ? "" : "s"}</span>
+                <h3 dir="auto">{q.title}</h3>
+                {q.description && <p className="muted" dir="auto">{q.description}</p>}
+                <span className="muted">{t.common.questions(q.questionCount)}</span>
               </Link>
             ))}
           </div>

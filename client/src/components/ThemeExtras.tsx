@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { litCandles, uploadedFontFamily, type Celebration as CelebrationConfig, type ProgressStyle } from "../../../shared/types";
 import { FallingLayerView } from "./Backdrop";
+import { useT } from "../i18n";
 import { mediaSrc as localSrc } from "../lib";
 
 const loadedFonts = new Map<string, Promise<void>>();
@@ -20,22 +21,22 @@ export function useUploadedFont(mediaId: string | null | undefined) {
 
 /** The "Question n / total" counter in the top bar, in the theme's style. */
 export function ProgressCounter({ style, index, total }: { style: ProgressStyle | null | undefined; index: number; total: number }) {
-  const label = `Question ${index + 1} / ${total}`;
+  const label = useT().play.questionOf(index + 1, total);
   if (!style || style.kind === "text") return <span className="pill">{label}</span>;
   if (style.kind === "bar") {
     return (
-      <span className="pill progress-bar-pill" aria-label={label}>
+      <span className="pill progress-bar-pill" role="img" aria-label={label}>
         <span className="progress-track" style={{ background: style.baseColor }}>
           <span className="progress-fill" style={{ width: `${((index + 1) / total) * 100}%`, background: style.color }} />
         </span>
-        <span>{index + 1} / {total}</span>
+        <span aria-hidden="true">{index + 1} / {total}</span>
       </span>
     );
   }
   return (
-    <span className="pill progress-candles-pill" aria-label={label}>
+    <span className="pill progress-candles-pill" role="img" aria-label={label}>
       <Candles count={style.count} lit={litCandles(style.count, index, total)} helper={style.helper} color={style.color} baseColor={style.baseColor} />
-      <span>{index + 1} / {total}</span>
+      <span aria-hidden="true">{index + 1} / {total}</span>
     </span>
   );
 }

@@ -10,6 +10,7 @@ import { attachSocketHandlers } from "./socket";
 import { authRouter } from "./auth";
 import { adminRouter } from "./routes/admin";
 import { backfillContentHashes } from "./review";
+import { msg } from "../../shared/messages";
 import { reportsRouter, deleteOldReports } from "./routes/reports";
 
 const app = express();
@@ -25,9 +26,9 @@ app.use("/api", (req, res, next) => {
   const origin = req.get("origin");
   if (origin) {
     try {
-      if (new URL(origin).host !== req.get("host")) return res.status(403).json({ error: "Cross-site request refused" });
+      if (new URL(origin).host !== req.get("host")) return res.status(403).json(msg("crossSite"));
     } catch {
-      return res.status(403).json({ error: "Cross-site request refused" });
+      return res.status(403).json(msg("crossSite"));
     }
   }
   next();
@@ -51,7 +52,7 @@ if (fs.existsSync(config.clientDist)) {
 
 const onError: ErrorRequestHandler = (err, _req, res, _next) => {
   console.error("[http]", err);
-  if (!res.headersSent) res.status(500).json({ error: "Server error" });
+  if (!res.headersSent) res.status(500).json(msg("serverError"));
 };
 app.use(onError);
 

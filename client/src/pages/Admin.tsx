@@ -28,7 +28,7 @@ export default function Admin() {
     );
   }
   return (
-    <div className="page admin-page">
+    <div className="page admin-page ltr-page" lang="en" dir="ltr">
       <TopBar />
       <h1>Admin</h1>
       <nav className="tabs" role="tablist">

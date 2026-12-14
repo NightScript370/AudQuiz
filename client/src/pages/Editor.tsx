@@ -17,7 +17,6 @@ import {
   PicturePicks,
   Slider,
   ThemeFields,
-  TRANSITION_LABELS,
   scrubMusic,
 } from "../editor/fields";
 import { MediaMenu } from "../editor/MediaMenu";
@@ -41,6 +40,8 @@ import {
 } from "../editor/segments";
 import { Inspector, PhoneFrame, ProjectorPeek, StageFrame, sampleHostState, sampleJoin, samplePlayerState, useNarrow } from "../editor/preview";
 import { THEME_PRESETS, applyPreset } from "../editor/presets";
+import { langNow, ruleText, tNow, useT } from "../i18n";
+import { ContrastWarnings } from "../editor/contrast";
 import {
   DEFAULT_THEME,
   MAX_OPTIONS,
@@ -54,10 +55,10 @@ import {
   cleanThemeMedia,
   mediaKindOf,
   autoEliminationPoints,
-  describeRule,
   MAX_SEGMENT_NAME_LENGTH,
   MAX_SEGMENT_DESCRIPTION_LENGTH,
   POINTS_MULTIPLIERS,
+  REPORT_RETENTION_DAYS,
   ROYALE_AUTO_LIMITS,
   type EliminationRule,
   type RoyaleAuto,
@@ -96,11 +97,11 @@ function newQuestion(timeLimitSec = 20): QuestionInput {
 }
 
 type Tab = "questions" | "screens" | "theme" | "settings";
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: "questions", label: "Questions", icon: "❓" },
-  { id: "screens", label: "Lobby & final", icon: "🏁" },
-  { id: "theme", label: "Theme", icon: "🎨" },
-  { id: "settings", label: "Settings", icon: "⚙️" },
+const TABS: { id: Tab; icon: string }[] = [
+  { id: "questions", icon: "❓" },
+  { id: "screens", icon: "🏁" },
+  { id: "theme", icon: "🎨" },
+  { id: "settings", icon: "⚙️" },
 ];
 
 type Upload = (file: File) => Promise<MediaInfo>;
@@ -129,10 +130,11 @@ function localBackend(id: string): Backend {
     load: async () => ({ ...(await loadLocalQuiz(id)), role: "owner", sharing: null, review: null, removals: [] }),
     save: async (input) => {
       // The same checks the server makes when saving.
-      const segBad = input.segments.findIndex((sg) => segmentProblem(sg));
-      if (segBad >= 0) throw new Error(`Segment ${segBad + 1}: ${segmentProblem(input.segments[segBad])}`);
-      const bad = input.questions.findIndex((q) => questionProblem(q));
-      if (bad >= 0) throw new Error(`Question ${bad + 1}: ${questionProblem(input.questions[bad])}`);
+      const t = tNow();
+      const segBad = input.segments.findIndex((sg) => segmentProblem(t, sg));
+      if (segBad >= 0) throw new Error(`${t.editor.segmentN(segBad + 1)}: ${segmentProblem(t, input.segments[segBad])}`);
+      const bad = input.questions.findIndex((q) => questionProblem(t, q));
+      if (bad >= 0) throw new Error(`${t.play.question(bad + 1)}: ${questionProblem(t, input.questions[bad])}`);
       return { quiz: await saveLocalQuiz(id, input), review: null };
     },
     remove: () => deleteLocalQuiz(id),
@@ -142,6 +144,8 @@ function localBackend(id: string): Backend {
 }
 
 export default function Editor() {
+  const t = useT();
+  const e = t.editor;
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const editKey = useMemo(keyFromHash, []);
@@ -205,11 +209,11 @@ export default function Editor() {
     return (
       <div className="page">
         <TopBar />
-        <div className="card error">Could not open this quiz: {loadError}</div>
+        <div className="card error" role="alert">{e.couldNotOpen(loadError)}</div>
       </div>
     );
   }
-  if (!draft) return <div className="page"><TopBar /><p className="muted">Loading…</p></div>;
+  if (!draft) return <div className="page"><TopBar /><p className="muted">{t.common.loading}</p></div>;
 
   const update = (patch: Partial<QuizInput>) => {
     setDraft((d) => d && { ...d, ...patch });
@@ -231,7 +235,7 @@ export default function Editor() {
   async function save() {
     if (!dirty || !draft) return;
     setError("");
-    setStatus("Saving…");
+    setStatus(e.saving);
     try {
       // Questions nobody started on are left out (segments shrink to match).
       const kept = keepQuestions(draft.questions, draft.segments, (q) => !isBlankQuestion(q));
@@ -240,14 +244,14 @@ export default function Editor() {
       const { id: _id, createdAt: _c, updatedAt: _u, ...input } = quiz;
       setDraft(input.questions.length ? input : { ...input, questions: [newQuestion()] });
       setDirty(false);
-      setStatus("Saved ✓");
+      setStatus(e.saved);
       if (role === "legacy" && sharing) saveMyQuiz({ id, title: quiz.title, editKey, hostKey: sharing.hostKey });
-    } catch (e: any) {
+    } catch (err: any) {
       setStatus("");
-      setError(e.message);
+      setError(err.message);
       // Point at the first segment or question that can't be saved.
-      const badSeg = draft.segments.findIndex((sg) => segmentProblem(sg));
-      const bad = draft.questions.findIndex((q) => questionProblem(q));
+      const badSeg = draft.segments.findIndex((sg) => segmentProblem(t, sg));
+      const bad = draft.questions.findIndex((q) => questionProblem(t, q));
       if (badSeg >= 0) {
         setTab("questions");
         setSelSeg(badSeg);
@@ -264,11 +268,11 @@ export default function Editor() {
   const host = () => navigate(`/host/${id}${local || role === "owner" ? "" : `#key=${encodeURIComponent(editKey)}`}`);
 
   async function remove() {
-    if (!confirm("Delete this quiz permanently? This cannot be undone.")) return;
+    if (!confirm(e.deleteQuizConfirm)) return;
     try {
       await backend.remove();
-    } catch (e: any) {
-      return setError(e.message);
+    } catch (err: any) {
+      return setError(err.message);
     }
     forgetMyQuiz(id);
     refreshMe();
@@ -399,29 +403,30 @@ export default function Editor() {
   return (
     <div className="editor-shell">
       <header className="editor-top">
-        <Link to="/" className="logo">Aud<span>Quiz</span></Link>
+        <Link to="/" className="logo" aria-label="AudQuiz">Aud<span>Quiz</span></Link>
         <input
           className="editor-title"
           value={draft.title}
           maxLength={200}
-          placeholder="Quiz title"
-          aria-label="Quiz title"
-          onChange={(e) => update({ title: e.target.value })}
+          placeholder={t.create.quizTitle}
+          aria-label={t.create.quizTitle}
+          dir="auto"
+          onChange={(ev) => update({ title: ev.target.value })}
         />
-        <nav className="tabs editor-tabs" role="tablist">
-          {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
-              <span className="tab-icon" aria-hidden>{t.icon}</span>
-              <span>{t.label}</span>
+        <nav className="tabs editor-tabs" aria-label={e.sections}>
+          {TABS.map((x) => (
+            <button key={x.id} aria-current={tab === x.id ? "page" : undefined} className={tab === x.id ? "active" : ""} onClick={() => setTab(x.id)}>
+              <span className="tab-icon" aria-hidden>{x.icon}</span>
+              <span>{e.tabs[x.id]}</span>
             </button>
           ))}
         </nav>
         <div className="spacer" />
-        <span className={`save-state ${error ? "error" : "muted"}`} role="status">{error || status || (dirty ? "Unsaved changes" : "")}</span>
-        <button className="hide-narrow" onClick={host} disabled={dirty} title={dirty ? "Save first" : ""}>
-          Host this quiz
+        <span className={`save-state ${error ? "error" : "muted"}`} role="status">{error || status || (dirty ? e.unsaved : "")}</span>
+        <button className="hide-narrow" onClick={host} disabled={dirty} title={dirty ? e.saveFirst : ""}>
+          {e.hostThis}
         </button>
-        <button className="primary" onClick={save} disabled={!dirty} title="Save (Ctrl+S)">Save</button>
+        <button className="primary" onClick={save} disabled={!dirty} title={e.saveShortcut}>{t.common.save}</button>
       </header>
 
       {tab === "questions" && (
@@ -475,14 +480,15 @@ function ViewSwitch({ value, onChange, extra, onPeek }: {
   onPeek?: () => void;
 }) {
   const narrow = useNarrow();
+  const e = useT().editor;
   return (
     <div className="stage-toolbar">
-      <div className="segmented" role="group" aria-label="Preview">
-        <button aria-pressed={value === "projector"} className={value === "projector" ? "active" : ""} onClick={() => onChange("projector")}>🖥 Projector</button>
-        <button aria-pressed={value === "phone"} className={value === "phone" ? "active" : ""} onClick={() => onChange("phone")}>📱 Phone</button>
+      <div className="segmented" role="group" aria-label={e.preview}>
+        <button aria-pressed={value === "projector"} className={value === "projector" ? "active" : ""} onClick={() => onChange("projector")}><span aria-hidden="true">🖥 </span>{e.projector}</button>
+        <button aria-pressed={value === "phone"} className={value === "phone" ? "active" : ""} onClick={() => onChange("phone")}><span aria-hidden="true">📱 </span>{e.phone}</button>
       </div>
       {extra}
-      {narrow && onPeek && value === "projector" && <button onClick={onPeek}>🔍 Projector view</button>}
+      {narrow && onPeek && value === "projector" && <button onClick={onPeek}><span aria-hidden="true">🔍 </span>{e.projectorView}</button>}
     </div>
   );
 }
@@ -568,6 +574,8 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   upload: Upload;
   rail: React.ReactNode;
 }) {
+  const t = useT();
+  const e = t.editor;
   const q = draft.questions[sel];
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [replay, setReplay] = useState(0);
@@ -577,7 +585,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   const segTheme = mergeTheme(draft.theme, seg?.theme);
   const theme = mergeTheme(segTheme, q.theme);
   const transition = q.transition ?? seg?.transition ?? draft.transition;
-  const pill = seg ? { name: seg.name || "Segment", position: sel - seg.start + 1, count: seg.count, pointsMultiplier: seg.pointsMultiplier } : undefined;
+  const pill = seg ? { name: seg.name || e.segment, position: sel - seg.start + 1, count: seg.count, pointsMultiplier: seg.pointsMultiplier } : undefined;
   const urlOf = (mediaId: string | null) => media.find((m) => m.id === mediaId)?.url ?? null;
   const qMedia = media.find((m) => m.id === q.mediaId);
   const qKind = qMedia ? mediaKindOf(qMedia.mimeType) : null;
@@ -592,7 +600,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   const optionMenu = (i: number, children: React.ReactNode, className: string) => (
     <MediaMenu
       className={className}
-      label={q.options[i].mediaId ? `Change the picture of answer ${OPTION_LETTERS[i]}` : `Add a picture to answer ${OPTION_LETTERS[i]}`}
+      label={q.options[i].mediaId ? e.changeAnswerPic(OPTION_LETTERS[i]) : e.addAnswerPic(OPTION_LETTERS[i])}
       value={q.options[i].mediaId}
       media={media}
       kinds={["image"]}
@@ -607,7 +615,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   const mediaMenu = (children: React.ReactNode, className: string) => (
     <MediaMenu
       className={className}
-      label={q.mediaId ? "Change the question's picture or clip" : "Add a picture, video or sound clip"}
+      label={q.mediaId ? e.changeQuestionMedia : e.addQuestionMedia}
       value={q.mediaId}
       media={media}
       kinds={["image", "video", "audio"]}
@@ -629,7 +637,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
           onChange={setView}
           onPeek={() => setPeek(true)}
           extra={view === "projector" && transition !== "none" && (
-            <button onClick={() => setReplay((k) => k + 1)} title="Replay this question's entrance">▶ Replay transition</button>
+            <button onClick={() => setReplay((k) => k + 1)} title={e.replayHint}>{e.replay}</button>
           )}
         />
         {view === "projector" ? (
@@ -649,11 +657,11 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
                 options={q.options.map((o) => ({ ...o, mediaUrl: urlOf(o.mediaId) }))}
                 secondsLeft={q.timeLimitSec}
                 totalSeconds={q.timeLimitSec}
-                sideInfo={<div className="side-pill"><strong>0 / 8</strong> answered</div>}
+                sideInfo={<div className="side-pill"><strong>0 / 8</strong> {t.host.answered}</div>}
                 media={qMedia && qKind ? (
                   <div className="media-edit">
                     <QuestionMedia media={{ url: qMedia.url, kind: qKind }} />
-                    {mediaMenu("Change", "media-edit-btn")}
+                    {mediaMenu(e.change, "media-edit-btn")}
                   </div>
                 ) : null}
                 edit={{
@@ -671,7 +679,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
                     return url && optionMenu(i, <img className="answer-img" src={url} alt="" />, "answer-pic");
                   },
                   optionPictureAdd: (i) => !q.options[i].mediaId && optionMenu(i, "🖼", ""),
-                  mediaSlot: mediaMenu("＋ Add a picture, video or sound clip", "media-slot"),
+                  mediaSlot: mediaMenu(`＋ ${e.addQuestionMedia}`, "media-slot"),
                 }}
               />
             </StageFrame>
@@ -683,53 +691,51 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
                     options={q.options.map((o) => ({ ...o, mediaUrl: urlOf(o.mediaId) }))}
                     secondsLeft={q.timeLimitSec}
                     totalSeconds={q.timeLimitSec}
-                    sideInfo={<div className="side-pill"><strong>0 / 8</strong> answered</div>}
+                    sideInfo={<div className="side-pill"><strong>0 / 8</strong> {t.host.answered}</div>}
                     media={qMedia && qKind ? <QuestionMedia media={{ url: qMedia.url, kind: qKind }} /> : null}
                   />
                 </StageFrame>
               </ProjectorPeek>
             )}
-            <p className="muted stage-hint">
-              Type straight onto the screen. ✓ marks a correct answer{q.shuffleAnswers ? ", 📌 keeps an answer in place when shuffling" : ""}; drop a picture onto an answer or the clip area to add it.
-            </p>
+            <p className="muted stage-hint">{e.stageHint(q.shuffleAnswers)}</p>
           </>
         ) : (
           <PhoneFrame
             state={samplePlayerState("question", {
-              questionIndex: sel, total: draft.questions.length, optionColors: theme.optionColors, optionCount: q.options.length,
+              questionIndex: sel, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, optionCount: q.options.length,
             })}
           />
         )}
       </main>
 
-      <Inspector label="Question settings" buttonLabel={`⚙ Question ${sel + 1} settings`}>
+      <Inspector label={e.questionSettings} buttonLabel={e.questionNSettings(sel + 1)}>
         <div className="inspector-head">
-          <h2>Question {sel + 1} <span className="muted">of {draft.questions.length}</span></h2>
+          <h2>{t.play.question(sel + 1)} <span className="muted">{t.play.rankOf(draft.questions.length)}</span></h2>
           <div className="row">
-            <button onClick={() => ops.step(sel, -1)} aria-label="Move earlier" title="Move earlier (out of or into a segment at its edge)">↑</button>
-            <button onClick={() => ops.step(sel, 1)} aria-label="Move later" title="Move later (out of or into a segment at its edge)">↓</button>
-            <button onClick={() => ops.duplicate(sel)}>Duplicate</button>
-            <button className="danger" onClick={() => { if (confirm(`Delete question ${sel + 1}?`)) ops.remove(sel); }}>Delete</button>
+            <button onClick={() => ops.step(sel, -1)} aria-label={e.moveEarlier} title={e.moveEarlierHint}>↑</button>
+            <button onClick={() => ops.step(sel, 1)} aria-label={e.moveLater} title={e.moveLaterHint}>↓</button>
+            <button onClick={() => ops.duplicate(sel)}>{e.duplicate}</button>
+            <button className="danger" onClick={() => { if (confirm(e.deleteQuestionConfirm(sel + 1))) ops.remove(sel); }}>{t.common.delete}</button>
           </div>
         </div>
-        {questionProblem(q) && <p className="inspector-warn">⚠ {questionProblem(q)}. The quiz can't be saved until this is fixed.</p>}
-        {isBlankQuestion(q) && <p className="muted hint">An empty question is left out when you save.</p>}
+        {questionProblem(t, q) && <p className="inspector-warn" role="alert">⚠ {e.cantSave(questionProblem(t, q)!)}</p>}
+        {isBlankQuestion(q) && <p className="muted hint">{e.emptyLeftOut}</p>}
 
         {draft.segments.length > 0 && (
-          <Section title="Segment">
-            <select value={si} aria-label="Segment" onChange={(e) => ops.moveInto(sel, Number(e.target.value) < 0 ? null : Number(e.target.value))}>
-              <option value={-1}>None (outside segments)</option>
-              {draft.segments.map((sg, k) => <option key={k} value={k}>{sg.name || `Segment ${k + 1}`}</option>)}
+          <Section title={e.segment}>
+            <select value={si} aria-label={e.segment} onChange={(ev) => ops.moveInto(sel, Number(ev.target.value) < 0 ? null : Number(ev.target.value))}>
+              <option value={-1}>{e.noSegment}</option>
+              {draft.segments.map((sg, k) => <option key={k} value={k}>{sg.name || e.segmentN(k + 1)}</option>)}
             </select>
             {seg && (seg.pointsMultiplier > 1 || !seg.speedBonus || !seg.streaks) && (
               <p className="muted hint">
-                Scoring here: {[seg.pointsMultiplier > 1 && `×${seg.pointsMultiplier} points`, !seg.speedBonus && "no speed bonus", !seg.streaks && "no streak bonus"].filter(Boolean).join(", ")}.
+                {e.scoringHere([seg.pointsMultiplier > 1 && t.host.timesPoints(seg.pointsMultiplier), !seg.speedBonus && e.noSpeedBonus, !seg.streaks && e.noStreakBonus].filter(Boolean).join(", "))}
               </p>
             )}
           </Section>
         )}
 
-        <Section title="Time limit">
+        <Section title={e.timeLimit}>
           <div className="row">
             <input
               type="number"
@@ -737,40 +743,36 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
               min={MIN_TIME_LIMIT_SEC}
               max={MAX_TIME_LIMIT_SEC}
               value={q.timeLimitSec}
-              aria-label="Time limit in seconds"
-              onChange={(e) => onChange({ timeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(e.target.value) || MIN_TIME_LIMIT_SEC)) })}
+              aria-label={e.timeLimitSeconds}
+              onChange={(ev) => onChange({ timeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(ev.target.value) || MIN_TIME_LIMIT_SEC)) })}
             />
-            <span className="muted">seconds</span>
+            <span className="muted">{e.seconds}</span>
             {[10, 20, 30, 60].map((s) => (
-              <button key={s} className={`chip ${q.timeLimitSec === s ? "active" : ""}`} onClick={() => onChange({ timeLimitSec: s })}>{s}</button>
+              <button key={s} className={`chip ${q.timeLimitSec === s ? "active" : ""}`} aria-pressed={q.timeLimitSec === s} aria-label={t.common.seconds(s)} onClick={() => onChange({ timeLimitSec: s })}>{s}</button>
             ))}
           </div>
         </Section>
 
-        <Section title="Answers">
+        <Section title={e.answers}>
           <label className="check">
-            <input type="checkbox" checked={q.shuffleAnswers} onChange={(e) => onChange({ shuffleAnswers: e.target.checked })} />
+            <input type="checkbox" checked={q.shuffleAnswers} onChange={(ev) => onChange({ shuffleAnswers: ev.target.checked })} />
             <span>
-              <strong>Shuffle answers</strong>
-              <span className="muted">
-                {q.shuffleAnswers
-                  ? " — a new order each game. Use 📌 on an answer like \"All of the above\" to keep it where it is."
-                  : " — off: answers appear in the order shown."}
-              </span>
+              <strong>{e.shuffle}</strong>
+              <span className="muted"> — {q.shuffleAnswers ? e.shuffleOn : e.shuffleOff}</span>
             </span>
           </label>
-          <p className="muted hint">Mark every correct answer with ✓; any one of them scores.</p>
+          <p className="muted hint">{e.markCorrect}</p>
         </Section>
 
         {(qKind === "video" || qKind === "audio") && (
-          <Section title="Answer timer starts">
+          <Section title={e.timerStarts}>
             <label className="check">
-              <input type="radio" checked={q.timerStart === "with_question"} onChange={() => onChange({ timerStart: "with_question" })} />
-              <span>With the question — players can answer while the clip plays</span>
+              <input type="radio" name={`timer-${sel}`} checked={q.timerStart === "with_question"} onChange={() => onChange({ timerStart: "with_question" })} />
+              <span>{e.timerWithQuestion}</span>
             </label>
             <label className="check">
-              <input type="radio" checked={q.timerStart === "after_media"} onChange={() => onChange({ timerStart: "after_media" })} />
-              <span>When the clip ends — players watch or listen first</span>
+              <input type="radio" name={`timer-${sel}`} checked={q.timerStart === "after_media"} onChange={() => onChange({ timerStart: "after_media" })} />
+              <span>{e.timerAfterMedia}</span>
             </label>
           </Section>
         )}
@@ -785,36 +787,37 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
 function MoreOptions({ q, quiz, seg, media, upload, onChange }: {
   q: QuestionInput; quiz: QuizInput; seg: SegmentInput | null; media: MediaInfo[]; upload: Upload; onChange: (p: Partial<QuestionInput>) => void;
 }) {
-  const custom = [q.transition && "transition", q.music && "music", q.theme && "look"].filter(Boolean) as string[];
-  const inherited = seg?.transition ? `Segment (${TRANSITION_LABELS[seg.transition]})` : `Quiz default (${TRANSITION_LABELS[quiz.transition]})`;
+  const e = useT().editor;
+  const custom = [q.transition && e.customWhat.transition, q.music && e.customWhat.music, q.theme && e.customWhat.look].filter(Boolean) as string[];
+  const inherited = seg?.transition ? e.fromSegment(e.transitions[seg.transition]) : e.quizDefault(e.transitions[quiz.transition]);
   return (
     <details className="more-options" open={custom.length > 0 || undefined}>
       <summary>
-        More options
-        {custom.length > 0 && <span className="badge">Custom {custom.join(", ")}</span>}
+        {e.moreOptions}
+        {custom.length > 0 && <span className="badge">{e.custom(custom.join(", "))}</span>}
       </summary>
-      <Section title="Transition">
-        <select value={q.transition ?? ""} onChange={(e) => onChange({ transition: (e.target.value || null) as Transition | null })}>
+      <Section title={e.transition}>
+        <select aria-label={e.transition} value={q.transition ?? ""} onChange={(ev) => onChange({ transition: (ev.target.value || null) as Transition | null })}>
           <option value="">{inherited}</option>
-          {TRANSITIONS.map((t) => <option key={t} value={t}>{TRANSITION_LABELS[t]}</option>)}
+          {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
         </select>
       </Section>
-      <Section title="Music for this question">
+      <Section title={e.musicQuestion}>
         <MusicSlots
           screens={["question", "reveal", "leaderboard"]}
           value={q.music ?? {}}
           media={media}
-          emptyLabel={(k) => (seg?.music?.[k] ? "Segment setting" : "Quiz setting")}
+          emptyLabel={(k) => (seg?.music?.[k] ? e.segmentSetting : e.quizSetting)}
           onChange={(m) => onChange({ music: Object.keys(m).length ? m : null })}
         />
       </Section>
-      <Section title="Look for this question" hint="Tick a setting to change it for this question only.">
+      <Section title={e.lookQuestion} hint={e.lookQuestionHint}>
         <ThemeFields
           theme={q.theme ?? {}}
           base={mergeTheme(quiz.theme, seg?.theme)}
           media={media}
           onUpload={upload}
-          onChange={(t) => onChange({ theme: Object.keys(t).length ? t : null })}
+          onChange={(th) => onChange({ theme: Object.keys(th).length ? th : null })}
         />
       </Section>
     </details>
@@ -833,6 +836,8 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
   addQuestion: () => void;
   rail: React.ReactNode;
 }) {
+  const t = useT();
+  const e = t.editor;
   const seg = draft.segments[k];
   const change = (patch: Partial<SegmentInput>) => ops.change(k, patch);
   const [view, setView] = useState<"projector" | "phone">("projector");
@@ -842,11 +847,11 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
   const endsGame = seg.count > 0 && seg.start + seg.count >= draft.questions.length;
   const can = segmentCanMove(draft.questions, draft.segments, k);
   const picture = media.find((m) => m.id === seg.mediaId)?.url ?? null;
-  const info = { name: seg.name || "Segment name", description: seg.description, mediaUrl: picture, count: seg.count, pointsMultiplier: seg.pointsMultiplier, speedBonus: seg.speedBonus };
+  const info = { name: seg.name || e.segmentName, description: seg.description, mediaUrl: picture, count: seg.count, pointsMultiplier: seg.pointsMultiplier, speedBonus: seg.speedBonus };
   const pictureMenu = (children: React.ReactNode, className: string) => (
     <MediaMenu
       className={className}
-      label={seg.mediaId ? "Change the title screen's picture" : "Add a picture to the title screen"}
+      label={seg.mediaId ? e.changeIntroPic : e.addIntroPic}
       value={seg.mediaId}
       media={media}
       kinds={["image"]}
@@ -857,7 +862,7 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
       {children}
     </MediaMenu>
   );
-  const custom = [seg.transition && "transition", seg.music && "music", seg.theme && "look"].filter(Boolean) as string[];
+  const custom = [seg.transition && e.customWhat.transition, seg.music && e.customWhat.music, seg.theme && e.customWhat.look].filter(Boolean) as string[];
 
   return (
     <div className="editor-body">
@@ -870,15 +875,16 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
               <SegmentIntro
                 segment={info}
                 edit={{
-                  picture: picture ? pictureMenu(<img className="segment-intro-img" src={picture} alt="" />, "answer-pic") : pictureMenu("＋ Picture", "media-slot small-slot"),
+                  picture: picture ? pictureMenu(<img className="segment-intro-img" src={picture} alt="" />, "answer-pic") : pictureMenu(`＋ ${e.picture}`, "media-slot small-slot"),
                   name: (
                     <input
                       className="stage-input segment-intro-name"
                       value={seg.name}
                       maxLength={MAX_SEGMENT_NAME_LENGTH}
-                      placeholder="Segment name"
-                      aria-label="Segment name"
-                      onChange={(e) => change({ name: e.target.value })}
+                      placeholder={e.segmentName}
+                      aria-label={e.segmentName}
+                      dir="auto"
+                      onChange={(ev) => change({ name: ev.target.value })}
                     />
                   ),
                   description: (
@@ -886,9 +892,10 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
                       className="stage-input segment-intro-desc"
                       value={seg.description}
                       maxLength={MAX_SEGMENT_DESCRIPTION_LENGTH}
-                      placeholder="A line under the name (optional)"
-                      aria-label="Segment description"
-                      onChange={(e) => change({ description: e.target.value })}
+                      placeholder={e.segmentDescPlaceholder}
+                      aria-label={e.segmentDesc}
+                      dir="auto"
+                      onChange={(ev) => change({ description: ev.target.value })}
                     />
                   ),
                 }}
@@ -902,68 +909,66 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
               </ProjectorPeek>
             )}
             <p className="muted stage-hint">
-              {seg.showIntro
-                ? "The title screen shows before the segment's first question; the host presses Next to begin."
-                : "The title screen is off: the segment starts straight with its first question. Its name still shows in the top bar."}
+              {seg.showIntro ? e.introOnHint : e.introOffHint}
             </p>
           </>
         ) : (
           <PhoneFrame
             state={{
-              ...samplePlayerState("intro", { questionIndex: seg.start, total: draft.questions.length, optionColors: theme.optionColors, optionCount: 4 }),
-              segment: { name: seg.name || "Segment name", description: seg.description, pointsMultiplier: seg.pointsMultiplier },
+              ...samplePlayerState("intro", { questionIndex: seg.start, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, optionCount: 4 }),
+              segment: { name: seg.name || e.segmentName, description: seg.description, pointsMultiplier: seg.pointsMultiplier },
             }}
           />
         )}
       </main>
 
-      <Inspector label="Segment settings" buttonLabel={`⚙ ${seg.name || "Segment"} settings`}>
+      <Inspector label={e.segmentSettings} buttonLabel={e.namedSettings(seg.name || e.segment)}>
         <div className="inspector-head">
-          <h2>Segment <span className="muted">· {seg.count} question{seg.count === 1 ? "" : "s"}</span></h2>
+          <h2>{e.segment} <span className="muted">· {t.common.questions(seg.count)}</span></h2>
           <div className="row">
-            <button onClick={() => ops.move(k, -1)} disabled={!can.up} aria-label="Move segment earlier" title="Move earlier">↑</button>
-            <button onClick={() => ops.move(k, 1)} disabled={!can.down} aria-label="Move segment later" title="Move later">↓</button>
-            <button onClick={addQuestion}>＋ Question</button>
+            <button onClick={() => ops.move(k, -1)} disabled={!can.up} aria-label={e.moveSegmentEarlier} title={e.moveEarlier}>↑</button>
+            <button onClick={() => ops.move(k, 1)} disabled={!can.down} aria-label={e.moveSegmentLater} title={e.moveLater}>↓</button>
+            <button onClick={addQuestion}>＋ {e.question}</button>
           </div>
         </div>
-        {segmentProblem(seg) && <p className="inspector-warn">⚠ {segmentProblem(seg)}. The quiz can't be saved until this is fixed.</p>}
+        {segmentProblem(t, seg) && <p className="inspector-warn" role="alert">⚠ {e.cantSave(segmentProblem(t, seg)!)}</p>}
 
-        <Section title="Title screen">
+        <Section title={e.titleScreen}>
           <label className="check">
-            <input type="checkbox" checked={seg.showIntro} onChange={(e) => change({ showIntro: e.target.checked })} />
-            <span><strong>Show a title screen</strong> <span className="muted">before the first question</span></span>
+            <input type="checkbox" checked={seg.showIntro} onChange={(ev) => change({ showIntro: ev.target.checked })} />
+            <span><strong>{e.showTitleScreen}</strong> <span className="muted">{e.beforeFirst}</span></span>
           </label>
         </Section>
 
-        <Section title="Leaderboard">
+        <Section title={e.leaderboard}>
           <label className="check">
-            <input type="radio" checked={seg.leaderboard === "every"} onChange={() => change({ leaderboard: "every" })} />
-            <span>After every question</span>
+            <input type="radio" name={`lb-${k}`} checked={seg.leaderboard === "every"} onChange={() => change({ leaderboard: "every" })} />
+            <span>{e.lbEvery}</span>
           </label>
           <label className="check">
-            <input type="radio" checked={seg.leaderboard === "end"} onChange={() => change({ leaderboard: "end" })} />
-            <span>Only after the segment's last question</span>
+            <input type="radio" name={`lb-${k}`} checked={seg.leaderboard === "end"} onChange={() => change({ leaderboard: "end" })} />
+            <span>{e.lbEnd}</span>
           </label>
         </Section>
 
-        <Section title="Scoring">
+        <Section title={e.scoring}>
           <label className="field narrow-field">
-            Points
-            <select value={seg.pointsMultiplier} onChange={(e) => change({ pointsMultiplier: Number(e.target.value) })}>
-              {POINTS_MULTIPLIERS.map((m) => <option key={m} value={m}>{m === 1 ? "Normal" : `×${m} (answers and streak bonus)`}</option>)}
+            {e.points}
+            <select value={seg.pointsMultiplier} onChange={(ev) => change({ pointsMultiplier: Number(ev.target.value) })}>
+              {POINTS_MULTIPLIERS.map((m) => <option key={m} value={m}>{m === 1 ? e.normal : e.multiplied(m)}</option>)}
             </select>
           </label>
           <label className="check">
-            <input type="checkbox" checked={seg.speedBonus} onChange={(e) => change({ speedBonus: e.target.checked })} />
-            <span><strong>Speed bonus</strong> <span className="muted">{seg.speedBonus ? "— faster answers score more" : "— off: every right answer scores full points"}</span></span>
+            <input type="checkbox" checked={seg.speedBonus} onChange={(ev) => change({ speedBonus: ev.target.checked })} />
+            <span><strong>{e.speedBonus}</strong> <span className="muted">— {seg.speedBonus ? e.speedOn : e.speedOff}</span></span>
           </label>
           <label className="check">
-            <input type="checkbox" checked={seg.streaks} onChange={(e) => change({ streaks: e.target.checked })} />
-            <span><strong>Streak bonus</strong> <span className="muted">{seg.streaks ? "— when the host has streaks on" : "— off in this segment (streaks still keep counting)"}</span></span>
+            <input type="checkbox" checked={seg.streaks} onChange={(ev) => change({ streaks: ev.target.checked })} />
+            <span><strong>{e.streakBonus}</strong> <span className="muted">— {seg.streaks ? e.streakOn : e.streakOff}</span></span>
           </label>
         </Section>
 
-        <Section title="New questions" hint="Time limit for questions you add to this segment.">
+        <Section title={e.newQuestions} hint={e.newQuestionsHint}>
           <div className="row">
             <input
               type="number"
@@ -971,65 +976,65 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
               min={MIN_TIME_LIMIT_SEC}
               max={MAX_TIME_LIMIT_SEC}
               value={seg.defaultTimeLimitSec ?? 20}
-              aria-label="Time limit for new questions, in seconds"
-              onChange={(e) => change({ defaultTimeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(e.target.value) || MIN_TIME_LIMIT_SEC)) })}
+              aria-label={e.newQuestionsSeconds}
+              onChange={(ev) => change({ defaultTimeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(ev.target.value) || MIN_TIME_LIMIT_SEC)) })}
             />
-            <span className="muted">seconds</span>
+            <span className="muted">{e.seconds}</span>
           </div>
         </Section>
 
         {royale && (
-          <Section title="⚔ Battle Royale">
+          <Section title={`⚔ ${t.host.battleRoyale}`}>
             {endsGame ? (
-              <p className="muted hint">This segment ends the game, so there is no elimination after it.</p>
+              <p className="muted hint">{e.segmentEndsGame}</p>
             ) : (
-              <EliminationField label="Elimination after this segment" rule={seg.eliminationAfter} onChange={(eliminationAfter) => change({ eliminationAfter })} />
+              <EliminationField label={e.elimAfterSegment} rule={seg.eliminationAfter} onChange={(eliminationAfter) => change({ eliminationAfter })} />
             )}
           </Section>
         )}
 
         <details className="more-options" open={custom.length > 0 || undefined}>
           <summary>
-            More options
-            {custom.length > 0 && <span className="badge">Custom {custom.join(", ")}</span>}
+            {e.moreOptions}
+            {custom.length > 0 && <span className="badge">{e.custom(custom.join(", "))}</span>}
           </summary>
-          <Section title="Transition">
-            <select value={seg.transition ?? ""} onChange={(e) => change({ transition: (e.target.value || null) as Transition | null })}>
-              <option value="">Quiz default ({TRANSITION_LABELS[draft.transition]})</option>
-              {TRANSITIONS.map((t) => <option key={t} value={t}>{TRANSITION_LABELS[t]}</option>)}
+          <Section title={e.transition}>
+            <select aria-label={e.transition} value={seg.transition ?? ""} onChange={(ev) => change({ transition: (ev.target.value || null) as Transition | null })}>
+              <option value="">{e.quizDefault(e.transitions[draft.transition])}</option>
+              {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
             </select>
           </Section>
-          <Section title="Music for this segment" hint="Questions can still set their own.">
+          <Section title={e.musicSegment} hint={e.musicSegmentHint}>
             <MusicSlots
               screens={["intro", "question", "reveal", "leaderboard", ...(royale && seg.eliminationAfter && !endsGame ? ["elimination" as const] : [])]}
               value={seg.music ?? {}}
               media={media}
-              emptyLabel={() => "Quiz setting"}
+              emptyLabel={() => e.quizSetting}
               onChange={(m) => change({ music: Object.keys(m).length ? m : null })}
             />
           </Section>
-          <Section title="Look for this segment" hint="Tick a setting to change it for this segment's title screen and questions.">
+          <Section title={e.lookSegment} hint={e.lookSegmentHint}>
             <ThemeFields
               theme={seg.theme ?? {}}
               base={draft.theme}
               media={media}
               onUpload={upload}
-              onChange={(t) => change({ theme: Object.keys(t).length ? t : null })}
+              onChange={(th) => change({ theme: Object.keys(th).length ? th : null })}
             />
           </Section>
         </details>
 
-        <Section title="Remove">
+        <Section title={e.remove}>
           <div className="row">
-            <button onClick={() => ops.ungroup(k)} title="Remove the segment; its questions stay">Ungroup</button>
+            <button onClick={() => ops.ungroup(k)} title={e.ungroupHint}>{e.ungroup}</button>
             <button
               className="danger"
-              onClick={() => { if (confirm(`Delete "${seg.name || "this segment"}" and its ${seg.count} question${seg.count === 1 ? "" : "s"}?`)) ops.removeAll(k); }}
+              onClick={() => { if (confirm(e.deleteSegmentConfirm(seg.name, seg.count))) ops.removeAll(k); }}
             >
-              Delete with questions
+              {e.deleteWithQuestions}
             </button>
           </div>
-          <p className="muted hint">Ungroup keeps the questions, outside segments.</p>
+          <p className="muted hint">{e.ungroupKeeps}</p>
         </Section>
       </Inspector>
     </div>
@@ -1041,6 +1046,7 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
 function ScreensTab({ draft, media, upload, update }: {
   draft: QuizInput; media: MediaInfo[]; upload: Upload; update: (p: Partial<QuizInput>) => void;
 }) {
+  const e = useT().editor;
   const [screen, setScreen] = useState<"lobby" | "final">("lobby");
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [burst, setBurst] = useState(0);
@@ -1062,7 +1068,7 @@ function ScreensTab({ draft, media, upload, update }: {
     <div className="lobby-greeting editable">
       <MediaMenu
         className={`greeting-pic ${pictureUrl ? "" : "empty"}`}
-        label={pictureUrl ? "Change the greeting picture" : "Add a picture beside the greeting"}
+        label={pictureUrl ? e.changeGreetingPic : e.addGreetingPic}
         value={lobby.mediaId}
         media={media}
         kinds={["image"]}
@@ -1076,9 +1082,10 @@ function ScreensTab({ draft, media, upload, update }: {
         className="stage-input"
         value={lobby.message}
         maxLength={L.messageLength}
-        placeholder="Click to add a greeting"
-        aria-label="Lobby greeting"
-        onChange={(e) => setLobby({ message: e.target.value })}
+        placeholder={e.greetingPlaceholder}
+        aria-label={e.lobbyGreeting}
+        dir="auto"
+        onChange={(ev) => setLobby({ message: ev.target.value })}
       />
     </div>
   );
@@ -1092,11 +1099,11 @@ function ScreensTab({ draft, media, upload, update }: {
           onPeek={() => setPeek(true)}
           extra={
             <>
-              <div className="segmented" role="group" aria-label="Screen">
-                <button aria-pressed={screen === "lobby"} className={screen === "lobby" ? "active" : ""} onClick={() => setScreen("lobby")}>Lobby</button>
-                <button aria-pressed={screen === "final"} className={screen === "final" ? "active" : ""} onClick={() => setScreen("final")}>Final results</button>
+              <div className="segmented" role="group" aria-label={e.screen}>
+                <button aria-pressed={screen === "lobby"} className={screen === "lobby" ? "active" : ""} onClick={() => setScreen("lobby")}>{e.lobby}</button>
+                <button aria-pressed={screen === "final"} className={screen === "final" ? "active" : ""} onClick={() => setScreen("final")}>{e.finalResults}</button>
               </div>
-              {screen === "final" && view === "projector" && c && <button onClick={() => setBurst((b) => b + 1)}>▶ Replay celebration</button>}
+              {screen === "final" && view === "projector" && c && <button onClick={() => setBurst((b) => b + 1)}>{e.replayCelebration}</button>}
             </>
           }
         />
@@ -1117,7 +1124,7 @@ function ScreensTab({ draft, media, upload, update }: {
           <PhoneFrame
             state={samplePlayerState(screen, {
               questionIndex: screen === "final" ? draft.questions.length - 1 : -1,
-              total: draft.questions.length, optionColors: theme.optionColors, optionCount: 0,
+              total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, optionCount: 0,
             })}
           />
         )}
@@ -1128,42 +1135,42 @@ function ScreensTab({ draft, media, upload, update }: {
             </StageFrame>
           </ProjectorPeek>
         )}
-        {view === "projector" && screen === "lobby" && <p className="muted stage-hint">Click the greeting line to type; click the picture box to add one. Names are examples.</p>}
+        {view === "projector" && screen === "lobby" && <p className="muted stage-hint">{e.lobbyHint}</p>}
       </main>
 
-      <Inspector label="Lobby and final screen settings">
+      <Inspector label={e.screensSettings}>
         {screen === "lobby" ? (
           <>
-            <div className="inspector-head"><h2>Lobby</h2></div>
-            <Section title="Greeting" hint="Shown above the join code. Leave empty for none.">
-              <input type="text" maxLength={L.messageLength} placeholder="e.g. Welcome!" value={lobby.message} onChange={(e) => setLobby({ message: e.target.value })} />
-              <MediaPicker value={lobby.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel="No picture" onChange={(mediaId) => setLobby({ mediaId })} onUpload={upload} />
+            <div className="inspector-head"><h2>{e.lobby}</h2></div>
+            <Section title={e.greeting} hint={e.greetingHint}>
+              <input type="text" aria-label={e.lobbyGreeting} maxLength={L.messageLength} placeholder={e.greetingExample} value={lobby.message} dir="auto" onChange={(ev) => setLobby({ message: ev.target.value })} />
+              <MediaPicker value={lobby.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel={e.noPicture} onChange={(mediaId) => setLobby({ mediaId })} onUpload={upload} />
             </Section>
-            <Section title="Lobby music">
-              <MusicSlots screens={["lobby"]} value={draft.music} media={media} emptyLabel={() => "Default track"} onChange={(music) => update({ music })} />
+            <Section title={e.lobbyMusic}>
+              <MusicSlots screens={["lobby"]} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
             </Section>
           </>
         ) : (
           <>
-            <div className="inspector-head"><h2>Final results</h2></div>
-            <Section title="Celebration" hint="Pictures pour down once when the podium appears.">
+            <div className="inspector-head"><h2>{e.finalResults}</h2></div>
+            <Section title={e.celebration} hint={e.celebrationHint}>
               <label className="check">
-                <input type="checkbox" checked={!!c} onChange={(e) => update({ theme: { ...theme, celebration: e.target.checked ? { ...DEFAULT_CELEBRATION } : null } })} />
-                <span>Celebrate with falling pictures</span>
+                <input type="checkbox" checked={!!c} onChange={(ev) => update({ theme: { ...theme, celebration: ev.target.checked ? { ...DEFAULT_CELEBRATION } : null } })} />
+                <span>{e.celebrate}</span>
               </label>
               {c && (
                 <>
                   <PicturePicks ids={c.mediaIds} media={media} onUpload={upload} onChange={(mediaIds) => setC({ mediaIds })} />
-                  <Slider label="How many" value={c.count} min={L.count.min} max={L.count.max} unit="" onChange={(count) => setC({ count })} />
-                  <Slider label="Size" value={c.size} min={L.size.min} max={L.size.max} unit=" px" onChange={(size) => setC({ size })} />
-                  <Slider label="Speed" value={c.speed} min={L.speed.min} max={L.speed.max} unit=" px/s" onChange={(speed) => setC({ speed })} />
-                  <Slider label="Released over" value={c.durationSec} min={L.durationSec.min} max={L.durationSec.max} unit=" s" onChange={(durationSec) => setC({ durationSec })} />
-                  <Slider label="3D tumbling" value={c.tumble ?? 0} min={0} max={100} unit="%" onChange={(tumble) => setC({ tumble })} />
+                  <Slider label={e.howMany} value={c.count} min={L.count.min} max={L.count.max} unit="" onChange={(count) => setC({ count })} />
+                  <Slider label={e.size} value={c.size} min={L.size.min} max={L.size.max} unit=" px" onChange={(size) => setC({ size })} />
+                  <Slider label={e.speed} value={c.speed} min={L.speed.min} max={L.speed.max} unit={e.pxPerSec} onChange={(speed) => setC({ speed })} />
+                  <Slider label={e.releasedOver} value={c.durationSec} min={L.durationSec.min} max={L.durationSec.max} unit={e.secUnit} onChange={(durationSec) => setC({ durationSec })} />
+                  <Slider label={e.tumbling} value={c.tumble ?? 0} min={0} max={100} unit="%" onChange={(tumble) => setC({ tumble })} />
                 </>
               )}
             </Section>
-            <Section title="Final results music">
-              <MusicSlots screens={["final"]} value={draft.music} media={media} emptyLabel={() => "Default track"} onChange={(music) => update({ music })} />
+            <Section title={e.finalMusic}>
+              <MusicSlots screens={["final"]} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
             </Section>
           </>
         )}
@@ -1177,6 +1184,8 @@ function ScreensTab({ draft, media, upload, update }: {
 function ThemeTab({ draft, sel, media, upload, setTheme }: {
   draft: QuizInput; sel: number; media: MediaInfo[]; upload: Upload; setTheme: (t: Theme) => void;
 }) {
+  const t = useT();
+  const e = t.editor;
   const [reveal, setReveal] = useState(false);
   const [undo, setUndo] = useState<{ theme: Theme; name: string } | null>(null);
   const [peek, setPeek] = useState(false);
@@ -1184,21 +1193,21 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
   const q = draft.questions[sel];
   const theme = draft.theme;
   const urlOf = (mediaId: string | null) => media.find((m) => m.id === mediaId)?.url ?? null;
-  const text = q?.text || "Which of these is correct?";
+  const text = q?.text || e.sampleQuestion;
   const options = q
-    ? q.options.map((o, i) => ({ ...o, text: o.text || (o.mediaId ? "" : `Answer ${OPTION_LETTERS[i]}`), mediaUrl: urlOf(o.mediaId) }))
-    : [0, 1, 2, 3].map((i) => ({ text: `Answer ${OPTION_LETTERS[i]}`, isCorrect: i === 0, mediaUrl: null }));
+    ? q.options.map((o, i) => ({ ...o, text: o.text || (o.mediaId ? "" : e.sampleAnswer(OPTION_LETTERS[i])), mediaUrl: urlOf(o.mediaId) }))
+    : [0, 1, 2, 3].map((i) => ({ text: e.sampleAnswer(OPTION_LETTERS[i]), isCorrect: i === 0, mediaUrl: null }));
 
   return (
     <div className="editor-body no-rail">
       <main className="editor-center">
         <div className="stage-toolbar">
-          <div className="segmented" role="group" aria-label="Show">
-            <button aria-pressed={!reveal} className={!reveal ? "active" : ""} onClick={() => setReveal(false)}>Question</button>
-            <button aria-pressed={reveal} className={reveal ? "active" : ""} onClick={() => setReveal(true)}>Answer reveal</button>
+          <div className="segmented" role="group" aria-label={e.show}>
+            <button aria-pressed={!reveal} className={!reveal ? "active" : ""} onClick={() => setReveal(false)}>{e.question}</button>
+            <button aria-pressed={reveal} className={reveal ? "active" : ""} onClick={() => setReveal(true)}>{e.answerReveal}</button>
           </div>
-          {narrow && <button onClick={() => setPeek(true)}>🔍 Projector view</button>}
-          <span className="muted">The quiz's look{q?.theme ? " (question " + (sel + 1) + " has its own changes, not shown here)" : ""}</span>
+          {narrow && <button onClick={() => setPeek(true)}><span aria-hidden="true">🔍 </span>{e.projectorView}</button>}
+          <span className="muted">{e.quizLook(q?.theme ? sel + 1 : null)}</span>
         </div>
         {[false, true].map((exact) => {
           if (exact && !peek) return null;
@@ -1210,7 +1219,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
                 secondsLeft={reveal ? null : 20}
                 totalSeconds={30}
                 reveal={reveal ? { counts: options.map((_, i) => [7, 2, 1, 0, 3, 1][i]) } : null}
-                sideInfo={reveal ? null : <div className="side-pill"><strong>3 / 8</strong> answered</div>}
+                sideInfo={reveal ? null : <div className="side-pill"><strong>3 / 8</strong> {t.host.answered}</div>}
               />
             </StageFrame>
           );
@@ -1218,16 +1227,17 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
         })}
       </main>
 
-      <Inspector label="Theme" buttonLabel="🎨 Theme settings">
-        <div className="inspector-head"><h2>Theme</h2></div>
-        <Section title="Start from a preset" hint="Replaces colors, font, background effects, counter and highlight. Your lobby greeting and celebration stay.">
+      <Inspector label={e.tabs.theme} buttonLabel={e.themeSettings}>
+        <div className="inspector-head"><h2>{e.tabs.theme}</h2></div>
+        <ContrastWarnings theme={theme} />
+        <Section title={e.presetTitle} hint={e.presetHint}>
           <div className="preset-grid">
             {THEME_PRESETS.map((p) => (
               <button
                 key={p.name}
                 className="preset"
                 onClick={() => {
-                  setUndo({ theme, name: p.name });
+                  setUndo({ theme, name: e.presets[p.name] });
                   setTheme(applyPreset(theme, p));
                 }}
               >
@@ -1237,20 +1247,20 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
                     {p.theme.optionColors.slice(0, 4).map((c) => <span key={c} style={{ background: c }} />)}
                   </span>
                 </span>
-                <span>{p.name}</span>
+                <span>{e.presets[p.name]}</span>
               </button>
             ))}
           </div>
           {undo && (
             <div className="row undo-row" role="status">
-              <span className="muted">Applied “{undo.name}”.</span>
-              <button onClick={() => { setTheme(undo.theme); setUndo(null); }}>Undo</button>
+              <span className="muted">{e.applied(undo.name)}</span>
+              <button onClick={() => { setTheme(undo.theme); setUndo(null); }}>{e.undo}</button>
             </div>
           )}
         </Section>
-        <Section title="Customize">
-          <ThemeFields theme={theme} media={media} onUpload={upload} onChange={(t) => setTheme(t as Theme)} />
-          <div><button onClick={() => { setUndo({ theme, name: "Default" }); setTheme({ ...DEFAULT_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null }); }}>Reset to the default theme</button></div>
+        <Section title={e.customize}>
+          <ThemeFields theme={theme} media={media} onUpload={upload} onChange={(th) => setTheme(th as Theme)} />
+          <div><button onClick={() => { setUndo({ theme, name: e.defaultName }); setTheme({ ...DEFAULT_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null }); }}>{e.resetTheme}</button></div>
         </Section>
       </Inspector>
     </div>
@@ -1261,14 +1271,15 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
 
 /** Where a public quiz stands with the admin's review. */
 function ReviewNotice({ review, dirty }: { review: QuizReview | null; dirty: boolean }) {
+  const e = useT().editor;
   const status = review?.status ?? "pending";
   return (
     <p className={`review-notice ${status}`} role="status">
-      {status === "approved" && (dirty ? "✅ Listed publicly. Saving changes sends it back for review until it's approved again." : "✅ Approved and listed publicly.")}
-      {status === "pending" && (dirty ? "⏳ Once saved, it waits for approval before it's listed publicly." : "⏳ Waiting for approval before it's listed publicly. You can still host it yourself.")}
+      {status === "approved" && (dirty ? e.reviewApprovedDirty : e.reviewApproved)}
+      {status === "pending" && (dirty ? e.reviewPendingDirty : e.reviewPending)}
       {status === "rejected" && (
         <>
-          ❌ Not approved for the public list{review?.note ? <>: <em>{review.note}</em></> : "."} Change the quiz and save to send it for review again.
+          {e.reviewRejected}{review?.note ? <>: <em dir="auto">{review.note}</em></> : "."} {e.reviewRejectedAfter}
         </>
       )}
     </p>
@@ -1294,103 +1305,93 @@ function SettingsTab(props: {
   dirty: boolean;
 }) {
   const { draft, update, media, role, local } = props;
+  const t = useT();
+  const e = t.editor;
   const canPublish = !local && role !== "editor";
   return (
     <div className="editor-settings">
       <div className="card row spread show-narrow">
-        <span className="muted">{props.dirty ? "Save your changes before hosting." : "Open a room and start a game."}</span>
-        <button className="primary" onClick={props.onHost} disabled={props.dirty}>Host this quiz</button>
+        <span className="muted">{props.dirty ? e.saveBeforeHosting : e.openRoom}</span>
+        <button className="primary" onClick={props.onHost} disabled={props.dirty}>{e.hostThis}</button>
       </div>
       <div className="card stack">
-        <h2>Quiz details</h2>
+        <h2>{e.details}</h2>
         <label className="field">
-          Title
-          <input value={draft.title} maxLength={200} onChange={(e) => update({ title: e.target.value })} />
+          {e.title}
+          <input value={draft.title} maxLength={200} dir="auto" onChange={(ev) => update({ title: ev.target.value })} />
         </label>
         <label className="field">
-          Description
-          <textarea rows={2} value={draft.description} maxLength={2000} onChange={(e) => update({ description: e.target.value })} />
+          {e.description}
+          <textarea rows={2} value={draft.description} maxLength={2000} dir="auto" onChange={(ev) => update({ description: ev.target.value })} />
         </label>
         <label className="check">
-          <input type="checkbox" checked={draft.isPublic} disabled={!canPublish} onChange={(e) => update({ isPublic: e.target.checked })} />
+          <input type="checkbox" checked={draft.isPublic} disabled={!canPublish} onChange={(ev) => update({ isPublic: ev.target.checked })} />
           <span>
-            <strong>Public</strong>{" "}
-            <span className="muted">
-              {local
-                ? "— only quizzes kept in an account can be public."
-                : role === "editor"
-                  ? "— listed for every hoster. Only the quiz's owner can change this."
-                  : "— listed for every hoster once approved. Private quizzes can only be hosted by you, or with the host link below if you share it."}
-            </span>
+            <strong>{e.public}</strong>{" "}
+            <span className="muted">— {local ? e.publicLocal : role === "editor" ? e.publicEditor : e.publicOwner}</span>
           </span>
         </label>
         {draft.isPublic && !local && <ReviewNotice review={props.review} dirty={props.dirty} />}
       </div>
 
       <div className="card stack">
-        <h2>Game rules</h2>
+        <h2>{e.gameRules}</h2>
         <label className="field narrow-field">
-          Game mode
-          <select value={draft.mode} onChange={(e) => update({ mode: e.target.value as QuizInput["mode"] })}>
-            <option value="classic">Classic — everyone plays every question</option>
-            <option value="battle_royale">Battle Royale — players get eliminated along the way</option>
+          {e.gameMode}
+          <select value={draft.mode} onChange={(ev) => update({ mode: ev.target.value as QuizInput["mode"] })}>
+            <option value="classic">{e.modeClassic}</option>
+            <option value="battle_royale">{e.modeRoyale}</option>
           </select>
         </label>
         {draft.mode === "battle_royale" && <RoyaleSettings draft={draft} update={update} />}
         <label className="check">
-          <input type="checkbox" checked={draft.shuffleQuestions} onChange={(e) => update({ shuffleQuestions: e.target.checked })} />
+          <input type="checkbox" checked={draft.shuffleQuestions} onChange={(ev) => update({ shuffleQuestions: ev.target.checked })} />
           <span>
-            <strong>Shuffle questions</strong>{" "}
+            <strong>{e.shuffleQuestions}</strong>{" "}
             <span className="muted">
-              — a new order each game.
-              {draft.segments.length > 0 ? " Questions are mixed only within their segment; questions outside segments keep their place." : ""}
+              — {e.newOrder}
+              {draft.segments.length > 0 ? ` ${e.shuffleWithinSegments}` : ""}
             </span>
           </span>
         </label>
         <label className="check">
-          <input type="checkbox" checked={draft.shuffleSegments} disabled={draft.segments.length < 2} onChange={(e) => update({ shuffleSegments: e.target.checked })} />
+          <input type="checkbox" checked={draft.shuffleSegments} disabled={draft.segments.length < 2} onChange={(ev) => update({ shuffleSegments: ev.target.checked })} />
           <span>
-            <strong>Shuffle segment order</strong>{" "}
-            <span className="muted">
-              {draft.segments.length < 2
-                ? "— needs two or more segments (add them on the Questions tab)."
-                : "— the segments play in a new order each game; questions outside segments keep their place."}
-            </span>
+            <strong>{e.shuffleSegments}</strong>{" "}
+            <span className="muted">— {draft.segments.length < 2 ? e.shuffleSegmentsNeed : e.shuffleSegmentsOn}</span>
           </span>
         </label>
         <label className="field narrow-field">
-          Default transition
-          <select value={draft.transition} onChange={(e) => update({ transition: e.target.value as Transition })}>
-            {TRANSITIONS.map((t) => <option key={t} value={t}>{TRANSITION_LABELS[t]}</option>)}
+          {e.defaultTransition}
+          <select value={draft.transition} onChange={(ev) => update({ transition: ev.target.value as Transition })}>
+            {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
           </select>
         </label>
       </div>
 
       <div className="card stack">
-        <h2>Music per screen</h2>
-        <p className="muted flush">
-          A screen without its own track plays the default track. Segments and questions can override it.
-        </p>
+        <h2>{e.musicPerScreen}</h2>
+        <p className="muted flush">{e.musicPerScreenHint}</p>
         <MusicSlots
           screens={["default", "lobby", ...(draft.segments.length ? ["intro" as const] : []), "question", "reveal", "leaderboard", ...(draft.mode === "battle_royale" ? ["elimination" as const] : []), "final"]}
           value={draft.music}
           media={media}
-          emptyLabel={(k) => (k === "default" ? "No music" : "Default track")}
+          emptyLabel={(k) => (k === "default" ? e.noMusic : e.defaultTrack)}
           onChange={(music) => update({ music })}
         />
       </div>
 
       {props.removals.length > 0 && (
         <div className="card stack removal-notice" role="note">
-          <h2>Files removed by AudQuiz</h2>
+          <h2>{e.removedTitle}</h2>
           <ul>
             {props.removals.map((r, i) => (
               <li key={i}>
-                <strong>{r.originalName}</strong> ({new Date(r.createdAt).toLocaleDateString()}): {r.reason}
+                <bdi><strong>{r.originalName}</strong></bdi> ({new Date(r.createdAt).toLocaleDateString(langNow())}): <bdi>{r.reason}</bdi>
               </li>
             ))}
           </ul>
-          <p className="muted flush">See the <Link to="/copyright">Copyright policy</Link> if you think this was a mistake.</p>
+          <p className="muted flush">{e.removedSee} <Link to="/copyright">{t.rights.copyrightPolicy}</Link> {e.removedMistake}</p>
         </div>
       )}
       <MediaManager media={media} onMedia={props.onMedia} upload={props.backend.upload} deleteMedia={props.backend.deleteMedia} />
@@ -1398,23 +1399,23 @@ function SettingsTab(props: {
       {local && <DeviceOnlyCard quizId={props.quizId} dirty={props.dirty} />}
       {role === "owner" && !local && (
         <div className="card row spread">
-          <span><strong>Reports</strong> <span className="muted">— results of finished games played with this quiz (no player names, kept 90 days).</span></span>
-          <Link className="btn" to={`/reports?quiz=${props.quizId}`}>Open reports</Link>
+          <span><strong>{t.account.reports}</strong> <span className="muted">— {e.reportsHint(REPORT_RETENTION_DAYS)}</span></span>
+          <Link className="btn" to={`/reports?quiz=${props.quizId}`}>{e.openReports}</Link>
         </div>
       )}
       {role === "owner" && !local && props.sharing && <SharingCard quizId={props.quizId} sharing={props.sharing} onSharing={props.onSharing} />}
       {role === "legacy" && props.sharing && <LegacyCard quizId={props.quizId} editKey={props.editKey} sharing={props.sharing} dirty={props.dirty} />}
       {role === "editor" && (
         <div className="card stack">
-          <h2>Shared with you</h2>
-          <p className="muted flush">You opened this quiz with its owner's edit link: you can change it and host it. Only the owner can delete it, make it public or change its links.</p>
+          <h2>{e.sharedWithYou}</h2>
+          <p className="muted flush">{e.sharedWithYouHint}</p>
         </div>
       )}
 
       {role !== "editor" && (
         <div className="card row spread">
-          <span className="muted">Delete this quiz and all of its {local ? "files" : "uploaded files"}.</span>
-          <button className="danger" onClick={props.onDelete}>Delete quiz</button>
+          <span className="muted">{local ? e.deleteAllLocal : e.deleteAll}</span>
+          <button className="danger" onClick={props.onDelete}>{e.deleteQuiz}</button>
         </div>
       )}
     </div>
@@ -1423,6 +1424,7 @@ function SettingsTab(props: {
 
 /** The owner's shared links: each off until turned on, and can be replaced by a new one. */
 function SharingCard({ quizId, sharing, onSharing }: { quizId: string; sharing: QuizSharing; onSharing: (s: QuizSharing) => void }) {
+  const e = useT().editor;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const change = async (patch: Parameters<typeof api.setSharing>[1], ask?: string) => {
@@ -1431,47 +1433,49 @@ function SharingCard({ quizId, sharing, onSharing }: { quizId: string; sharing: 
     setError("");
     try {
       onSharing(await api.setSharing(quizId, patch));
-    } catch (e: any) {
-      setError(e.message);
+    } catch (err: any) {
+      setError(err.message);
     } finally {
       setBusy(false);
     }
   };
   return (
     <div className="card stack">
-      <h2>Sharing</h2>
-      <p className="muted flush">You can always edit and host this quiz while signed in. To let others in, turn on a link and send it to them.</p>
+      <h2>{e.sharing}</h2>
+      <p className="muted flush">{e.sharingHint}</p>
       <label className="check">
-        <input type="checkbox" checked={sharing.editLinkOn} disabled={busy} onChange={(e) => change({ editLinkOn: e.target.checked })} />
+        <input type="checkbox" checked={sharing.editLinkOn} disabled={busy} onChange={(ev) => change({ editLinkOn: ev.target.checked })} />
         <span>
-          <strong>Edit link</strong> <span className="muted">— anyone with it can change and host this quiz, but not delete it, make it public or change these links.</span>
+          <strong>{e.editLink}</strong> <span className="muted">— {e.editLinkHint}</span>
         </span>
       </label>
       {sharing.editLinkOn && (
         <div className="row" style={{ alignItems: "flex-end" }}>
-          <div style={{ flex: 1 }}><CopyLink label="Edit link" value={editLink(quizId, sharing.editKey)} /></div>
-          <button disabled={busy} onClick={() => change({ resetEditKey: true }, "Make a new edit link? The current one stops working.")}>New link</button>
+          <div style={{ flex: 1 }}><CopyLink label={e.editLink} value={editLink(quizId, sharing.editKey)} /></div>
+          <button disabled={busy} onClick={() => change({ resetEditKey: true }, e.newEditLinkConfirm)}>{e.newLink}</button>
         </div>
       )}
       <label className="check">
-        <input type="checkbox" checked={sharing.hostLinkOn} disabled={busy} onChange={(e) => change({ hostLinkOn: e.target.checked })} />
+        <input type="checkbox" checked={sharing.hostLinkOn} disabled={busy} onChange={(ev) => change({ hostLinkOn: ev.target.checked })} />
         <span>
-          <strong>Host link</strong> <span className="muted">— anyone with it can host this quiz (it's needed only while the quiz is private).</span>
+          <strong>{e.hostLink}</strong> <span className="muted">— {e.hostLinkHint}</span>
         </span>
       </label>
       {sharing.hostLinkOn && (
         <div className="row" style={{ alignItems: "flex-end" }}>
-          <div style={{ flex: 1 }}><CopyLink label="Host link" value={hostLink(quizId, sharing.hostKey)} /></div>
-          <button disabled={busy} onClick={() => change({ resetHostKey: true }, "Make a new host link? The current one stops working.")}>New link</button>
+          <div style={{ flex: 1 }}><CopyLink label={e.hostLink} value={hostLink(quizId, sharing.hostKey)} /></div>
+          <button disabled={busy} onClick={() => change({ resetHostKey: true }, e.newHostLinkConfirm)}>{e.newLink}</button>
         </div>
       )}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
 
 /** A quiz kept only in this browser: say so, and offer to move it into the account. */
 function DeviceOnlyCard({ quizId, dirty }: { quizId: string; dirty: boolean }) {
+  const t = useT();
+  const e = t.editor;
   const me = useMe();
   const navigate = useNavigate();
   const [busy, setBusy] = useState("");
@@ -1484,40 +1488,39 @@ function DeviceOnlyCard({ quizId, dirty }: { quizId: string; dirty: boolean }) {
       const newId = await saveLocalToAccount(quizId, setBusy);
       await refreshMe();
       navigate(`/edit/${newId}`, { replace: true });
-    } catch (e: any) {
-      setError(e.message);
+    } catch (err: any) {
+      setError(err.message);
     } finally {
       setBusy("");
     }
   }
   return (
     <div className="card stack">
-      <h2>On this device only</h2>
-      <p className="muted flush">
-        This quiz and its files are kept in this browser and nowhere else. Hosting it sends its questions to the server for that game only.
-        Clearing this browser's site data deletes it.
-      </p>
+      <h2>{t.hostSelect.device}</h2>
+      <p className="muted flush">{e.deviceOnlyHint}</p>
       {!me ? null : !user ? (
         <div className="row spread">
-          <span className="muted">Sign in to keep it in your account, open it anywhere and share it.</span>
-          <a className="btn" href={signInUrl()}>Sign in with GitHub</a>
+          <span className="muted">{e.deviceSignIn}</span>
+          <a className="btn" href={signInUrl()}>{t.create.signInGithub}</a>
           <SignInTerms />
         </div>
       ) : atCap ? (
-        <p className="muted flush">Your account already keeps {user.quizLimit} quizzes, the most it can. Delete one there to move this one in.</p>
+        <p className="muted flush">{e.deviceAtCap(user.quizLimit ?? 0)}</p>
       ) : (
         <div className="row spread">
-          <span className="muted">{dirty ? "Save your changes first." : "Moves it (with its files) into your account and removes it from this device."}</span>
-          <button className="primary" disabled={dirty || !!busy} onClick={move}>{busy || "Save to my account"}</button>
+          <span className="muted">{dirty ? e.saveFirstLong : e.moveHint}</span>
+          <button className="primary" disabled={dirty || !!busy} onClick={move}>{busy || t.create.saveToAccount}</button>
         </div>
       )}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
 
 /** A quiz made before accounts, opened with its edit link: its old links still work until someone claims it. */
 function LegacyCard({ quizId, editKey, sharing, dirty }: { quizId: string; editKey: string; sharing: QuizSharing; dirty: boolean }) {
+  const t = useT();
+  const e = t.editor;
   const me = useMe();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -1532,41 +1535,40 @@ function LegacyCard({ quizId, editKey, sharing, dirty }: { quizId: string; editK
       await refreshMe();
       navigate(`/edit/${quizId}`, { replace: true });
       window.location.reload();
-    } catch (e: any) {
-      setError(e.message);
+    } catch (err: any) {
+      setError(err.message);
       setBusy(false);
     }
   }
   return (
     <div className="card stack">
-      <h2>Links</h2>
-      <p className="muted flush">
-        This quiz was made before accounts. Until it's added to an account, anyone with the edit link can change or delete it, and anyone
-        with the host link can host it. Adding it to your account turns both links off (you can turn them back on).
-      </p>
-      <CopyLink label="Edit link" value={editLink(quizId, editKey)} />
-      <CopyLink label="Host link" value={hostLink(quizId, sharing.hostKey)} />
+      <h2>{e.links}</h2>
+      <p className="muted flush">{e.legacyHint}</p>
+      <CopyLink label={e.editLink} value={editLink(quizId, editKey)} />
+      <CopyLink label={e.hostLink} value={hostLink(quizId, sharing.hostKey)} />
       {me && (
         user ? (
           <div className="row spread">
-            <span className="muted">{dirty ? "Save your changes first." : "Keep it in your account."}</span>
-            <button className="primary" disabled={busy || dirty} onClick={claim}>Add to my account</button>
+            <span className="muted">{dirty ? e.saveFirstLong : e.keepInAccount}</span>
+            <button className="primary" disabled={busy || dirty} onClick={claim}>{t.create.addToAccount}</button>
           </div>
         ) : (
           <div className="row spread">
-            <span className="muted">Sign in to keep it in your account.</span>
-            <a className="btn" href={signInUrl(`/edit/${quizId}#key=${encodeURIComponent(editKey)}`)}>Sign in with GitHub</a>
+            <span className="muted">{e.signInToKeep}</span>
+            <a className="btn" href={signInUrl(`/edit/${quizId}#key=${encodeURIComponent(editKey)}`)}>{t.create.signInGithub}</a>
             <SignInTerms />
           </div>
         )
       )}
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
 
 /** Battle Royale: where eliminations come from (segments, or automatic ones spread over the game). */
 function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Partial<QuizInput>) => void }) {
+  const t = useT();
+  const e = t.editor;
   const fromSegments = draft.segments.filter((sg) => sg.eliminationAfter && sg.count > 0);
   const auto = draft.royaleAuto;
   const setAuto = (patch: Partial<RoyaleAuto>) => {
@@ -1579,55 +1581,52 @@ function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Parti
   if (fromSegments.length > 0) {
     return (
       <p className="muted flush">
-        Eliminations come from your segments: {fromSegments.map((sg) => `after "${sg.name}" (${describeRule(sg.eliminationAfter!).toLowerCase()})`).join(", ")}.
-        The game ends early when one player is left.
+        {e.fromSegments(fromSegments.map((sg) => e.afterSegment(sg.name, ruleText(t, sg.eliminationAfter!))).join(", "))} {e.endsEarly}
       </p>
     );
   }
   return (
     <div className="stack royale-auto">
       <p className="muted flush">
-        Set an elimination on a segment (Questions tab, click the segment), or let the game spread them evenly over the questions:
+        {e.royaleIntro}
       </p>
       <label className="check">
         <input
           type="checkbox"
           checked={!!auto}
-          onChange={(e) => update({ royaleAuto: e.target.checked ? { count: 2, mode: "rules", rules: [{ type: "percent", value: 25 }, { type: "percent", value: 25 }], finalists: 5 } : null })}
+          onChange={(ev) => update({ royaleAuto: ev.target.checked ? { count: 2, mode: "rules", rules: [{ type: "percent", value: 25 }, { type: "percent", value: 25 }], finalists: 5 } : null })}
         />
-        <span><strong>Automatic eliminations</strong></span>
+        <span><strong>{e.autoElims}</strong></span>
       </label>
       {auto && (
         <>
           <label className="field narrow-field">
-            Number of eliminations
+            {e.elimCount}
             <input
               type="number"
               min={ROYALE_AUTO_LIMITS.count.min}
               max={ROYALE_AUTO_LIMITS.count.max}
               value={auto.count}
-              onChange={(e) => setAuto({ count: Math.max(ROYALE_AUTO_LIMITS.count.min, Math.min(ROYALE_AUTO_LIMITS.count.max, Math.round(Number(e.target.value)) || 1)) })}
+              onChange={(ev) => setAuto({ count: Math.max(ROYALE_AUTO_LIMITS.count.min, Math.min(ROYALE_AUTO_LIMITS.count.max, Math.round(Number(ev.target.value)) || 1)) })}
             />
           </label>
           <p className="muted flush">
-            {points.length === 0
-              ? "Add more questions: there must be questions between eliminations."
-              : `With ${draft.questions.length} questions: after question${points.length === 1 ? "" : "s"} ${points.map((p) => p + 1).join(", ")}.`}
-            {points.length > 0 && points.length < auto.count && ` Only ${points.length} fit.`}
+            {points.length === 0 ? e.addMoreQuestions : e.elimPoints(draft.questions.length, points.map((p) => p + 1))}
+            {points.length > 0 && points.length < auto.count && ` ${e.onlyFit(points.length)}`}
           </p>
           <label className="check">
-            <input type="radio" checked={auto.mode === "rules"} onChange={() => setAuto({ mode: "rules" })} />
-            <span><strong>Set a rule for each elimination</strong></span>
+            <input type="radio" name="royale-mode" checked={auto.mode === "rules"} onChange={() => setAuto({ mode: "rules" })} />
+            <span><strong>{e.ruleEach}</strong></span>
           </label>
           <label className="check">
-            <input type="radio" checked={auto.mode === "finalists"} onChange={() => setAuto({ mode: "finalists" })} />
-            <span><strong>Aim for a number of finalists</strong> <span className="muted">— the game works out how many to cut each time (always at least one)</span></span>
+            <input type="radio" name="royale-mode" checked={auto.mode === "finalists"} onChange={() => setAuto({ mode: "finalists" })} />
+            <span><strong>{e.aimFinalists}</strong> <span className="muted">— {e.aimFinalistsHint}</span></span>
           </label>
           {auto.mode === "rules" ? (
             auto.rules.slice(0, auto.count).map((r, i) => (
               <EliminationField
                 key={i}
-                label={`Elimination ${i + 1}`}
+                label={e.elimN(i + 1)}
                 noneLabel={null}
                 rule={r}
                 onChange={(rule) => rule && setAuto({ rules: auto.rules.map((x, n) => (n === i ? rule : x)) })}
@@ -1635,19 +1634,19 @@ function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Parti
             ))
           ) : (
             <label className="field narrow-field">
-              Players left for the last part
+              {e.finalists}
               <input
                 type="number"
                 min={ROYALE_AUTO_LIMITS.finalists.min}
                 max={ROYALE_AUTO_LIMITS.finalists.max}
                 value={auto.finalists}
-                onChange={(e) => setAuto({ finalists: Math.max(1, Math.min(ROYALE_AUTO_LIMITS.finalists.max, Math.round(Number(e.target.value)) || 1)) })}
+                onChange={(ev) => setAuto({ finalists: Math.max(1, Math.min(ROYALE_AUTO_LIMITS.finalists.max, Math.round(Number(ev.target.value)) || 1)) })}
               />
             </label>
           )}
         </>
       )}
-      <p className="muted flush">The game ends early when one player is left.</p>
+      <p className="muted flush">{e.endsEarly}</p>
     </div>
   );
 }

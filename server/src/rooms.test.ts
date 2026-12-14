@@ -33,11 +33,13 @@ assert.ok(room.nameTaken(" alice "), "names are unique case-insensitively");
 room.next(); // lobby -> Q1
 assert.equal(room.phase, "question");
 assert.equal(room.hostState().question!.options.some((o) => o.isCorrect), false, "host must not show the answer during the question");
+assert.ok(room.playerState(alice).text!.question.length > 0, "phones can show the question's words");
+assert.equal(room.playerState(alice).text!.correct, null, "phones must not learn the answer during the question");
 await new Promise((r) => setTimeout(r, 30)); // ensure late joiner is strictly after question start
 const carol = room.addPlayer("Carol", "s3"); // late join
-assert.match(room.answer(carol, 1)!, /joined during/);
+assert.match(room.answer(carol, 1)!.error, /joined during/);
 assert.equal(room.answer(alice, 1), null);
-assert.equal(room.answer(alice, 0), "Already answered");
+assert.equal(room.answer(alice, 0)?.error, "Already answered");
 assert.equal(room.phase, "question");
 assert.equal(room.answer(bob, 0), null); // everyone eligible answered -> reveal
 assert.equal(room.phase, "reveal");
@@ -46,6 +48,7 @@ assert.ok(alice.score > 900, `fast correct answer near 1000, got ${alice.score}`
 assert.equal(bob.score, 0);
 assert.deepEqual(room.hostState().answerCounts, [1, 1]);
 assert.equal(room.playerState(alice).result!.correct, true);
+assert.deepEqual(room.playerState(alice).text!.correct, [1], "the right answer reaches phones at the reveal");
 assert.equal(room.playerState(carol).result, null, "late joiner has no result for Q1");
 
 room.next(); // reveal -> leaderboard
@@ -72,7 +75,7 @@ const room2 = reg.create(quiz);
 const dave = room2.addPlayer("Dave", "s9");
 room2.next();
 (room2 as any).endsAt = Date.now() - 1000; // simulate time past the grace period
-assert.equal(room2.answer(dave, 1), "Time is up");
+assert.equal(room2.answer(dave, 1)?.error, "Time is up");
 room2.close();
 room.close();
 
@@ -139,10 +142,10 @@ assert.equal(br.hostState().royale!.aliveCount, 3);
 br.next(); // Q g2
 assert.equal(br.phase, "question");
 assert.equal(br.playerState(z).canAnswer, false);
-assert.equal(br.answer(z, 0), "You have been eliminated");
+assert.equal(br.answer(z, 0)?.error, "You have been eliminated");
 await new Promise((r) => setTimeout(r, 30));
 const late = br.addPlayer("Late", "b9"); // joins mid-question, alive, plays from next
-assert.equal(br.answer(late, 0), "You joined during this question; you can answer from the next one");
+assert.equal(br.answer(late, 0)?.error, "You joined during this question; you can answer from the next one");
 br.answer(w, 0); br.answer(x, 1); br.answer(y, 1); // W, X, Y answered (Late not eligible, Z out) -> reveal
 assert.equal(br.phase, "reveal");
 assert.equal(br.playerState(z).result, null, "eliminated player gets no result");
@@ -208,7 +211,7 @@ mr.close();
 {
   const tr = reg.create(quiz);
   const ps = ["P1", "P2", "P3", "P4", "P5"].map((n, i) => tr.addPlayer(n, `t${i}`));
-  assert.match(tr.setupTeams({ by: "count", value: 1, assignment: "shuffle", nameStyle: "colors", hidden: false })!, /between/);
+  assert.match(tr.setupTeams({ by: "count", value: 1, assignment: "shuffle", nameStyle: "colors", hidden: false })!.error, /between/);
   assert.equal(tr.setupTeams({ by: "count", value: 2, assignment: "shuffle", nameStyle: "colors", hidden: false }), null);
   assert.deepEqual(tr.teams.map((t) => t.name), ["Red", "Blue"]);
   assert.deepEqual(tr.teams.map((t) => tr.teamMembers(t.id).length).sort(), [2, 3], "shuffle splits evenly");
@@ -222,9 +225,9 @@ mr.close();
   assert.equal(tr.playerState(ps[0]).teamChoice!.length, 2);
   const [t1, t2] = tr.teams;
   for (const p of ps.slice(0, 3)) assert.equal(tr.chooseTeam(p, t1.id), null);
-  assert.equal(tr.chooseTeam(ps[3], t1.id), "That team is full");
+  assert.equal(tr.chooseTeam(ps[3], t1.id)?.error, "That team is full");
   assert.equal(tr.playerState(ps[3]).teamChoice!.find((t) => t.id === t1.id)!.full, true);
-  assert.equal(tr.chooseTeam(ps[0], t2.id), "You already have a team");
+  assert.equal(tr.chooseTeam(ps[0], t2.id)?.error, "You already have a team");
   assert.equal(tr.playerState(ps[0]).teamChoice, null);
   assert.equal(tr.chooseTeam(ps[3], t2.id), null);
   const x = tr.addPlayer("X", "t-x"); tr.addPlayer("W", "t-w"); const y = tr.addPlayer("Y", "t-y");
@@ -237,7 +240,7 @@ mr.close();
   assert.equal(tr.moveToTeam(y.id, t1.id), null, "host may go over the size");
   assert.equal(tr.renameTeam(t1.id, "  The   Owls "), null);
   assert.equal(t1.name, "The Owls");
-  assert.equal(tr.renameTeam(t1.id, "  "), "Please enter a name");
+  assert.equal(tr.renameTeam(t1.id, "  ")?.error, "Please enter a name");
   // ps[4] and Late never picked a team.
   tr.next(); // Start
   assert.ok([...tr.players.values()].every((p) => p.teamId !== null), "everyone has a team once the game starts");
@@ -261,7 +264,7 @@ mr.close();
 {
   const hr = reg.create(quiz);
   const a = hr.addPlayer("A", "h-a"); const b = hr.addPlayer("B", "h-b"); const c = hr.addPlayer("C", "h-c");
-  assert.match(hr.setupTeams({ by: "count", value: 2, assignment: "choose", nameStyle: "colors", hidden: true })!, /Hidden/);
+  assert.match(hr.setupTeams({ by: "count", value: 2, assignment: "choose", nameStyle: "colors", hidden: true })!.error, /Hidden/);
   assert.equal(hr.setupTeams({ by: "count", value: 2, assignment: "manual", nameStyle: "colors", hidden: true }), null);
   assert.equal(hr.moveToTeam(a.id, hr.teams[0].id), null);
   assert.equal(hr.hostState().teams!.secret, true);
@@ -300,7 +303,7 @@ mr.close();
   assert.equal(hs.question!.options[0].mediaUrl, "/media/pic");
   assert.equal(cr.playerState(a).awaitingMedia, true);
   assert.equal(cr.playerState(a).canAnswer, false);
-  assert.equal(cr.answer(a, 1), "Answers open after the clip");
+  assert.equal(cr.answer(a, 1)?.error, "Answers open after the clip");
   const late = cr.addPlayer("L", "c-l"); // joins during the clip: may answer once it opens
   cr.openAnswers(5); // stale index is ignored
   assert.equal(cr.hostState().question!.awaitingMedia, true);
@@ -409,7 +412,7 @@ mr.close();
   r.answer(d, 1); r.answer(e, 1);
   assert.equal(r.playerState(d).result!.streak, 1);
   assert.equal(r.playerState(d).result!.streakBonus, 0, "no bonus for the first correct answer");
-  assert.match(r.setStreaks(false)!, /before the game starts/, "streaks are fixed once the game starts");
+  assert.match(r.setStreaks(false)!.error, /before the game starts/, "streaks are fixed once the game starts");
   toNext(r); // Q2: Dee correct, Eve wrong
   const before = d.score;
   r.answer(d, 1); r.answer(e, 0);
@@ -455,13 +458,13 @@ mr.close();
   const h = m.addPlayer("Hal", "sh");
   const i = m.addPlayer("Ivy", "si");
 
-  assert.match(m.rename(g.id, "hal")!, /already taken/, "rename can't take another player's name");
+  assert.match(m.rename(g.id, "hal")!.error, /already taken/, "rename can't take another player's name");
   assert.equal(m.rename(g.id, "GUS"), null, "changing only the case of your own name is fine");
   assert.equal(m.rename(g.id, "Gary"), null);
   assert.equal(g.name, "Gary");
   assert.deepEqual(sent.filter((x) => x.id === "sg" && x.event === "player:renamed").at(-1)!.payload, { name: "Gary" }, "the phone is told");
   assert.equal(m.playerState(g).name, "Gary");
-  assert.match(m.rename("nobody", "X")!, /not found/);
+  assert.match(m.rename("nobody", "X")!.error, /not found/);
 
   m.next(); // Q1
   m.answer(g, 1); m.answer(h, 1);
@@ -539,7 +542,7 @@ mr.close();
 
   const busy = reg.create(quiz);
   busy.addPlayer("Zed", "z1");
-  assert.match(busy.startSolo("h2")!, /already joined/);
+  assert.match(busy.startSolo("h2")!.error, /already joined/);
   busy.close();
 }
 
@@ -665,7 +668,7 @@ mr.close();
   fr.next(); fr.next(); // leaderboard -> f2
   assert.equal(fr.questionIndex, 1);
   const before = new Map([fa, fb, fc].map((p) => [p.id, { score: p.score, streak: p.streak, t: p.correctTimeMs }]));
-  assert.equal(fr.fixQuestion({ voided: true }), "Answers can only be fixed on the answer screen");
+  assert.equal(fr.fixQuestion({ voided: true })?.error, "Answers can only be fixed on the answer screen");
   fr.answer(fa, 0); fr.answer(fb, 1); fr.answer(fc, 1); // FA right, FB/FC picked the "wrong" one
   assert.equal(fr.phase, "reveal");
   assert.equal(fb.streak, 0);
@@ -706,8 +709,8 @@ mr.close();
   // Giving the original answers back counts as no fix.
   fr.fixQuestion({ correct: [0] });
   assert.equal(fr.hostState().fix!.changed, false);
-  assert.match(fr.fixQuestion({ correct: [] })!, /at least one/);
-  assert.match(fr.fixQuestion({ correct: [5] })!, /at least one/);
+  assert.match(fr.fixQuestion({ correct: [] })!.error, /at least one/);
+  assert.match(fr.fixQuestion({ correct: [5] })!.error, /at least one/);
 
   // A voided question skips the leaderboard and the elimination after it, and goes to the next question.
   fr.fixQuestion({ voided: true });
@@ -731,7 +734,7 @@ mr.close();
   assert.equal(jr.jumpTo({ question: 4 }), null);
   assert.equal(jr.phase, "question");
   assert.equal(jr.questionIndex, 4);
-  assert.equal(jr.jumpTo({ question: 0 }), "You can jump between questions only");
+  assert.equal(jr.jumpTo({ question: 0 })?.error, "You can jump between questions only");
   play(0, 1);
   assert.equal(jr.hostState().lastQuestion, false);
   jr.next(); jr.next(); // leaderboard -> j5
@@ -761,7 +764,7 @@ mr.close();
   jr.next();
   assert.equal(jr.questionIndex, 2);
   play(0, 0);
-  assert.equal(jr.jumpTo({ segment: 0 }), "Every question of this segment has been played");
+  assert.equal(jr.jumpTo({ segment: 0 })?.error, "Every question of this segment has been played");
   assert.equal(jr.hostState().jump!.segments[1].unplayed, 1);
   assert.equal(jr.hostState().jump!.questions[3].played, false);
   // Final results now, with j3 never played.

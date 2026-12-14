@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useT } from "../i18n";
 import { OPTION_LETTERS, OPTION_SHAPES, mediaSrc } from "../lib";
 
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -104,6 +105,7 @@ function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { v
 export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked }: Props) {
   // The number is rounded up, so the time really left is between N-1 and N: the bar
   // slides toward N-1 over each second, which keeps it moving smoothly.
+  const t = useT().stage;
   const fraction =
     secondsLeft !== null && totalSeconds ? Math.min(1, Math.max(0, (secondsLeft - 1) / totalSeconds)) : null;
   return (
@@ -115,12 +117,13 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
             className="question-text stage-input"
             value={text}
             maxLength={500}
-            placeholder="Type your question"
-            aria-label="Question"
+            placeholder={t.typeQuestion}
+            aria-label={t.question}
+            dir="auto"
             onChange={(e) => edit.onText(e.target.value.replace(/\n/g, " "))}
           />
         ) : (
-          <div className="question-text"><TypedText text={text} instant={!!reveal} /></div>
+          <div className="question-text" dir="auto"><TypedText text={text} instant={!!reveal} /></div>
         )}
         {sideInfo && <div className="question-side">{sideInfo}</div>}
         {fraction !== null && (
@@ -139,7 +142,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
               key={i}
               {...(onPick ? { type: "button" as const, onClick: () => onPick(i) } : {})}
               className={`answer ${cls} ${onPick ? "pickable" : ""} ${picked === i ? "picked" : ""}`}
-              style={{ background: `var(--aq-option-${i + 1})` }}
+              style={{ background: `var(--aq-option-${i + 1})`, color: `var(--aq-option-${i + 1}-text)` }}
             >
               <span className="shape" aria-hidden>{OPTION_SHAPES[i]}</span>
               {edit ? edit.optionPicture(i) : o.mediaUrl && <img className="answer-img" src={mediaSrc(o.mediaUrl)} alt="" />}
@@ -150,18 +153,20 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                     className="stage-input"
                     value={o.text}
                     maxLength={200}
-                    placeholder={o.mediaUrl ? "Text (optional)" : `Answer ${OPTION_LETTERS[i]}`}
-                    aria-label={`Answer ${OPTION_LETTERS[i]}`}
+                    placeholder={o.mediaUrl ? t.textOptional : t.answer(OPTION_LETTERS[i])}
+                    aria-label={t.answer(OPTION_LETTERS[i])}
+                    dir="auto"
                     onChange={(e) => edit.onOptionText(i, e.target.value)}
                   />
                 </span>
               ) : (
                 <span>
-                  <small className="answer-letter">{OPTION_LETTERS[i]}.</small> {o.text}
+                  <small className="answer-letter">{OPTION_LETTERS[i]}.</small> <bdi>{o.text}</bdi>
+                  {reveal && o.isCorrect && <span className="sr-only"> — {t.correct}</span>}
                 </span>
               )}
               {reveal?.counts && <span className="count">{reveal.counts[i] ?? 0}</span>}
-              {picked === i && <span className="count">Your answer</span>}
+              {picked === i && <span className="count">{t.yourAnswer}</span>}
               {edit && (
                 <span className="answer-tools">
                   {edit.optionPictureAdd(i)}
@@ -169,8 +174,8 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                     type="button"
                     className={o.isCorrect ? "on" : ""}
                     aria-pressed={o.isCorrect}
-                    aria-label={`Answer ${OPTION_LETTERS[i]} is correct`}
-                    title={o.isCorrect ? "Correct answer (click to unmark)" : "Mark as correct"}
+                    aria-label={t.isCorrect(OPTION_LETTERS[i])}
+                    title={o.isCorrect ? t.correctUnmark : t.markCorrect}
                     onClick={() => edit.onToggleCorrect(i)}
                   >
                     ✓
@@ -180,15 +185,15 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                       type="button"
                       className={edit.pinned[i] ? "on" : ""}
                       aria-pressed={edit.pinned[i]}
-                      aria-label={`Keep answer ${OPTION_LETTERS[i]} in place`}
-                      title={edit.pinned[i] ? "Kept in place when shuffling (click to release)" : 'Keep in place when shuffling (e.g. "All of the above")'}
+                      aria-label={t.keepInPlace(OPTION_LETTERS[i])}
+                      title={edit.pinned[i] ? t.keptInPlace : t.keepInPlaceHint}
                       onClick={() => edit.onTogglePin!(i)}
                     >
                       📌
                     </button>
                   )}
                   {edit.onRemoveOption && (
-                    <button type="button" title="Remove this answer" aria-label={`Remove answer ${OPTION_LETTERS[i]}`} onClick={() => edit.onRemoveOption!(i)}>
+                    <button type="button" title={t.removeAnswerTitle} aria-label={t.removeAnswer(OPTION_LETTERS[i])} onClick={() => edit.onRemoveOption!(i)}>
                       ✕
                     </button>
                   )}
@@ -199,7 +204,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
         })}
         {edit?.onAddOption && (
           <button type="button" className="answer answer-add" onClick={edit.onAddOption}>
-            ＋ Add answer
+            ＋ {t.addAnswer}
           </button>
         )}
       </div>

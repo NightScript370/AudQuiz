@@ -1,4 +1,4 @@
-// Terms of Service, Privacy Policy and Copyright policy. The operator's name and contact email come
+// Terms of Service, Privacy Policy, Copyright policy and Accessibility statement (English only). The operator's name and contact email come
 // from the server's .env (LEGAL_NAME, CONTACT_EMAIL), so they never sit in the public repository.
 import { Link } from "react-router-dom";
 import { TopBar } from "./Home";
@@ -19,7 +19,7 @@ function LegalPage({ title, children }: { title: string; children: React.ReactNo
   return (
     <div className="page legal">
       <TopBar />
-      <article className="legal-body">
+      <article className="legal-body ltr-page" lang="en" dir="ltr">
         <h1>{title}</h1>
         <p className="muted">Last updated: {UPDATED}</p>
         {children}
@@ -27,6 +27,7 @@ function LegalPage({ title, children }: { title: string; children: React.ReactNo
           <Link to="/terms">Terms of Service</Link>
           <Link to="/privacy">Privacy Policy</Link>
           <Link to="/copyright">Copyright</Link>
+          <Link to="/accessibility">Accessibility</Link>
         </nav>
       </article>
     </div>
@@ -277,6 +278,58 @@ export function Copyright() {
       <p>
         Playing music at a live event can need a licence of its own (for example from a performing rights organisation),
         whatever the tool used to play it. That is the host's responsibility.
+      </p>
+    </LegalPage>
+  );
+}
+
+export function Accessibility() {
+  const { mail } = useLegal();
+  return (
+    <LegalPage title="Accessibility statement">
+      <p>
+        We want everyone to be able to play, host and make quizzes on AudQuiz, including people who use a keyboard, a
+        screen reader, magnification, or who are sensitive to motion. We aim to meet the Web Content Accessibility
+        Guidelines (WCAG) 2.2 at level AA. AudQuiz has not had an independent audit, so this statement describes our own
+        checks and what we know still falls short.
+      </p>
+
+      <h2>What we have done</h2>
+      <ul>
+        <li>Everything can be used with a keyboard, with a visible focus outline. Dialogs keep focus inside them, close with Escape and return focus where it was.</li>
+        <li>Screen readers hear what happens in a game: new questions, time running out, whether an answer was right, the score and the rank.</li>
+        <li>Players can turn on <strong>Show questions on my phone</strong> (the "Aa" button) to read the question and the answers on their own phone instead of the big screen, make the text bigger, and switch to a more readable font (Atkinson Hyperlegible).</li>
+        <li>Answers are told apart by letter and shape as well as by color.</li>
+        <li>Answer text is automatically a lighter or darker shade of the answer's color, with enough contrast to read easily.</li>
+        <li>If your device asks for reduced motion, animations, falling pictures and typing effects are turned off.</li>
+        <li>AudQuiz is available in English, Hebrew (right to left) and French. Quiz text is shown in the direction it was written in.</li>
+        <li>The quiz editor warns when a theme's colors don't contrast enough to read easily.</li>
+      </ul>
+
+      <h2>Known limitations</h2>
+      <ul>
+        <li>
+          <strong>Quiz content is written by its authors.</strong> Pictures in quizzes have no text descriptions yet, and
+          video and sound clips have no captions or transcripts. Players who can't see or hear them may miss what a
+          question is about.
+        </li>
+        <li>
+          <strong>Questions are timed.</strong> The countdown is part of the game, so players can't extend it themselves.
+          A host can give everyone more time by choosing longer time limits in the editor.
+        </li>
+        <li>
+          <strong>Theme colors are chosen by the quiz's author.</strong> The editor warns about hard-to-read colors but
+          doesn't stop the author from using them.
+        </li>
+        <li>The big screen is designed to be seen from across a room; people who rely on a screen reader follow the game on their phone.</li>
+        <li>The legal pages, this statement and the admin pages are in English only.</li>
+      </ul>
+
+      <h2>Tell us about a problem</h2>
+      <p>
+        If something on AudQuiz is hard or impossible for you to use, please write to {mail}. Tell us which page or
+        screen it was, what you were trying to do, and what device, browser and assistive technology you use. We'll try
+        to answer within a week.
       </p>
     </LegalPage>
   );

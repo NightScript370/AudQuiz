@@ -5,6 +5,7 @@ import type { User } from "@prisma/client";
 import { prisma } from "./db";
 import { config } from "./config";
 import type { AccountInfo, MeResponse } from "../../shared/types";
+import { msg } from "../../shared/messages";
 
 const SESSION_COOKIE = "aq_session";
 const STATE_COOKIE = "aq_oauth";
@@ -85,9 +86,6 @@ export async function hasRoomFor(user: User, extra = 1): Promise<boolean> {
   return (await prisma.quiz.count({ where: { ownerId: user.id } })) + extra <= limit;
 }
 
-export function capMessage(user: User) {
-  return `Your account can keep up to ${quizLimitOf(user)} quizzes. Delete one first, or keep this one on this device only.`;
-}
 
 /** Most bytes of uploaded media this account may keep; null = no cap. */
 export function storageLimitOf(user: User): number | null {
@@ -224,7 +222,7 @@ authRouter.get(
 authRouter.get(
   "/dev",
   wrap(async (req, res) => {
-    if (!config.devLogin) return res.status(404).json({ error: "Not found" });
+    if (!config.devLogin) return res.status(404).json(msg("notFound"));
     const login = typeof req.query.login === "string" && /^[\w-]{1,39}$/.test(req.query.login) ? req.query.login : "dev";
     const email = typeof req.query.email === "string" ? req.query.email : "";
     const user = await signIn({ githubId: `dev-${login}`, login, name: login, avatarUrl: "" }, email ? [email] : []);

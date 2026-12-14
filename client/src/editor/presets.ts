@@ -5,18 +5,21 @@ import { DEFAULT_THEME, type Theme } from "../../../shared/types";
  * counter and answer highlight; the lobby greeting and final celebration stay. Presets
  * carry no pictures, so falling pictures are removed (add your own again afterwards).
  */
+export type PresetName = "classic" | "neon" | "chalkboard" | "pastel" | "festival" | "campfire" | "highContrast";
+
 export interface ThemePreset {
-  name: string;
+  /** Key of its translated name (editor.presets). */
+  name: PresetName;
   theme: Omit<Theme, "lobby" | "celebration">;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
-    name: "Classic",
+    name: "classic",
     theme: { ...DEFAULT_THEME, fontMediaId: null, backdrop: null, progress: null, reveal: null },
   },
   {
-    name: "Neon night",
+    name: "neon",
     theme: {
       background: "#05010f", surface: "#1a0b3b", text: "#f5f3ff", accent: "#22d3ee",
       fontFamily: "'Trebuchet MS', sans-serif", fontMediaId: null,
@@ -27,7 +30,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     },
   },
   {
-    name: "Chalkboard",
+    name: "chalkboard",
     theme: {
       background: "#1f3b2d", surface: "#2c4f3d", text: "#f8fafc", accent: "#fde68a",
       fontFamily: "'Courier New', monospace", fontMediaId: null,
@@ -38,7 +41,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     },
   },
   {
-    name: "Sunny pastel",
+    name: "pastel",
     theme: {
       background: "#fef3c7", surface: "#fde68a", text: "#1f2937", accent: "#f97316",
       fontFamily: "'Trebuchet MS', sans-serif", fontMediaId: null,
@@ -49,7 +52,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     },
   },
   {
-    name: "Festival of lights",
+    name: "festival",
     theme: {
       background: "#0b1d4a", surface: "#13306e", text: "#ffffff", accent: "#fbbf24",
       fontFamily: "Georgia, serif", fontMediaId: null,
@@ -60,7 +63,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     },
   },
   {
-    name: "Campfire",
+    name: "campfire",
     theme: {
       background: "#1c0a00", surface: "#3b1606", text: "#fff7ed", accent: "#fb923c",
       fontFamily: "Impact, 'Arial Black', sans-serif", fontMediaId: null,
@@ -71,7 +74,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     },
   },
   {
-    name: "High contrast",
+    name: "highContrast",
     theme: {
       background: "#000000", surface: "#1f1f1f", text: "#ffffff", accent: "#ffff00",
       fontFamily: "system-ui, sans-serif", fontMediaId: null,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { TopBar } from "./Home";
 import Backdrop from "../components/Backdrop";
 import { Celebration, ProgressCounter, useUploadedFont } from "../components/ThemeExtras";
 import QuestionStage from "../components/QuestionStage";
@@ -11,7 +12,10 @@ import { isLocalId, localQuizForHosting, localSummary } from "../localQuizzes";
 import JoinQr from "../components/JoinQr";
 import { ReportView } from "../components/ReportView";
 import { createPortal } from "react-dom";
-import { describeRule, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
+import Modal from "../components/Modal";
+import LiveRegion from "../components/LiveRegion";
+import { ruleText, teamLabel, useT } from "../i18n";
+import { type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
@@ -24,10 +28,11 @@ function RotatingLine({ text }: { text: string }) {
     const id = setInterval(() => setI((n) => (n + 1) % lines.length), 2200);
     return () => clearInterval(id);
   }, [lines]);
-  return <span key={i} className="lobby-rotator">{lines[i] ?? ""}</span>;
+  return <span key={i} className="lobby-rotator" dir="auto">{lines[i] ?? ""}</span>;
 }
 
 export default function HostGame() {
+  const t = useT();
   const { id = "" } = useParams();
   const key = useMemo(keyFromHash, []);
   const [summary, setSummary] = useState<QuizSummary | null>(null);
@@ -83,12 +88,12 @@ export default function HostGame() {
       ack = await emit<{ code: string; hostToken: string }>("host:create", { quizId: id, key });
     }
     setBusy(false);
-    if (!ack.ok) return setError(ack.error ?? "Could not open a room");
+    if (!ack.ok) return setError(ack.error ?? t.host.couldNotOpen);
     sessionStorage.setItem(SESSION_KEY(id), JSON.stringify(ack.data));
   }
 
   async function endGame() {
-    if (!confirm("End the game and close the room?")) return;
+    if (!confirm(t.host.endConfirm)) return;
     await emit("host:end");
     sessionStorage.removeItem(SESSION_KEY(id));
     setState(null);
@@ -97,24 +102,22 @@ export default function HostGame() {
   if (!state || !mediaReady) {
     return (
       <div className="page">
-        <div className="topbar">
-          <Link to="/" className="logo">Aud<span>Quiz</span></Link>
-        </div>
+        <TopBar />
         <div className="card stack open-room">
           {summary ? (
             <>
-              <h1>{summary.title}</h1>
-              {summary.description && <p className="muted">{summary.description}</p>}
-              <p className="muted">{summary.questionCount} question{summary.questionCount === 1 ? "" : "s"}</p>
+              <h1 dir="auto">{summary.title}</h1>
+              {summary.description && <p className="muted" dir="auto">{summary.description}</p>}
+              <p className="muted">{t.common.questions(summary.questionCount)}</p>
               <button className="primary big" onClick={openRoom} disabled={busy || summary.questionCount === 0}>
-                Open a room
+                {t.host.openRoom}
               </button>
             </>
           ) : (
-            !error && <p className="muted">Loading…</p>
+            !error && <p className="muted">{t.common.loading}</p>
           )}
-          {error && <p className="error">{error}</p>}
-          <Link to="/host">← Choose another quiz</Link>
+          {error && <p className="error" role="alert">{error}</p>}
+          <Link to="/host">{t.host.chooseAnother}</Link>
         </div>
       </div>
     );
@@ -127,7 +130,7 @@ export default function HostGame() {
     const { code, hostToken } = JSON.parse(saved);
     const hash = new URLSearchParams({ code, token: hostToken, ...(hidden ? { hidden: "1" } : {}) });
     const win = window.open(`/host-teams#${hash}`, `audquiz-teams-${code}`, "popup,width=1000,height=760");
-    if (!win) alert("Your browser blocked the Teams window. Allow pop-ups for this site and try again.");
+    if (!win) alert(t.host.popupBlocked);
     else win.focus();
   }
 
@@ -137,6 +140,8 @@ export default function HostGame() {
 function HostStage({
   state, onNext, onEnd, onTeamsWindow,
 }: { state: HostState; onNext: () => void; onEnd: () => void; onTeamsWindow: (hidden: boolean) => void }) {
+  const t = useT();
+  const h = t.host;
   const secondsLeft = useCountdown(state.endsAt, state.serverNow);
   const theme =
     state.phase === "intro" && state.segment ? state.segment.theme
@@ -171,17 +176,17 @@ function HostStage({
   useUploadedFont(theme.fontMediaId);
 
   const nextLabel: Record<HostState["phase"], string> = {
-    lobby: "Start", // no hint on the projector that hidden teams exist
-    teams: "First question",
-    intro: "Begin",
-    question: awaitingMedia ? "Open answers" : "End question",
-    reveal: state.lastQuestion ? "Final results"
+    lobby: h.next.start, // no hint on the projector that hidden teams exist
+    teams: h.next.firstQuestion,
+    intro: h.next.begin,
+    question: awaitingMedia ? h.next.openAnswers : h.next.endQuestion,
+    reveal: state.lastQuestion ? h.next.finalResults
       // A voided question, or a segment showing its leaderboard only at its end (an elimination always shows it).
-      : solo || fix?.voided || (seg?.leaderboard === "end" && seg.position !== null && seg.position < seg.count && !royale?.nextRule) ? "Next question"
-      : "Leaderboard",
-    leaderboard: solo ? (solo.segmentResults?.next.kind === "final" ? "Final results" : "Continue")
-      : royale?.nextRule ? "Eliminate ⚔" : "Next question",
-    elimination: royale && royale.aliveCount <= 1 ? "Final results" : "Next question",
+      : solo || fix?.voided || (seg?.leaderboard === "end" && seg.position !== null && seg.position < seg.count && !royale?.nextRule) ? h.next.nextQuestion
+      : h.next.leaderboard,
+    leaderboard: solo ? (solo.segmentResults?.next.kind === "final" ? h.next.finalResults : h.next.continue)
+      : royale?.nextRule ? h.next.eliminate : h.next.nextQuestion,
+    elimination: royale && royale.aliveCount <= 1 ? h.next.finalResults : h.next.nextQuestion,
     final: "",
   };
 
@@ -195,8 +200,9 @@ function HostStage({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (state.phase === "final" || dialogOpen) return;
-      const t = e.target as HTMLElement | null;
-      if (t && ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
+      const target = e.target as HTMLElement | null;
+      // Typing, or a focused button (Space/Enter press it) or link: leave the key alone.
+      if (target && ["INPUT", "SELECT", "TEXTAREA", "BUTTON", "A"].includes(target.tagName) && e.key !== "ArrowRight" && e.key !== "PageDown") return;
       if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
         advance();
@@ -209,42 +215,53 @@ function HostStage({
   const soloPick = solo?.pick ?? null;
   // After a host fix the audience sees what changed.
   const fixNote = fix?.voided
-    ? <div className="side-pill"><span className="solo-result">🚫 Question voided</span><br /><small>No points for anyone</small></div>
-    : fix?.changed ? <div className="side-pill small">✎ Answer corrected by the host</div> : null;
+    ? <div className="side-pill"><span className="solo-result">🚫 {h.voided}</span><br /><small>{h.noPoints}</small></div>
+    : fix?.changed ? <div className="side-pill small">✎ {h.corrected}</div> : null;
   const soloSide =
     state.phase === "reveal" && fix?.voided ? fixNote
     : state.phase === "reveal"
       ? soloPick
         ? state.question?.options[soloPick.optionIndex]?.isCorrect
           ? <div className="side-pill"><span className="solo-result">✅ +{soloPick.points}</span></div>
-          : <div className="side-pill"><span className="solo-result">❌ Wrong</span></div>
-        : <div className="side-pill"><span className="solo-result">⏱ Time's up</span></div>
+          : <div className="side-pill"><span className="solo-result">❌ {h.wrong}</span></div>
+        : <div className="side-pill"><span className="solo-result">⏱ {h.timesUp}</span></div>
       : awaitingMedia
-        ? <div className="side-pill small">Answers open when the clip ends</div>
-        : <div className="side-pill small">Click your answer</div>;
+        ? <div className="side-pill small">{h.answersAfterClip}</div>
+        : <div className="side-pill small">{h.clickAnswer}</div>;
+
+  // Spoken by screen readers when the screen changes (the projector's host may use one).
+  const spoken =
+    state.phase === "question" ? h.announceQuestion(state.questionIndex + 1, state.totalQuestions)
+    : state.phase === "reveal" ? h.announceReveal
+    : state.phase === "leaderboard" ? h.leaderboardTitle
+    : state.phase === "elimination" ? h.elimination
+    : state.phase === "final" ? h.finalTitle
+    : state.phase === "intro" ? seg?.name ?? ""
+    : "";
 
   return (
     <div className={`stage reveal-${theme.reveal?.kind ?? "outline"} ${idle && !dialogOpen ? "idle" : ""}`} style={themeStyle(theme)}>
       <Backdrop backdrop={theme.backdrop} />
       {state.phase === "final" && <Celebration config={state.quizTheme.celebration} />}
       <div className="stage-bar">
-        <span className="pill">{state.quizTitle}</span>
+        <LiveRegion message={spoken} />
+        <span className="pill" dir="auto">{state.quizTitle}</span>
         {state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro" && (
           <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} />
         )}
         {seg && state.phase !== "intro" && <SegmentPill segment={seg} />}
-        {royale && <span className="pill">⚔ Battle Royale{state.phase !== "lobby" ? ` · ${royale.aliveCount} left` : ""}</span>}
+        {royale && <span className="pill">⚔ {h.battleRoyale}{state.phase !== "lobby" ? ` · ${h.left(royale.aliveCount)}` : ""}</span>}
         <div className="spacer" />
-        {solo ? <span className="pill">🎮 Solo · <strong className="accent">{solo.score}</strong> pts</span> : <JoinPill joinUrl={joinUrl} code={state.code} />}
+        {solo ? <span className="pill">🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span> : <JoinPill joinUrl={joinUrl} code={state.code} />}
         <Music track={state.music} paused={clipPlaying} />
-        <div className="host-controls" aria-label="Host controls (they fade out while the mouse is still)">
-          {!solo && <button onClick={() => setPlayersOpen(true)}>🧑 Players</button>}
-          {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}>👥 Teams</button>}
-          {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}>✎ Fix answer</button>}
-          {state.jump && <button onClick={() => setJumpOpen(true)}>⤳ Jump</button>}
-          {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} ▶</button>}
+        <div className="host-controls" role="group" aria-label={h.controls}>
+          {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
+          {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
+          {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
+          {state.jump && <button onClick={() => setJumpOpen(true)}><span aria-hidden="true">⤳ </span>{h.jump}</button>}
+          {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
           {state.phase === "final" && !solo && <FinalReportButton />}
-          <button onClick={onEnd}>End game</button>
+          <button onClick={onEnd}>{h.endGame}</button>
         </div>
       </div>
 
@@ -274,10 +291,10 @@ function HostStage({
             }
             sideInfo={
               solo ? soloSide : awaitingMedia ? (
-                <div className="side-pill small">Answers open when the clip ends</div>
+                <div className="side-pill small">{h.answersAfterClip}</div>
               ) : state.phase === "question" ? (
                 <div className="side-pill">
-                  <strong>{state.answeredCount} / {state.eligibleCount}</strong> answered
+                  <strong>{state.answeredCount} / {state.eligibleCount}</strong> {h.answered}
                 </div>
               ) : fixNote
             }
@@ -321,31 +338,24 @@ function HostStage({
  * the question. Only this game changes; the saved quiz stays as it is. Undo works until Next.
  */
 function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable<HostState["fix"]>; onClose: () => void }) {
+  const t = useT();
+  const h = t.host;
   const options = state.question!.options;
   // Currently in force (a voided question starts from the quiz's own answers).
   const current = fix.voided ? fix.original : options.map((o) => o.isCorrect);
   const [picked, setPicked] = useState<boolean[]>(current);
   const [error, setError] = useState("");
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   const send = async (payload: { correct: number[] } | { voided: true } | null) => {
     const ack = await emit("host:fix", { fix: payload });
-    if (!ack.ok) setError(ack.error ?? "Could not fix the answer");
+    if (!ack.ok) setError(ack.error ?? h.couldNotFix);
     else onClose();
   };
   const unchanged = !fix.voided && picked.every((p, i) => p === current[i]);
   const counts = state.answerCounts;
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal fix-dialog" role="dialog" aria-label="Fix the answer">
-        <h2 style={{ margin: 0 }}>✎ Fix the answer</h2>
-        <p className="muted" style={{ margin: 0 }}>
-          Tick every answer that should count as right. Players who picked a ticked answer score as if right
-          (speed points and streak included); the others lose this question's points. Only this game changes.
-        </p>
+    <Modal onClose={onClose} labelledBy="fix-title" className="fix-dialog">
+        <h2 id="fix-title" style={{ margin: 0 }}><span aria-hidden="true">✎ </span>{h.fixTitle}</h2>
+        <p className="muted" style={{ margin: 0 }}>{h.fixHelp}</p>
         <div className="fix-options">
           {options.map((o, i) => (
             <label key={o.id} className={`fix-option ${picked[i] ? "on" : ""}`}>
@@ -354,29 +364,28 @@ function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable
                 checked={picked[i]}
                 onChange={(e) => setPicked(picked.map((p, k) => (k === i ? e.target.checked : p)))}
               />
-              <strong>{OPTION_LETTERS[i]}.</strong> <span className="fix-text">{o.text || (o.mediaUrl ? "(picture)" : "")}</span>
-              {fix.original[i] && <span className="tag">quiz answer</span>}
-              {counts && <span className="muted">{counts[i]} picked</span>}
+              <strong>{OPTION_LETTERS[i]}.</strong> <span className="fix-text" dir="auto">{o.text || (o.mediaUrl ? h.picture : "")}</span>
+              {fix.original[i] && <span className="tag">{h.quizAnswer}</span>}
+              {counts && <span className="muted">{h.picked(counts[i])}</span>}
             </label>
           ))}
         </div>
-        {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+        {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
         <div className="row">
-          {fix.changed && <button onClick={() => send(null)}>↺ Undo fix</button>}
-          {!fix.voided && <button className="danger" onClick={() => send({ voided: true })}>🚫 Void question</button>}
+          {fix.changed && <button onClick={() => send(null)}>{h.undoFix}</button>}
+          {!fix.voided && <button className="danger" onClick={() => send({ voided: true })}>{h.voidQuestion}</button>}
           <div className="spacer" />
-          <button onClick={onClose}>Cancel</button>
+          <button onClick={onClose}>{t.common.cancel}</button>
           <button
             className="primary"
             disabled={unchanged || !picked.some(Boolean)}
-            title={!picked.some(Boolean) ? "Tick at least one answer, or void the question" : undefined}
+            title={!picked.some(Boolean) ? h.tickOne : undefined}
             onClick={() => send({ correct: picked.flatMap((p, i) => (p ? [i] : [])) })}
           >
-            Apply
+            {h.apply}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -386,38 +395,33 @@ function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable
  * come back after the end of the quiz.
  */
 function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNullable<HostState["jump"]>; onClose: () => void }) {
+  const t = useT();
+  const h = t.host;
   type Target = { question: number } | { segment: number } | { final: true };
   /** A jump that needs a second click (replaying a question, ending early). */
   const [confirm, setConfirm] = useState<{ target: Target; text: string } | null>(null);
   const [error, setError] = useState("");
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (confirm ? setConfirm(null) : onClose());
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, confirm]);
   const go = async (target: Target) => {
     const ack = await emit("host:jump", target);
-    if (!ack.ok) setError(ack.error ?? "Could not jump");
+    if (!ack.ok) setError(ack.error ?? h.couldNotJump);
     else onClose();
   };
   const unplayed = jump.questions.filter((q) => !q.played).length;
   const current = ["reveal", "leaderboard", "elimination"].includes(state.phase) ? state.questionIndex : -1;
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal jump-dialog" role="dialog" aria-label="Jump to">
-        <h2 style={{ margin: 0 }}>⤳ Jump to…</h2>
+    <Modal onClose={() => (confirm ? setConfirm(null) : onClose())} labelledBy="jump-title" className="jump-dialog">
+        <h2 id="jump-title" style={{ margin: 0 }}><span aria-hidden="true">⤳ </span>{h.jumpTitle}</h2>
         <p className="muted" style={{ margin: 0 }}>
-          Questions you jump over come back after the end of the quiz. A question already played is asked again:
-          the points from the first time are taken back.
-          {state.royale && " If you jump ahead over an elimination, that elimination happens first; any others you jump over are dropped."}
+          {h.jumpHelp}
+          {state.royale && h.jumpRoyale}
         </p>
         {confirm ? (
           <>
             <p style={{ margin: 0 }}><strong>{confirm.text}</strong></p>
             <div className="row">
               <div className="spacer" />
-              <button onClick={() => setConfirm(null)}>Back</button>
-              <button className="primary" autoFocus onClick={() => go(confirm.target)}>Yes, jump</button>
+              <button onClick={() => setConfirm(null)}>{t.common.back}</button>
+              <button className="primary" autoFocus onClick={() => go(confirm.target)}>{h.yesJump}</button>
             </div>
           </>
         ) : (
@@ -430,81 +434,72 @@ function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNulla
                   <div key={i}>
                     {sg && k !== null && sg.start === i && (
                       <div className="jump-seg">
-                        <strong>{sg.name}</strong>
-                        <span className="muted">{sg.unplayed ? `${sg.unplayed} of ${sg.count} not played` : "all played"}</span>
+                        <strong dir="auto">{sg.name}</strong>
+                        <span className="muted">{sg.unplayed ? h.notPlayed(sg.unplayed, sg.count) : h.allPlayed}</span>
                         <div className="spacer" />
-                        <button disabled={!sg.unplayed} onClick={() => go({ segment: k })}>Start segment ▶</button>
+                        <button disabled={!sg.unplayed} onClick={() => go({ segment: k })}>{h.startSegment}</button>
                       </div>
                     )}
                     <button
                       className={`jump-q ${sg ? "in-seg" : ""} ${q.played ? "played" : ""} ${i === current ? "current" : ""}`}
                       onClick={() =>
                         q.played
-                          ? setConfirm({ target: { question: i }, text: `Replay question ${i + 1}? The points everyone earned on it are taken back, then it is scored again.` })
+                          ? setConfirm({ target: { question: i }, text: h.replayConfirm(i + 1) })
                           : go({ question: i })
                       }
                     >
                       <span className="num">{i + 1}.</span>
-                      <span className="text">{q.text || "(no text)"}</span>
-                      <span className="state">{i === current ? "now" : q.played ? "✓ played · replay" : ""}</span>
+                      <span className="text" dir="auto">{q.text || h.noText}</span>
+                      <span className="state">{i === current ? h.now : q.played ? h.playedReplay : ""}</span>
                     </button>
                   </div>
                 );
               })}
             </div>
-            {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+            {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
             <div className="row">
               <button
                 onClick={() =>
                   unplayed
-                    ? setConfirm({ target: { final: true }, text: `Go to the final results now? ${unplayed} question${unplayed === 1 ? "" : "s"} not played yet will be dropped.` })
+                    ? setConfirm({ target: { final: true }, text: h.finalNowConfirm(unplayed) })
                     : go({ final: true })
                 }
               >
-                🏁 Final results now
+                {h.finalNow}
               </button>
               <div className="spacer" />
-              <button onClick={onClose}>Cancel</button>
+              <button onClick={onClose}>{t.common.cancel}</button>
             </div>
           </>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }
 
 /** Start with an empty room: play the quiz yourself on this screen? */
 function SoloConfirm({ onClose, onPlay }: { onClose: () => void; onPlay: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const h = useT().host;
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Play it yourself?">
-        <h2 style={{ margin: 0 }}>🎮 Nobody has joined yet</h2>
-        <p className="muted" style={{ margin: 0 }}>
-          Do you want to play this quiz yourself? You answer by clicking the answers on this screen. The room
-          closes to other players, and at the end you see the right answers next to yours.
-        </p>
+    <Modal onClose={onClose} labelledBy="solo-title">
+        <h2 id="solo-title" style={{ margin: 0 }}><span aria-hidden="true">🎮 </span>{h.nobodyJoined}</h2>
+        <p className="muted" style={{ margin: 0 }}>{h.soloHelp}</p>
         <div className="row">
           <div className="spacer" />
-          <button onClick={onClose}>Keep waiting</button>
-          <button className="primary" autoFocus onClick={onPlay}>Play it myself ▶</button>
+          <button onClick={onClose}>{h.keepWaiting}</button>
+          <button className="primary" autoFocus onClick={onPlay}>{h.playMyself}</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
 /** Solo play's final screen: every question, the right answers and what was picked. */
 function SoloReview({ solo }: { solo: NonNullable<HostState["solo"]> }) {
+  const t = useT();
   const review = solo.review ?? [];
   return (
     <>
-      <h1 className="stage-title smaller">🏁 {solo.score} points</h1>
-      <div className="stage-subtitle">{rightCount(review)} of {review.length} right</div>
+      <h1 className="stage-title smaller"><span aria-hidden="true">🏁 </span>{t.common.points(solo.score)}</h1>
+      <div className="stage-subtitle">{t.host.rightOf(rightCount(review), review.length)}</div>
       <ReviewList items={review} firstNumber={1} />
     </>
   );
@@ -512,14 +507,15 @@ function SoloReview({ solo }: { solo: NonNullable<HostState["solo"]> }) {
 
 /** Solo play, after a segment's last question: its answers and what comes next. */
 function SoloSegmentResults({ results }: { results: NonNullable<NonNullable<HostState["solo"]>["segmentResults"]> }) {
+  const t = useT();
   const n = results.next;
   return (
     <>
-      <h1 className="stage-title smaller">{results.name} complete</h1>
-      <div className="stage-subtitle">{rightCount(results.review)} of {results.review.length} right</div>
+      <h1 className="stage-title smaller" dir="auto">{t.host.segmentComplete(results.name)}</h1>
+      <div className="stage-subtitle">{t.host.rightOf(rightCount(results.review), results.review.length)}</div>
       <ReviewList items={results.review} firstNumber={results.firstNumber} />
       <div className="solo-next">
-        Up next: <strong>{n.kind === "final" ? "Final results" : n.kind === "segment" ? n.name : `Question ${n.number}`}</strong>
+        {t.host.upNext} <strong dir="auto">{n.kind === "final" ? t.host.finalTitle : n.kind === "segment" ? n.name : t.play.question(n.number)}</strong>
       </div>
     </>
   );
@@ -530,21 +526,22 @@ const rightCount = (items: SoloReviewItem[]) => items.filter(pickedRight).length
 
 /** Each question with the right answers and what was picked. */
 function ReviewList({ items, firstNumber }: { items: SoloReviewItem[]; firstNumber: number }) {
+  const h = useT().host;
   return (
     <div className="solo-review">
       {items.map((r, i) => {
         const ok = pickedRight(r);
         return (
           <div key={i} className="solo-review-row" style={{ animationDelay: `${Math.min(i, 12) * 60}ms` }}>
-            <span className="mark" aria-label={ok ? "Right" : r.pick ? "Wrong" : "No answer"}>{ok ? "✅" : r.pick ? "❌" : "⏱"}</span>
-            <span className="q">{firstNumber + i}. {r.text}</span>
+            <span className="mark" role="img" aria-label={ok ? h.right : r.pick ? h.wrong : h.noAnswer}>{ok ? "✅" : r.pick ? "❌" : "⏱"}</span>
+            <span className="q" dir="auto">{firstNumber + i}. {r.text}</span>
             <span className="pts">{r.pick && r.pick.points > 0 ? `+${r.pick.points}` : "0"}</span>
             <div className="opts">
               {r.options.map((o, j) => (
-                <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.optionIndex === j ? "mine" : ""}`}>
+                <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.optionIndex === j ? "mine" : ""}`} dir="auto">
                   {o.isCorrect ? "✓ " : r.pick?.optionIndex === j ? "✗ " : ""}
-                  {o.text || (o.mediaUrl ? "🖼 picture" : "")}
-                  {r.pick?.optionIndex === j && " (you)"}
+                  {o.text || (o.mediaUrl ? h.picturePick : "")}
+                  {r.pick?.optionIndex === j && h.you}
                 </span>
               ))}
             </div>
@@ -559,10 +556,11 @@ type SegmentInfo = Pick<NonNullable<HostState["segment"]>, "name" | "description
 
 /** Top bar: the segment being played and where in it ("Geography · 2 of 5"). */
 export function SegmentPill({ segment }: { segment: Pick<SegmentInfo, "name" | "count" | "pointsMultiplier"> & { position: number | null } }) {
+  const h = useT().host;
   return (
     <span className="pill segment-pill">
-      {segment.name}
-      {segment.position !== null && <> · {segment.position} of {segment.count}</>}
+      <bdi>{segment.name}</bdi>
+      {segment.position !== null && <> · {h.positionOf(segment.position, segment.count)}</>}
       {segment.pointsMultiplier > 1 && <strong className="accent"> ×{segment.pointsMultiplier}</strong>}
     </span>
   );
@@ -576,17 +574,18 @@ export function SegmentIntro({ segment, edit }: {
   segment: SegmentInfo;
   edit?: { name: React.ReactNode; description: React.ReactNode; picture: React.ReactNode };
 }) {
+  const t = useT();
   const perks = [
-    segment.pointsMultiplier > 1 && `×${segment.pointsMultiplier} points`,
-    !segment.speedBonus && "No speed bonus: every right answer scores full points",
+    segment.pointsMultiplier > 1 && t.host.timesPoints(segment.pointsMultiplier),
+    !segment.speedBonus && t.host.noSpeedBonus,
   ].filter(Boolean) as string[];
   return (
     <div className="segment-intro">
       {edit ? edit.picture : segment.mediaUrl && <img className="segment-intro-img" src={mediaSrc(segment.mediaUrl)} alt="" />}
-      {edit ? edit.name : <h1 className="segment-intro-name">{segment.name}</h1>}
-      {edit ? edit.description : segment.description && <div className="segment-intro-desc">{segment.description}</div>}
+      {edit ? edit.name : <h1 className="segment-intro-name" dir="auto">{segment.name}</h1>}
+      {edit ? edit.description : segment.description && <div className="segment-intro-desc" dir="auto">{segment.description}</div>}
       <div className="segment-intro-meta">
-        <span className="side-pill small">{segment.count} question{segment.count === 1 ? "" : "s"}</span>
+        <span className="side-pill small">{t.common.questions(segment.count)}</span>
         {perks.map((p) => <span key={p} className="side-pill small accent-pill">{p}</span>)}
       </div>
     </div>
@@ -595,7 +594,8 @@ export function SegmentIntro({ segment, edit }: {
 
 /** The "Join at … · CODE" pill in the top bar. */
 export function JoinPill({ joinUrl, code }: { joinUrl: string; code: string }) {
-  return <span className="pill">Join at {joinUrl} · <strong className="accent">{code}</strong></span>;
+  const h = useT().host;
+  return <span className="pill">{h.joinAt} <bdi>{joinUrl}</bdi> · <strong className="accent">{code}</strong></span>;
 }
 
 /** Small QR in the corner during the game, for late joiners. */
@@ -640,20 +640,22 @@ export function Lobby({ state, joinUrl, qrUrl, onPlayer, greeting: greetingOverr
   onPlayer?: (id: string) => void;
   greeting?: React.ReactNode;
 }) {
+  const t = useT();
+  const h = t.host;
   const greeting = state.quizTheme.lobby;
   // Clicking a name opens rename / remove for that player.
   const chip = (p: HostState["players"][number]) =>
     onPlayer ? (
-      <button key={p.id} className={`player-chip ${p.connected ? "" : "off"}`} onClick={() => onPlayer(p.id)} title="Rename or remove" aria-label={`${p.name}${p.left ? " (left)" : ""}: rename or remove`}>
-        {p.name}{p.left ? " · left" : ""}
+      <button key={p.id} className={`player-chip ${p.connected ? "" : "off"}`} onClick={() => onPlayer(p.id)} title={h.renameOrRemove} aria-label={h.playerActions(p.name, p.left)}>
+        <bdi>{p.name}</bdi>{p.left ? h.leftTag : ""}
       </button>
     ) : (
-      <span key={p.id} className="player-chip">{p.name}</span>
+      <span key={p.id} className="player-chip"><bdi>{p.name}</bdi></span>
     );
   const streaks = (
     <label className="streak-toggle">
       <input type="checkbox" checked={state.streaks} disabled={!onPlayer} onChange={(e) => emit("host:streaks", { on: e.target.checked })} />{" "}
-      🔥 Streak bonus <span className="muted">(+50 per correct answer in a row, up to +250)</span>
+      <span aria-hidden="true">🔥 </span>{h.streakBonus} <span className="muted">{h.streakHelp}</span>
     </label>
   );
   return (
@@ -668,23 +670,23 @@ export function Lobby({ state, joinUrl, qrUrl, onPlayer, greeting: greetingOverr
       <div className="join-banner with-qr">
         <JoinQr url={qrUrl} size={220} />
         <div>
-          <div className="url">Scan the code, or go to <strong>{joinUrl}</strong> and enter</div>
+          <div className="url">{h.scanOr} <strong><bdi>{joinUrl}</bdi></strong> {h.andEnter}</div>
           <div className="code">{state.code}</div>
         </div>
       </div>
       <div className="lobby-count">
-        {state.players.length === 0 ? "Waiting for players…" : `${state.players.length} player${state.players.length === 1 ? "" : "s"}`}
+        {state.players.length === 0 ? h.waitingPlayers : t.common.players(state.players.length)}
       </div>
       {state.teams && !state.teams.secret ? (
         <div className="team-columns lobby">
-          {[...state.teams.teams, null].map((t) => {
-            const members = state.players.filter((p) => p.teamId === (t?.id ?? null));
-            if (!t && members.length === 0) return null;
+          {[...state.teams.teams, null].map((team) => {
+            const members = state.players.filter((p) => p.teamId === (team?.id ?? null));
+            if (!team && members.length === 0) return null;
             return (
-              <div key={t?.id ?? "none"} className="team-col" style={{ borderTopColor: t?.color ?? "#475569" }}>
+              <div key={team?.id ?? "none"} className="team-col" style={{ borderTopColor: team?.color ?? "#475569" }}>
                 <div className="team-col-head">
-                  <strong>{t?.name ?? (state.teams!.config.assignment === "choose" ? "Choosing a team…" : "No team yet")}</strong>
-                  <span>{members.length}{t?.capacity != null ? ` / ${t.capacity}` : ""}</span>
+                  <strong dir="auto">{team ? teamLabel(t, team) : state.teams!.config.assignment === "choose" ? h.choosingTeam : h.noTeamYet}</strong>
+                  <span>{members.length}{team?.capacity != null ? ` / ${team.capacity}` : ""}</span>
                 </div>
                 {members.map(chip)}
               </div>
@@ -703,20 +705,21 @@ export function Lobby({ state, joinUrl, qrUrl, onPlayer, greeting: greetingOverr
 
 /** Hidden teams: revealed after Start, before the first question. */
 function TeamReveal({ state }: { state: HostState }) {
-  const teams = (state.teams?.teams ?? []).filter((t) => t.memberIds.length > 0);
+  const t = useT();
+  const teams = (state.teams?.teams ?? []).filter((x) => x.memberIds.length > 0);
   return (
     <>
-      <h1 className="stage-title">👥 The teams</h1>
+      <h1 className="stage-title"><span aria-hidden="true">👥 </span>{t.host.theTeams}</h1>
       <div className="team-columns lobby reveal">
-        {teams.map((t, i) => (
-          <div key={t.id} className="team-col" style={{ borderTopColor: t.color, animationDelay: `${i * 0.35}s` }}>
+        {teams.map((team, i) => (
+          <div key={team.id} className="team-col" style={{ borderTopColor: team.color, animationDelay: `${i * 0.35}s` }}>
             <div className="team-col-head">
-              <span className="team-dot" style={{ background: t.color }} />
-              <strong>{t.name}</strong>
-              <span>{t.memberIds.length}</span>
+              <span className="team-dot" style={{ background: team.color }} />
+              <strong dir="auto">{teamLabel(t, team)}</strong>
+              <span>{team.memberIds.length}</span>
             </div>
-            {state.players.filter((p) => p.teamId === t.id).map((p) => (
-              <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}>{p.name}</span>
+            {state.players.filter((p) => p.teamId === team.id).map((p) => (
+              <span key={p.id} className={`player-chip ${p.connected ? "" : "off"}`}><bdi>{p.name}</bdi></span>
             ))}
           </div>
         ))}
@@ -726,30 +729,32 @@ function TeamReveal({ state }: { state: HostState }) {
 }
 
 export function Leaderboard({ state }: { state: HostState }) {
+  const t = useT();
+  const h = t.host;
   return (
     <>
-      <h1 className="stage-title">Leaderboard</h1>
+      <h1 className="stage-title">{h.leaderboardTitle}</h1>
       {state.royale?.nextRule && (
         <div className="stage-warning">
-          ⚔ End of group: {describeRule(state.royale.nextRule)}
+          <span aria-hidden="true">⚔ </span>{h.endOfGroup(ruleText(t, state.royale.nextRule))}
         </div>
       )}
       <div className={state.teams ? "board-split" : ""}>
         {state.teams && (
           <div>
-            <h2 className="board-title">Teams</h2>
+            <h2 className="board-title">{h.teams}</h2>
             <TeamStandings state={state} limit={10} />
           </div>
         )}
         <div>
-          {state.teams && <h2 className="board-title">Players</h2>}
+          {state.teams && <h2 className="board-title">{h.players}</h2>}
           <div className="leaderboard">
             {state.leaderboard.slice(0, 10).map((e, i) => (
               <div key={e.playerId} className={`lb-row ${e.eliminated ? "out" : ""}`} style={{ animationDelay: `${i * 60}ms` }}>
                 <span>#{e.rank}</span>
                 <span>
-                  <TeamDot state={state} teamId={e.teamId} />{e.name}{e.left && <span className="left-tag"> left</span>}
-                  {e.streak >= 2 && <span className="streak-tag" title={`${e.streak} correct answers in a row`}>🔥{e.streak}</span>}
+                  <TeamDot state={state} teamId={e.teamId} /><bdi>{e.name}</bdi>{e.left && <span className="left-tag">{h.leftLabel}</span>}
+                  {e.streak >= 2 && <span className="streak-tag" title={h.inARow(e.streak)} aria-label={h.inARow(e.streak)}>🔥{e.streak}</span>}
                 </span>
                 <span className="gain">{e.lastPoints > 0 ? `+${e.lastPoints}` : ""}</span>
                 <span>{e.score}</span>
@@ -765,21 +770,23 @@ export function Leaderboard({ state }: { state: HostState }) {
 function Elimination({ state }: { state: HostState }) {
   const last = state.royale?.lastElimination;
   if (!last) return null;
+  const t = useT();
+  const h = t.host;
   const alive = state.royale!.aliveCount;
   return (
     <>
-      <h1 className="stage-title">⚔ Elimination</h1>
-      <div className="stage-subtitle">{describeRule(last.rule)}</div>
+      <h1 className="stage-title"><span aria-hidden="true">⚔ </span>{h.elimination}</h1>
+      <div className="stage-subtitle">{ruleText(t, last.rule)}</div>
       {last.eliminated.length === 0 ? (
-        <div className="stage-subtitle strong">Nobody is out this round!</div>
+        <div className="stage-subtitle strong">{h.nobodyOut}</div>
       ) : (
         <div className="elim-list">
           {last.eliminated.map((e, i) => (
-            <span key={e.id} className="elim-chip" style={{ animationDelay: `${0.3 + i * 0.12}s` }}>{e.name}</span>
+            <span key={e.id} className="elim-chip" style={{ animationDelay: `${0.3 + i * 0.12}s` }}><bdi>{e.name}</bdi></span>
           ))}
         </div>
       )}
-      <div className="alive-count">{alive} {alive === 1 ? "survivor — we have a winner!" : "players remain"}</div>
+      <div className="alive-count">{alive} {alive === 1 ? h.survivor : h.playersRemain}</div>
     </>
   );
 }
@@ -789,22 +796,24 @@ export function Final({ state }: { state: HostState }) {
   const order = [top[1], top[0], top[2]]; // 2nd, 1st, 3rd
   // Shorter podium when team standings share the screen.
   const heights = state.teams ? [90, 130, 70] : [160, 230, 120];
+  const t = useT();
+  const h = t.host;
   return (
     <>
-      <h1 className={`stage-title ${state.teams ? "smaller" : ""}`}>🏆 Final results</h1>
+      <h1 className={`stage-title ${state.teams ? "smaller" : ""}`}><span aria-hidden="true">🏆 </span>{h.finalTitle}</h1>
       {state.teams && (
         <>
-          <h2 className="board-title">Teams</h2>
+          <h2 className="board-title">{h.teams}</h2>
           <TeamStandings state={state} limit={5} compact />
-          <h2 className="board-title">Players</h2>
+          <h2 className="board-title">{h.players}</h2>
         </>
       )}
       <div className={`podium ${state.teams ? "tight" : ""}`}>
         {order.map((e, i) =>
           e ? (
             <div key={e.playerId} className="place" style={{ animation: `slide-up-in 0.6s ${[0.4, 0.9, 0][i]}s both` }}>
-              <div className="name"><TeamDot state={state} teamId={e.teamId} />{e.name}</div>
-              <div>{e.score} pts</div>
+              <div className="name"><TeamDot state={state} teamId={e.teamId} /><bdi>{e.name}</bdi></div>
+              <div>{t.common.pts(e.score)}</div>
               <div className="block" style={{ height: heights[i] }}>{e.rank}</div>
             </div>
           ) : (
@@ -817,7 +826,7 @@ export function Final({ state }: { state: HostState }) {
           {state.leaderboard.slice(3, 15).map((e) => (
             <div key={e.playerId} className="lb-row small">
               <span>#{e.rank}</span>
-              <span><TeamDot state={state} teamId={e.teamId} />{e.name}{e.left && <span className="left-tag"> left</span>}</span>
+              <span><TeamDot state={state} teamId={e.teamId} /><bdi>{e.name}</bdi>{e.left && <span className="left-tag">{h.leftLabel}</span>}</span>
               <span />
               <span>{e.score}</span>
             </div>
@@ -865,6 +874,7 @@ function Music({ track, paused = false }: { track: HostState["music"]; paused?: 
   const active = useRef(0); // index of the player carrying the current track
   const currentUrl = useRef<string | null>(null);
   const cancels = useRef<(() => void)[]>([() => {}, () => {}]);
+  const h = useT().host;
   const [muted, setMuted] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const pausedRef = useRef(paused);
@@ -940,6 +950,7 @@ function Music({ track, paused = false }: { track: HostState["music"]; paused?: 
       {url && (
         <button
           className="pill"
+          aria-pressed={blocked ? undefined : muted}
           onClick={() => {
             const cur = players.current[active.current];
             if (blocked && cur) {
@@ -948,7 +959,7 @@ function Music({ track, paused = false }: { track: HostState["music"]; paused?: 
             } else setMuted((m) => !m);
           }}
         >
-          {blocked ? "🔈 Enable sound" : muted ? "🔇" : "🔊"}
+          {blocked ? h.enableSound : <span role="img" aria-label={muted ? h.unmute : h.mute}>{muted ? "🔇" : "🔊"}</span>}
         </button>
       )}
     </>
@@ -960,25 +971,27 @@ function Music({ track, paused = false }: { track: HostState["music"]; paused?: 
  * hosted while signed in: shown here to print, never stored. Otherwise nothing.
  */
 function FinalReportButton() {
+  const t = useT();
+  const h = t.host;
   const [report, setReport] = useState<{ id?: string; print?: { quizTitle: string; mode: QuizMode; playedAt: string; data: GameReportData } } | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     emit<{ id?: string; print?: any }>("host:report").then((ack) => ack.ok && setReport(ack.data ?? null));
   }, []);
-  if (report?.id) return <a className="btn" href={`/reports/${report.id}`} target="_blank" rel="noreferrer">📊 View report</a>;
+  if (report?.id) return <a className="btn" href={`/reports/${report.id}`} target="_blank" rel="noreferrer">{h.viewReport}</a>;
   if (!report?.print) return null;
   const p = report.print;
   return (
     <>
-      <button onClick={() => setOpen(true)}>🖨 Print report</button>
+      <button onClick={() => setOpen(true)}>{h.printReport}</button>
       {open &&
         createPortal(
-          <div className="report-print-overlay" role="dialog" aria-label="Game report">
+          <div className="report-print-overlay" role="dialog" aria-modal="true" aria-label={h.gameReport}>
             <div className="row spread no-print">
-              <span className="muted">This quiz is kept on this device only, so its report isn't saved. Print it or save it as PDF now.</span>
+              <span className="muted">{h.printOnlyNote}</span>
               <div className="row">
-                <button className="primary" onClick={() => window.print()}>🖨 Print or save as PDF</button>
-                <button onClick={() => setOpen(false)}>Close</button>
+                <button className="primary" autoFocus onClick={() => window.print()}>{h.printOrPdf}</button>
+                <button onClick={() => setOpen(false)}>{t.common.close}</button>
               </div>
             </div>
             <ReportView quizTitle={p.quizTitle} mode={p.mode} playedAt={p.playedAt} data={p.data} />

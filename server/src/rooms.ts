@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import { shuffleForGame } from "./shuffle";
 import { mediaUrl } from "./db";
+import { msg, type ServerMessage } from "../../shared/messages";
 import {
   mergeTheme,
+  answerTextColor,
   segmentScore,
   segmentIndexAt,
   autoEliminationPoints,
@@ -30,6 +32,7 @@ import {
   type Phase,
   type PlayerState,
   type QuizFull,
+  type TeamAutoName,
   type ReportQuestion,
   type ReportElimination,
   type GameReportData,
@@ -66,6 +69,7 @@ export interface Player {
 export interface Team {
   id: string;
   name: string;
+  auto: TeamAutoName;
   color: string;
 }
 
@@ -134,9 +138,9 @@ export class Room {
   solo: { playerId: string; picks: ({ optionIndex: number; points: number } | null)[] } | null = null;
 
   /** Starts solo play from an empty lobby; the player is bound to the host's socket. */
-  startSolo(socketId: string): string | null {
-    if (this.phase !== "lobby") return "The game has already started";
-    if (this.players.size > 0) return "Players have already joined";
+  startSolo(socketId: string): ServerMessage | null {
+    if (this.phase !== "lobby") return msg("alreadyStarted");
+    if (this.players.size > 0) return msg("playersJoined");
     this.clearTeams();
     const p = this.addPlayer("You", socketId);
     this.solo = { playerId: p.id, picks: [] };
@@ -186,10 +190,10 @@ export class Room {
   }
 
   /** Renames a player (host moderation). Returns an error message, or null. */
-  rename(playerId: unknown, name: string): string | null {
+  rename(playerId: unknown, name: string): ServerMessage | null {
     const p = typeof playerId === "string" ? this.players.get(playerId) : undefined;
-    if (!p) return "Player not found";
-    if (name.toLocaleLowerCase() !== p.name.toLocaleLowerCase() && this.nameTaken(name)) return "That name is already taken in this room";
+    if (!p) return msg("playerNotFound");
+    if (name.toLocaleLowerCase() !== p.name.toLocaleLowerCase() && this.nameTaken(name)) return msg("nameTaken");
     p.name = name;
     if (p.socketId) this.emitter.toSocket(p.socketId, "player:renamed", { name });
     this.broadcast();
@@ -197,9 +201,9 @@ export class Room {
   }
 
   /** Removes a player from the room entirely (host moderation). They may join again as a new player. */
-  kick(playerId: unknown): string | null {
+  kick(playerId: unknown): ServerMessage | null {
     const p = typeof playerId === "string" ? this.players.get(playerId) : undefined;
-    if (!p) return "Player not found";
+    if (!p) return msg("playerNotFound");
     if (p.socketId) this.emitter.toSocket(p.socketId, "player:kicked", {});
     this.players.delete(p.id);
     this.answers.delete(p.id);
@@ -212,8 +216,8 @@ export class Room {
 
   /** Streak bonuses; the host may switch them only in the lobby. */
   streaks = true;
-  setStreaks(on: boolean): string | null {
-    if (this.phase !== "lobby") return "Streaks can only be changed before the game starts";
+  setStreaks(on: boolean): ServerMessage | null {
+    if (this.phase !== "lobby") return msg("streaksBeforeStart");
     this.streaks = on;
     this.broadcast();
     return null;
@@ -343,19 +347,19 @@ export class Room {
   }
 
   /** (Re)creates the teams. Shuffle assigns everyone now; manual/choose leave them unassigned. */
-  setupTeams(raw: unknown): string | null {
+  setupTeams(raw: unknown): ServerMessage | null {
     const c = raw as Partial<TeamConfig> | null;
-    if (!c || typeof c !== "object") return "Invalid team setup";
+    if (!c || typeof c !== "object") return msg("invalidTeams");
     const limits = c.by === "count" || c.by === "size" ? TEAM_SIZING_LIMITS[c.by] : null;
-    if (!limits) return "Choose a number of teams or people per team";
+    if (!limits) return msg("teamsSizing");
     const value = Number(c.value);
     if (!Number.isInteger(value) || value < limits.min || value > limits.max) {
-      return `Must be between ${limits.min} and ${limits.max}`;
+      return msg("teamsRange", { min: limits.min, max: limits.max });
     }
-    if (!TEAM_ASSIGNMENTS.includes(c.assignment as any)) return "Choose how players are assigned";
-    if (!TEAM_NAME_STYLES.includes(c.nameStyle as any)) return "Choose a naming style";
+    if (!TEAM_ASSIGNMENTS.includes(c.assignment as any)) return msg("teamsAssignment");
+    if (!TEAM_NAME_STYLES.includes(c.nameStyle as any)) return msg("teamsNaming");
     const hidden = c.hidden === true;
-    if (hidden && c.assignment === "choose") return "Hidden teams can't be chosen by players";
+    if (hidden && c.assignment === "choose") return msg("hiddenNotChoose");
 
     this.teamConfig = { by: c.by!, value, assignment: c.assignment!, nameStyle: c.nameStyle!, hidden };
     this.teams = [];
@@ -382,34 +386,35 @@ export class Room {
   }
 
   /** Host moves a player; null leaves them without a team (filled in at the next question). */
-  moveToTeam(playerId: unknown, teamId: unknown): string | null {
-    if (!this.teamConfig) return "Teams are off";
+  moveToTeam(playerId: unknown, teamId: unknown): ServerMessage | null {
+    if (!this.teamConfig) return msg("teamsOff");
     const p = typeof playerId === "string" ? this.players.get(playerId) : undefined;
-    if (!p) return "Player not found";
-    if (teamId !== null && !this.teams.some((t) => t.id === teamId)) return "Team not found";
+    if (!p) return msg("playerNotFound");
+    if (teamId !== null && !this.teams.some((t) => t.id === teamId)) return msg("teamNotFound");
     p.teamId = teamId as string | null;
     this.broadcast();
     return null;
   }
 
-  renameTeam(teamId: unknown, name: unknown): string | null {
+  renameTeam(teamId: unknown, name: unknown): ServerMessage | null {
     const t = this.teams.find((t) => t.id === teamId);
-    if (!t) return "Team not found";
+    if (!t) return msg("teamNotFound");
     const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
-    if (!clean) return "Please enter a name";
-    if (clean.length > MAX_TEAM_NAME_LENGTH) return `Team names are at most ${MAX_TEAM_NAME_LENGTH} characters`;
+    if (!clean) return msg("enterName");
+    if (clean.length > MAX_TEAM_NAME_LENGTH) return msg("teamNameTooLong", { max: MAX_TEAM_NAME_LENGTH });
     t.name = clean;
+    t.auto = null;
     this.broadcast();
     return null;
   }
 
   /** "Players choose": a player without a team picks one once; afterwards only the host can move them. */
-  chooseTeam(p: Player, teamId: unknown): string | null {
-    if (this.teamConfig?.assignment !== "choose") return "Teams are assigned by the host";
-    if (p.teamId !== null) return "You already have a team";
+  chooseTeam(p: Player, teamId: unknown): ServerMessage | null {
+    if (this.teamConfig?.assignment !== "choose") return msg("teamsByHost");
+    if (p.teamId !== null) return msg("haveTeam");
     const t = this.teams.find((t) => t.id === teamId);
-    if (!t) return "Team not found";
-    if (this.teamFull(t.id)) return "That team is full";
+    if (!t) return msg("teamNotFound");
+    if (this.teamFull(t.id)) return msg("teamFull");
     p.teamId = t.id;
     this.broadcast();
     return null;
@@ -531,7 +536,8 @@ export class Room {
       text: q.text,
       segment: this.segmentAt(i)?.name ?? null,
       timeLimitSec: q.timeLimitSec,
-      options: q.options.map((o, k) => ({ text: o.text || `Answer ${String.fromCharCode(65 + k)} (picture)`, correct: right[k], count: answers.filter((a) => a.optionIndex === k).length })),
+      // Empty text = a picture answer (each screen names it in its own language).
+      options: q.options.map((o, k) => ({ text: o.text, correct: right[k], count: answers.filter((a) => a.optionIndex === k).length })),
       players: Math.max(players, answers.length),
       answered: answers.length,
       correct: voided ? 0 : correct.length,
@@ -556,9 +562,9 @@ export class Room {
    * Questions jumped over come back after the end of the quiz. In Battle Royale, the first
    * elimination jumped over happens before the jump; the others jumped over are dropped.
    */
-  jumpTo(target: { question: number } | { segment: number } | { final: true }): string | null {
+  jumpTo(target: { question: number } | { segment: number } | { final: true }): ServerMessage | null {
     if (!["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)) {
-      return "You can jump between questions only";
+      return msg("jumpBetween");
     }
     let index: number;
     if ("final" in target) {
@@ -568,13 +574,13 @@ export class Room {
       return null;
     } else if ("segment" in target) {
       const seg = this.quiz.segments[target.segment];
-      if (!Number.isInteger(target.segment) || !seg) return "No such segment";
+      if (!Number.isInteger(target.segment) || !seg) return msg("noSegment");
       const first = Array.from({ length: seg.count }, (_, k) => seg.start + k).find((i) => !this.played.has(i));
-      if (first === undefined) return "Every question of this segment has been played";
+      if (first === undefined) return msg("segmentPlayed");
       index = first;
     } else {
       index = target.question;
-      if (!Number.isInteger(index) || index < 0 || index >= this.quiz.questions.length) return "No such question";
+      if (!Number.isInteger(index) || index < 0 || index >= this.quiz.questions.length) return msg("noQuestion");
     }
 
     // Battle Royale: eliminations between here and a later target were jumped over.
@@ -743,13 +749,13 @@ export class Room {
    * Host fix on the answer reveal, for this game only: other correct answers, or void the
    * question. null undoes the fix. Scores, streaks and phones update at once.
    */
-  fixQuestion(fix: QuestionFix | null): string | null {
-    if (this.phase !== "reveal" || !this.beforeScoring) return "Answers can only be fixed on the answer screen";
+  fixQuestion(fix: QuestionFix | null): ServerMessage | null {
+    if (this.phase !== "reveal" || !this.beforeScoring) return msg("fixOnReveal");
     const q = this.quiz.questions[this.questionIndex];
     if (fix && "correct" in fix) {
       const c = fix.correct;
       if (!Array.isArray(c) || c.length === 0 || c.some((k) => !Number.isInteger(k) || k < 0 || k >= q.options.length) || new Set(c).size !== c.length) {
-        return "Pick at least one correct answer";
+        return msg("pickCorrect");
       }
       const same = q.options.every((o, k) => o.isCorrect === c.includes(k));
       fix = same ? null : { correct: [...c].sort((a, b) => a - b) };
@@ -771,16 +777,16 @@ export class Room {
     else this.broadcast();
   }
 
-  answer(player: Player, optionIndex: number): string | null {
-    if (this.phase !== "question") return "No question is open";
-    if (this.awaitingMedia) return "Answers open after the clip";
-    if (player.eliminatedAfter !== null) return "You have been eliminated";
-    if (!this.isEligible(player)) return "You joined during this question; you can answer from the next one";
-    if (this.answers.has(player.id)) return "Already answered";
+  answer(player: Player, optionIndex: number): ServerMessage | null {
+    if (this.phase !== "question") return msg("noOpenQuestion");
+    if (this.awaitingMedia) return msg("answersAfterClip");
+    if (player.eliminatedAfter !== null) return msg("eliminated");
+    if (!this.isEligible(player)) return msg("joinedDuring");
+    if (this.answers.has(player.id)) return msg("alreadyAnswered");
     const q = this.quiz.questions[this.questionIndex];
-    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= q.options.length) return "Invalid option";
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= q.options.length) return msg("invalidOption");
     const now = Date.now();
-    if (this.endsAt !== null && now > this.endsAt + ANSWER_GRACE_MS) return "Time is up";
+    if (this.endsAt !== null && now > this.endsAt + ANSWER_GRACE_MS) return msg("timeUp");
     const elapsedMs = now - this.questionStartedAt;
     const correct = q.options[optionIndex].isCorrect;
     const points = segmentScore(correct, elapsedMs, q.timeLimitSec * 1000, this.segmentAt(this.questionIndex));
@@ -1005,11 +1011,19 @@ export class Room {
       totalQuestions: this.quiz.questions.length,
       optionCount: q ? q.options.length : 0,
       optionColors: theme.optionColors,
+      optionTextColors: theme.optionColors.map((_, i) => answerTextColor(theme, i)),
       endsAt: this.endsAt,
       serverNow: Date.now(),
       canAnswer: this.isEligible(p) && !a,
       awaitingMedia: this.awaitingMedia,
       answeredOption: a ? a.optionIndex : null,
+      text: q && (this.phase === "question" || this.phase === "reveal" || this.phase === "leaderboard")
+        ? {
+            question: q.text,
+            options: q.options.map((o) => o.text),
+            correct: this.phase === "question" ? null : this.correctAt(this.questionIndex).flatMap((c, k) => (c ? [k] : [])),
+          }
+        : null,
       // No result for a question the player didn't take part in (joined late or already out).
       result: revealed && q && p.joinedAt <= this.questionStartedAt && (p.eliminatedAfter === null || p.eliminatedAfter >= this.asked)
         ? {
@@ -1031,13 +1045,13 @@ export class Room {
       },
       team: myTeam
         ? {
-            id: myTeam.id, name: myTeam.name, color: myTeam.color, score: myTeam.score, rank: myTeam.rank,
+            id: myTeam.id, name: myTeam.name, auto: myTeam.auto, color: myTeam.color, score: myTeam.score, rank: myTeam.rank,
             teamCount: teams!.teams.filter((t) => t.memberIds.length > 0).length,
           }
         : null,
       teamChoice: teams && teams.config.assignment === "choose" && p.teamId === null
         ? teams.teams.map((t) => ({
-            id: t.id, name: t.name, color: t.color, members: t.memberIds.length,
+            id: t.id, name: t.name, auto: t.auto, color: t.color, members: t.memberIds.length,
             full: t.capacity !== null && t.memberIds.length >= t.capacity,
           }))
         : null,

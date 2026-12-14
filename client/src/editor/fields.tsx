@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import { useUploadedFont } from "../components/ThemeExtras";
+import AnswerTextPicker from "./AnswerTextPicker";
 import { OPTION_LETTERS } from "../lib";
 import {
   DEFAULT_THEME,
+  answerTextColor,
   MAX_OPTIONS,
   ELIMINATION_LIMITS,
-  describeRule,
   uploadedFontFamily,
   mediaKindOf,
   PATTERN_KINDS,
@@ -36,27 +37,19 @@ import {
   type MediaInfo,
   type Theme,
   type ThemeOverride,
-  type Transition,
 } from "../../../shared/types";
+import { langNow, ruleText, useT } from "../i18n";
 
-/** Form controls shared by the editor's panels. */
-
-export const TRANSITION_LABELS: Record<Transition, string> = {
-  none: "None",
-  fade: "Fade",
-  "slide-left": "Slide from right",
-  "slide-up": "Slide up",
-  zoom: "Zoom",
-  flip: "Flip",
-};
+/** Form controls shared by the editor's panels. Their labels come from editor.fields in the translations. */
 
 export function CopyLink({ label, value }: { label: string; value: string }) {
+  const f = useT().editor.fields;
   const [copied, setCopied] = useState(false);
   return (
     <label className="field">
       {label}
       <div className="linkbox">
-        <input readOnly value={value} onFocus={(e) => e.target.select()} />
+        <input readOnly value={value} dir="ltr" onFocus={(e) => e.target.select()} />
         <button
           onClick={async () => {
             await navigator.clipboard.writeText(value);
@@ -64,8 +57,9 @@ export function CopyLink({ label, value }: { label: string; value: string }) {
             setTimeout(() => setCopied(false), 1500);
           }}
         >
-          {copied ? "Copied" : "Copy"}
+          {copied ? f.copied : f.copy}
         </button>
+        <span className="sr-only" role="status">{copied ? f.copied : ""}</span>
       </div>
     </label>
   );
@@ -77,6 +71,8 @@ export function MediaManager({ media, onMedia, upload: send, deleteMedia }: {
   upload: (file: File) => Promise<MediaInfo>;
   deleteMedia: (mediaId: string) => Promise<void>;
 }) {
+  const t = useT();
+  const f = t.editor.fields;
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -97,32 +93,30 @@ export function MediaManager({ media, onMedia, upload: send, deleteMedia }: {
 
   return (
     <div className="card stack">
-      <h3>Media library</h3>
-      <p className="muted" style={{ margin: 0 }}>
-        Upload music, pictures, videos, sound clips and fonts here. Music is picked for the screens below; pictures and clips are
-        picked on each question and answer; fonts appear in the theme's font menu.
-      </p>
+      <h3>{f.library}</h3>
+      <p className="muted" style={{ margin: 0 }}>{f.libraryHint}</p>
       {media.map((m) => (
         <div key={m.id} className="row">
-          <span style={{ flex: 1 }}>{KIND_ICON[mediaKindOf(m.mimeType) ?? "audio"]} {m.originalName} <span className="muted">({(m.size / 1024 / 1024).toFixed(1)} MB)</span></span>
+          <span style={{ flex: 1 }}><span aria-hidden="true">{KIND_ICON[mediaKindOf(m.mimeType) ?? "audio"]} </span><bdi>{m.originalName}</bdi> <span className="muted">({f.mb((m.size / 1024 / 1024).toFixed(1))})</span></span>
           <MediaThumb m={m} />
           <button
             className="danger"
+            aria-label={t.create.actionOn(t.common.delete, m.originalName)}
             onClick={async () => {
-              if (!confirm(`Delete "${m.originalName}"? Music screens using it fall back to the default track; questions and answers using it lose it.`)) return;
+              if (!confirm(f.deleteFileConfirm(m.originalName))) return;
               await deleteMedia(m.id);
               onMedia(media.filter((x) => x.id !== m.id));
             }}
           >
-            Delete
+            {t.common.delete}
           </button>
         </div>
       ))}
       <div className="row">
-        <input ref={input} type="file" accept={ACCEPT.all} disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-        {busy && <span className="muted">Uploading…</span>}
+        <input ref={input} type="file" aria-label={f.uploadFile} accept={ACCEPT.all} disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+        {busy && <span className="muted" role="status">{f.uploading}</span>}
       </div>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -146,12 +140,12 @@ export function MediaThumb({ m }: { m: MediaInfo }) {
 
 export function FontSample({ m }: { m: MediaInfo }) {
   useUploadedFont(m.id);
-  return <span className="font-sample" style={{ fontFamily: `"${uploadedFontFamily(m.id)}", sans-serif` }}>Aa אב 123</span>;
+  return <span className="font-sample" aria-hidden="true" style={{ fontFamily: `"${uploadedFontFamily(m.id)}", sans-serif` }}>Aa אב Éé 123</span>;
 }
 
 /** Pick from the library (filtered to `kinds`) or upload a new file straight away. */
 export function MediaPicker({
-  value, media, kinds, accept, emptyLabel, onChange, onUpload, compact = false,
+  value, media, kinds, accept, emptyLabel, onChange, onUpload, compact = false, label,
 }: {
   value: string | null;
   media: MediaInfo[];
@@ -161,7 +155,10 @@ export function MediaPicker({
   onChange: (id: string | null) => void;
   onUpload: (file: File) => Promise<MediaInfo>;
   compact?: boolean;
+  /** Accessible name of the menu (defaults to emptyLabel). */
+  label?: string;
 }) {
+  const f = useT().editor.fields;
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -172,7 +169,7 @@ export function MediaPicker({
     setError("");
     try {
       const m = await onUpload(file);
-      if (!kinds.includes(mediaKindOf(m.mimeType)!)) setError("That file type can't be used here; it was added to the library.");
+      if (!kinds.includes(mediaKindOf(m.mimeType)!)) setError(f.wrongType);
       else onChange(m.id);
     } catch (e: any) {
       setError(e.message);
@@ -184,29 +181,18 @@ export function MediaPicker({
 
   return (
     <span className="media-picker">
-      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)} style={compact ? { maxWidth: 150 } : undefined}>
+      <select value={value ?? ""} aria-label={label ?? emptyLabel} onChange={(e) => onChange(e.target.value || null)} style={compact ? { maxWidth: 150 } : undefined}>
         <option value="">{emptyLabel}</option>
         {choices.map((m) => <option key={m.id} value={m.id}>{KIND_ICON[mediaKindOf(m.mimeType)!]} {m.originalName}</option>)}
       </select>
-      <button type="button" disabled={busy} onClick={() => input.current?.click()} title="Upload a file">
-        {busy ? "Uploading…" : "⬆ Upload"}
+      <button type="button" disabled={busy} onClick={() => input.current?.click()} title={f.uploadFile}>
+        {busy ? f.uploading : f.upload}
       </button>
       <input ref={input} type="file" accept={accept} hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-      {error && <span className="error">{error}</span>}
+      {error && <span className="error" role="alert">{error}</span>}
     </span>
   );
 }
-
-export const SCREEN_LABELS: Record<"default" | MusicScreen, string> = {
-  default: "Default track",
-  lobby: "Lobby",
-  intro: "Segment title screen",
-  question: "Question",
-  reveal: "Answer reveal",
-  leaderboard: "Leaderboard",
-  elimination: "Elimination",
-  final: "Final results",
-};
 
 /** One row per screen: a track picker plus a loop / play-once toggle. */
 export function MusicSlots<K extends "default" | MusicScreen>(props: {
@@ -216,6 +202,7 @@ export function MusicSlots<K extends "default" | MusicScreen>(props: {
   emptyLabel: (k: K) => string;
   onChange: (v: Partial<Record<K, MusicSlot>>) => void;
 }) {
+  const f = useT().editor.fields;
   const { value } = props;
   const media = props.media.filter((m) => mediaKindOf(m.mimeType) === "audio");
   const set = (k: K, slot: MusicSlot | null) => {
@@ -230,20 +217,20 @@ export function MusicSlots<K extends "default" | MusicScreen>(props: {
         const slot = value[k];
         return (
           <div key={k} className="music-slot">
-            <span>{SCREEN_LABELS[k]}</span>
-            <select value={slot?.mediaId ?? ""} onChange={(e) => set(k, e.target.value ? { mediaId: e.target.value, loop: slot?.loop ?? true } : null)}>
+            <span id={`music-${k}`}>{f.screens[k]}</span>
+            <select aria-labelledby={`music-${k}`} value={slot?.mediaId ?? ""} onChange={(e) => set(k, e.target.value ? { mediaId: e.target.value, loop: slot?.loop ?? true } : null)}>
               <option value="">{props.emptyLabel(k)}</option>
               {media.map((m) => <option key={m.id} value={m.id}>{m.originalName}</option>)}
             </select>
-            <select value={slot ? (slot.loop ? "loop" : "once") : ""} disabled={!slot} onChange={(e) => slot && set(k, { ...slot, loop: e.target.value === "loop" })}>
+            <select aria-label={f.repeatOf(f.screens[k])} value={slot ? (slot.loop ? "loop" : "once") : ""} disabled={!slot} onChange={(e) => slot && set(k, { ...slot, loop: e.target.value === "loop" })}>
               {!slot && <option value="" />}
-              <option value="loop">Loop</option>
-              <option value="once">Play once</option>
+              <option value="loop">{f.loop}</option>
+              <option value="once">{f.playOnce}</option>
             </select>
           </div>
         );
       })}
-      {media.length === 0 && <span className="muted">Upload tracks in the Media library (Settings tab) to pick them here.</span>}
+      {media.length === 0 && <span className="muted">{f.noTracks}</span>}
     </div>
   );
 }
@@ -255,12 +242,7 @@ export function scrubMusic<T extends Partial<Record<string, MusicSlot>>>(music: 
 
 // ======================= theme fields =======================
 
-export const THEME_COLOR_FIELDS: { key: keyof Theme; label: string }[] = [
-  { key: "background", label: "Background" },
-  { key: "surface", label: "Panels" },
-  { key: "text", label: "Text" },
-  { key: "accent", label: "Accent (timer, code)" },
-];
+export const THEME_COLOR_FIELDS = ["background", "surface", "text", "accent"] as const;
 
 /**
  * Edits a full theme, or (with `base`) a partial override where each field can
@@ -273,49 +255,58 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
   onUpload: (file: File) => Promise<MediaInfo>;
   onChange: (t: ThemeOverride) => void;
 }) {
+  const f = useT().editor.fields;
   const isOverride = !!base;
   const value = (k: keyof Theme) => (theme[k] ?? base?.[k]) as any;
   const set = (k: keyof Theme, v: any) => onChange({ ...theme, [k]: v });
   const unset = (k: keyof Theme) => {
     const { [k]: _, ...rest } = theme as ThemeOverride;
     if (k === "fontFamily") delete (rest as ThemeOverride).fontMediaId; // the font is one choice
+    if (k === "optionColors") delete (rest as ThemeOverride).optionTextColors; // answer colors and their text go together
     onChange(rest);
   };
   const OverrideToggle = ({ k }: { k: keyof Theme }) =>
     isOverride ? (
       <input
         type="checkbox"
-        title="Override the quiz default"
+        title={f.override}
+        aria-label={f.overrideOf(f.themeKeys[k as keyof typeof f.themeKeys] ?? String(k))}
         checked={theme[k] !== undefined}
         onChange={(e) => {
           if (!e.target.checked) return unset(k);
           // The font is one choice: start the override from the quiz's family and uploaded font together.
           if (k === "fontFamily") return onChange({ ...theme, fontFamily: value("fontFamily"), fontMediaId: value("fontMediaId") ?? null });
+          if (k === "optionColors") return onChange({ ...theme, optionColors: value("optionColors"), optionTextColors: value("optionTextColors") ?? null });
           set(k, value(k));
         }}
       />
     ) : null;
 
   const optionColors: string[] = value("optionColors");
+  const optionTextColors: (string | null)[] = value("optionTextColors") ?? [];
+  const answerColorsOff = isOverride && theme.optionColors === undefined;
+  const [textFor, setTextFor] = useState<number | null>(null);
+  const colorAt = (i: number) => optionColors[i] ?? DEFAULT_THEME.optionColors[i];
   const fonts = media.filter((m) => mediaKindOf(m.mimeType) === "font");
   useUploadedFont(value("fontMediaId"));
 
   return (
     <div className="stack">
       <div className="theme-grid">
-        {THEME_COLOR_FIELDS.map(({ key, label }) => (
+        {THEME_COLOR_FIELDS.map((key) => (
           <div key={key} className="row">
             <span className="row" style={{ gap: 6 }}>
-              <OverrideToggle k={key} /> {label}
+              <OverrideToggle k={key} /> {f.themeKeys[key]}
             </span>
-            <input type="color" value={value(key)} disabled={isOverride && theme[key] === undefined} onChange={(e) => set(key, e.target.value)} />
+            <input type="color" aria-label={f.themeKeys[key]} value={value(key)} disabled={isOverride && theme[key] === undefined} onChange={(e) => set(key, e.target.value)} />
           </div>
         ))}
         <div className="row">
           <span className="row" style={{ gap: 6 }}>
-            <OverrideToggle k="fontFamily" /> Font
+            <OverrideToggle k="fontFamily" /> <span id="theme-font">{f.themeKeys.fontFamily}</span>
           </span>
           <select
+            aria-labelledby="theme-font"
             value={value("fontMediaId") ? `media:${value("fontMediaId")}` : value("fontFamily")}
             disabled={isOverride && theme.fontFamily === undefined}
             onChange={(e) => {
@@ -326,60 +317,89 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
             }}
           >
             {fonts.map((m) => <option key={m.id} value={`media:${m.id}`}>🔤 {m.originalName.replace(/\.[^.]+$/, "")}</option>)}
-            <option value="system-ui, sans-serif">System</option>
-            <option value="Georgia, serif">Serif</option>
-            <option value="'Trebuchet MS', sans-serif">Rounded</option>
-            <option value="'Courier New', monospace">Typewriter</option>
-            <option value="Impact, 'Arial Black', sans-serif">Impact</option>
+            <option value="system-ui, sans-serif">{f.fonts.system}</option>
+            <option value="Georgia, serif">{f.fonts.serif}</option>
+            <option value="'Trebuchet MS', sans-serif">{f.fonts.rounded}</option>
+            <option value="'Courier New', monospace">{f.fonts.typewriter}</option>
+            <option value="Impact, 'Arial Black', sans-serif">{f.fonts.impact}</option>
+            <option value="'Atkinson Hyperlegible', system-ui, sans-serif">{f.fonts.readable}</option>
           </select>
         </div>
       </div>
       <div className="row">
         <span className="row" style={{ gap: 6 }}>
-          <OverrideToggle k="optionColors" /> Answer colors
+          <OverrideToggle k="optionColors" /> {f.themeKeys.optionColors}
         </span>
         {Array.from({ length: MAX_OPTIONS }, (_, i) => (
-          <input
-            key={i}
-            type="color"
-            title={`Option ${OPTION_LETTERS[i]}`}
-            value={optionColors[i] ?? DEFAULT_THEME.optionColors[i]}
-            disabled={isOverride && theme.optionColors === undefined}
-            onChange={(e) => {
-              const next = Array.from({ length: MAX_OPTIONS }, (_, k) => optionColors[k] ?? DEFAULT_THEME.optionColors[k]);
-              next[i] = e.target.value;
-              set("optionColors", next);
-            }}
-          />
+          <span key={i} className="answer-color-pair">
+            <input
+              type="color"
+              title={f.answerColor(OPTION_LETTERS[i])}
+              aria-label={f.answerColor(OPTION_LETTERS[i])}
+              value={colorAt(i)}
+              disabled={answerColorsOff}
+              onChange={(e) => {
+                const next = Array.from({ length: MAX_OPTIONS }, (_, k) => colorAt(k));
+                next[i] = e.target.value;
+                set("optionColors", next);
+              }}
+            />
+            <button
+              type="button"
+              className="answer-text-chip"
+              title={f.answerTextButton(OPTION_LETTERS[i])}
+              aria-label={f.answerTextButton(OPTION_LETTERS[i])}
+              disabled={answerColorsOff}
+              style={{ background: colorAt(i), color: answerTextColor({ optionColors, optionTextColors }, i) }}
+              onClick={() => setTextFor(i)}
+            >
+              Aa
+            </button>
+          </span>
         ))}
       </div>
+      {textFor !== null && (
+        <AnswerTextPicker
+          index={textFor}
+          background={colorAt(textFor)}
+          current={optionTextColors[textFor] ?? null}
+          shown={answerTextColor({ optionColors, optionTextColors }, textFor)}
+          onPick={(c) => {
+            const next = Array.from({ length: MAX_OPTIONS }, (_, k) => optionTextColors[k] ?? null);
+            next[textFor] = c;
+            // Answer colors and their text go together (one override switch).
+            onChange({ ...theme, optionColors: Array.from({ length: MAX_OPTIONS }, (_, k) => colorAt(k)), optionTextColors: next.some((x) => x) ? next : null });
+          }}
+          onClose={() => setTextFor(null)}
+        />
+      )}
       <div className="stack backdrop-fields">
         <span className="row" style={{ gap: 6 }}>
-          <OverrideToggle k="progress" /> <strong>Question counter</strong>
+          <OverrideToggle k="progress" /> <strong>{f.themeKeys.progress}</strong>
         </span>
         {isOverride && theme.progress === undefined ? (
-          <span className="muted">Uses the quiz's question counter.</span>
+          <span className="muted">{f.usesQuizCounter}</span>
         ) : (
           <ProgressFields value={value("progress") ?? DEFAULT_PROGRESS} onChange={(p) => set("progress", p)} />
         )}
       </div>
       <div className="stack backdrop-fields">
         <span className="row" style={{ gap: 6 }}>
-          <OverrideToggle k="reveal" /> <strong>Correct answer highlight</strong>
+          <OverrideToggle k="reveal" /> <strong>{f.themeKeys.reveal}</strong>
         </span>
         {isOverride && theme.reveal === undefined ? (
-          <span className="muted">Uses the quiz's highlight.</span>
+          <span className="muted">{f.usesQuizHighlight}</span>
         ) : (
           <RevealFields value={value("reveal") ?? DEFAULT_REVEAL} onChange={(r) => set("reveal", r)} />
         )}
       </div>
       <div className="stack backdrop-fields">
         <span className="row" style={{ gap: 6 }}>
-          <OverrideToggle k="backdrop" /> <strong>Background effects</strong>
-          <span className="muted">— shown on the projector only</span>
+          <OverrideToggle k="backdrop" /> <strong>{f.themeKeys.backdrop}</strong>
+          <span className="muted">— {f.projectorOnly}</span>
         </span>
         {isOverride && theme.backdrop === undefined ? (
-          <span className="muted">Uses the quiz's background effects.</span>
+          <span className="muted">{f.usesQuizBackdrop}</span>
         ) : (
           <BackdropFields
             value={(value("backdrop") as BackdropConfig | null | undefined) ?? { pattern: null, falling: null }}
@@ -396,20 +416,8 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
 
 // ======================= background effects =======================
 
-export const PATTERN_LABELS: Record<PatternKind, string> = {
-  stripes: "Diagonal stripes",
-  squares: "Checkered squares",
-  diamonds: "Diamonds",
-  dots: "Dots",
-  stars: "Six-pointed stars",
-  flames: "Flickering flames",
-  matrix: "Falling binary (matrix rain)",
-  image: "My picture, repeated",
-};
-
-export const DIRECTION_LABELS: Record<PatternDirection, string> = {
-  up: "↑ Up", down: "↓ Down", left: "← Left", right: "→ Right",
-  "up-left": "↖ Up-left", "up-right": "↗ Up-right", "down-left": "↙ Down-left", "down-right": "↘ Down-right",
+const DIRECTION_ARROWS: Record<PatternDirection, string> = {
+  up: "↑", down: "↓", left: "←", right: "→", "up-left": "↖", "up-right": "↗", "down-left": "↙", "down-right": "↘",
 };
 
 export function Slider({ label, value, min, max, step = 1, unit, onChange }: {
@@ -417,7 +425,7 @@ export function Slider({ label, value, min, max, step = 1, unit, onChange }: {
 }) {
   return (
     <label className="field slider">
-      <span>{label}: <strong>{value}{unit}</strong></span>
+      <span>{label}: <strong><bdi>{value.toLocaleString(langNow())}{unit}</bdi></strong></span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
     </label>
   );
@@ -430,6 +438,7 @@ export function PicturePicks({ ids, media, onUpload, onChange }: {
   onUpload: (file: File) => Promise<MediaInfo>;
   onChange: (ids: string[]) => void;
 }) {
+  const f = useT().editor.fields;
   const max = BACKDROP_LIMITS.maxFallingImages;
   const images = media.filter((m) => mediaKindOf(m.mimeType) === "image");
   const input = useRef<HTMLInputElement>(null);
@@ -452,7 +461,7 @@ export function PicturePicks({ ids, media, onUpload, onChange }: {
             </label>
           );
         })}
-        <button type="button" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Uploading…" : "⬆ Upload picture"}</button>
+        <button type="button" disabled={busy} onClick={() => input.current?.click()}>{busy ? f.uploading : f.uploadPicture}</button>
         <input
           ref={input}
           type="file"
@@ -465,7 +474,7 @@ export function PicturePicks({ ids, media, onUpload, onChange }: {
             setError("");
             try {
               const m = await onUpload(file);
-              if (mediaKindOf(m.mimeType) !== "image") setError("Only pictures can be used here; the file was added to the library.");
+              if (mediaKindOf(m.mimeType) !== "image") setError(f.picturesOnly);
               else if (ids.length < max) onChange([...ids, m.id]);
             } catch (err: any) {
               setError(err.message);
@@ -476,8 +485,8 @@ export function PicturePicks({ ids, media, onUpload, onChange }: {
           }}
         />
       </div>
-      {error && <div className="error">{error}</div>}
-      {ids.length === 0 && <span className="muted">Tick at least one picture (PNGs with a transparent background look best).</span>}
+      {error && <div className="error" role="alert">{error}</div>}
+      {ids.length === 0 && <span className="muted">{f.tickPicture}</span>}
     </>
   );
 }
@@ -489,6 +498,7 @@ export function BackdropFields({ value, accent, media, onUpload, onChange }: {
   onUpload: (file: File) => Promise<MediaInfo>;
   onChange: (b: BackdropConfig) => void;
 }) {
+  const tf = useT().editor.fields;
   const L = BACKDROP_LIMITS;
   const p = value.pattern;
   const f = value.falling;
@@ -499,7 +509,7 @@ export function BackdropFields({ value, accent, media, onUpload, onChange }: {
       {/* ---- pattern layer ---- */}
       <div className="row">
         <label className="field">
-          Pattern
+          {tf.pattern}
           <select
             value={p?.kind ?? ""}
             onChange={(e) => {
@@ -507,31 +517,31 @@ export function BackdropFields({ value, accent, media, onUpload, onChange }: {
               onChange({ ...value, pattern: kind ? { ...(p ?? { ...DEFAULT_PATTERN, color: accent }), kind } : null });
             }}
           >
-            <option value="">None</option>
-            {PATTERN_KINDS.map((k) => <option key={k} value={k}>{PATTERN_LABELS[k]}</option>)}
+            <option value="">{tf.none}</option>
+            {PATTERN_KINDS.map((k) => <option key={k} value={k}>{tf.patterns[k]}</option>)}
           </select>
         </label>
         {p?.kind === "image" && (
           <label className="field">
-            Picture
-            <MediaPicker value={p.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel="Choose a picture" onChange={(mediaId) => setP({ mediaId })} onUpload={onUpload} />
+            {tf.picture}
+            <MediaPicker value={p.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} label={tf.picture} emptyLabel={tf.choosePicture} onChange={(mediaId) => setP({ mediaId })} onUpload={onUpload} />
           </label>
         )}
       </div>
       {p && (
         <div className="backdrop-grid">
-          <Slider label="Size" value={p.size} min={L.patternSize.min} max={L.patternSize.max} unit=" px" onChange={(size) => setP({ size })} />
-          <Slider label="Speed" value={p.speed} min={L.patternSpeed.min} max={L.patternSpeed.max} unit=" px/s" onChange={(speed) => setP({ speed })} />
-          <Slider label="Opacity" value={Math.round(p.opacity * 100)} min={0} max={100} unit="%" onChange={(o) => setP({ opacity: o / 100 })} />
+          <Slider label={tf.size} value={p.size} min={L.patternSize.min} max={L.patternSize.max} unit=" px" onChange={(size) => setP({ size })} />
+          <Slider label={tf.speed} value={p.speed} min={L.patternSpeed.min} max={L.patternSpeed.max} unit={tf.pxPerSec} onChange={(speed) => setP({ speed })} />
+          <Slider label={tf.opacity} value={Math.round(p.opacity * 100)} min={0} max={100} unit="%" onChange={(o) => setP({ opacity: o / 100 })} />
           <label className="field">
-            Direction
+            {tf.direction}
             <select value={p.direction} disabled={p.speed === 0} onChange={(e) => setP({ direction: e.target.value as PatternDirection })}>
-              {PATTERN_DIRECTIONS.map((d) => <option key={d} value={d}>{DIRECTION_LABELS[d]}</option>)}
+              {PATTERN_DIRECTIONS.map((d) => <option key={d} value={d}>{DIRECTION_ARROWS[d]} {tf.directions[d]}</option>)}
             </select>
           </label>
           {p.kind !== "image" && (
             <label className="field">
-              Color
+              {tf.color}
               <input type="color" value={p.color} onChange={(e) => setP({ color: e.target.value })} />
             </label>
           )}
@@ -541,22 +551,22 @@ export function BackdropFields({ value, accent, media, onUpload, onChange }: {
       {/* ---- falling layer ---- */}
       <label className="row" style={{ gap: 6 }}>
         <input type="checkbox" checked={!!f} onChange={(e) => onChange({ ...value, falling: e.target.checked ? { ...DEFAULT_FALLING } : null })} />
-        Falling pictures <span className="muted">— like snow; pick one or more pictures to mix</span>
+        {tf.falling} <span className="muted">— {tf.fallingHint}</span>
       </label>
       {f && (
         <>
           <PicturePicks ids={f.mediaIds} media={media} onUpload={onUpload} onChange={(mediaIds) => setF({ mediaIds })} />
           <div className="backdrop-grid">
-            <Slider label="Size" value={f.size} min={L.fallSize.min} max={L.fallSize.max} unit=" px" onChange={(size) => setF({ size })} />
-            <Slider label="Speed" value={f.speed} min={L.fallSpeed.min} max={L.fallSpeed.max} unit=" px/s" onChange={(speed) => setF({ speed })} />
-            <Slider label="Amount" value={f.density} min={L.density.min} max={L.density.max} unit="" onChange={(density) => setF({ density })} />
-            <Slider label="Opacity" value={Math.round(f.opacity * 100)} min={5} max={100} unit="%" onChange={(o) => setF({ opacity: o / 100 })} />
-            <Slider label="3D tumbling" value={f.tumble ?? 0} min={0} max={100} unit="%" onChange={(tumble) => setF({ tumble })} />
+            <Slider label={tf.size} value={f.size} min={L.fallSize.min} max={L.fallSize.max} unit=" px" onChange={(size) => setF({ size })} />
+            <Slider label={tf.speed} value={f.speed} min={L.fallSpeed.min} max={L.fallSpeed.max} unit={tf.pxPerSec} onChange={(speed) => setF({ speed })} />
+            <Slider label={tf.amount} value={f.density} min={L.density.min} max={L.density.max} unit="" onChange={(density) => setF({ density })} />
+            <Slider label={tf.opacity} value={Math.round(f.opacity * 100)} min={5} max={100} unit="%" onChange={(o) => setF({ opacity: o / 100 })} />
+            <Slider label={tf.tumbling} value={f.tumble ?? 0} min={0} max={100} unit="%" onChange={(tumble) => setF({ tumble })} />
             <label className="field">
-              Direction
+              {tf.direction}
               <select value={f.direction} onChange={(e) => setF({ direction: e.target.value as FallingLayer["direction"] })}>
-                <option value="down">↓ Fall down</option>
-                <option value="up">↑ Rise up</option>
+                <option value="down">↓ {tf.fallDown}</option>
+                <option value="up">↑ {tf.riseUp}</option>
               </select>
             </label>
           </div>
@@ -568,58 +578,57 @@ export function BackdropFields({ value, accent, media, onUpload, onChange }: {
 
 // ======================= counter, highlight, lobby & final =======================
 
-export const PROGRESS_LABELS: Record<ProgressKind, string> = { text: "Text (Question 3 / 20)", bar: "Progress bar", candles: "Candles lighting up" };
-export const REVEAL_LABELS: Record<RevealKind, string> = { outline: "Outline", glow: "Soft glow", pulse: "Pulsing glow", flicker: "Candle-like flicker" };
-
 export function ProgressFields({ value, onChange }: { value: ProgressStyle; onChange: (p: ProgressStyle) => void }) {
+  const f = useT().editor.fields;
   const L = CELEBRATION_LIMITS.candles;
   return (
     <div className="backdrop-grid">
       <label className="field">
-        Style
+        {f.style}
         <select value={value.kind} onChange={(e) => onChange({ ...value, kind: e.target.value as ProgressKind })}>
-          {PROGRESS_KINDS.map((k) => <option key={k} value={k}>{PROGRESS_LABELS[k]}</option>)}
+          {PROGRESS_KINDS.map((k) => <option key={k} value={k}>{f.progressKinds[k]}</option>)}
         </select>
       </label>
       {value.kind === "candles" && (
         <>
-          <Slider label="Candles" value={value.count} min={L.min} max={L.max} unit="" onChange={(count) => onChange({ ...value, count })} />
+          <Slider label={f.candles} value={value.count} min={L.min} max={L.max} unit="" onChange={(count) => onChange({ ...value, count })} />
           <label className="row" style={{ gap: 6, alignSelf: "center" }}>
             <input type="checkbox" checked={value.helper} onChange={(e) => onChange({ ...value, helper: e.target.checked })} />
-            Raised helper candle, always lit
+            {f.helperCandle}
           </label>
         </>
       )}
       {value.kind !== "text" && (
         <>
           <label className="field">
-            {value.kind === "candles" ? "Flame color" : "Fill color"}
+            {value.kind === "candles" ? f.flameColor : f.fillColor}
             <input type="color" value={value.color} onChange={(e) => onChange({ ...value, color: e.target.value })} />
           </label>
           <label className="field">
-            {value.kind === "candles" ? "Candle color" : "Track color"}
+            {value.kind === "candles" ? f.candleColor : f.trackColor}
             <input type="color" value={value.baseColor} onChange={(e) => onChange({ ...value, baseColor: e.target.value })} />
           </label>
         </>
       )}
       {value.kind === "candles" && (
-        <span className="muted" style={{ gridColumn: "1 / -1" }}>Candles light from the right, spread evenly over the questions; the last question lights them all.</span>
+        <span className="muted" style={{ gridColumn: "1 / -1" }}>{f.candlesHint}</span>
       )}
     </div>
   );
 }
 
 export function RevealFields({ value, onChange }: { value: RevealStyle; onChange: (r: RevealStyle) => void }) {
+  const f = useT().editor.fields;
   return (
     <div className="backdrop-grid">
       <label className="field">
-        Style
+        {f.style}
         <select value={value.kind} onChange={(e) => onChange({ ...value, kind: e.target.value as RevealKind })}>
-          {REVEAL_KINDS.map((k) => <option key={k} value={k}>{REVEAL_LABELS[k]}</option>)}
+          {REVEAL_KINDS.map((k) => <option key={k} value={k}>{f.revealKinds[k]}</option>)}
         </select>
       </label>
       <label className="field">
-        Color
+        {f.color}
         <input type="color" value={value.color} onChange={(e) => onChange({ ...value, color: e.target.value })} />
       </label>
     </div>
@@ -628,18 +637,19 @@ export function RevealFields({ value, onChange }: { value: RevealStyle; onChange
 
 // ======================= battle royale =======================
 
-export const RULE_LABELS: Record<EliminationType, { label: string; unit: string; default: number }> = {
-  percent: { label: "A percentage of remaining players", unit: "%", default: 25 },
-  min_points: { label: "Players below a total score", unit: "points", default: 1000 },
-  bottom_n: { label: "A number of lowest-ranked players", unit: "players", default: 1 },
-};
+const RULE_DEFAULTS: Record<EliminationType, number> = { percent: 25, min_points: 1000, bottom_n: 1 };
 
-export function EliminationField({ rule, onChange, label = "Elimination", noneLabel = "No elimination" }: {
+export function EliminationField({ rule, onChange, label, noneLabel }: {
   rule: EliminationRule | null;
   onChange: (r: EliminationRule | null) => void;
   label?: string;
+  /** null: no "none" choice. */
   noneLabel?: string | null;
 }) {
+  const t = useT();
+  const f = t.editor.fields;
+  label ??= f.elimination;
+  if (noneLabel === undefined) noneLabel = f.noElimination;
   return (
     <div className="stack">
       <div className="row">
@@ -649,18 +659,18 @@ export function EliminationField({ rule, onChange, label = "Elimination", noneLa
             value={rule?.type ?? ""}
             onChange={(e) => {
               const type = e.target.value as EliminationType | "";
-              onChange(type ? { type, value: rule?.type === type ? rule.value : RULE_LABELS[type].default } : null);
+              onChange(type ? { type, value: rule?.type === type ? rule.value : RULE_DEFAULTS[type] } : null);
             }}
           >
             {noneLabel !== null && <option value="">{noneLabel}</option>}
-            {(Object.keys(RULE_LABELS) as EliminationType[]).map((t) => (
-              <option key={t} value={t}>{RULE_LABELS[t].label}</option>
+            {(Object.keys(RULE_DEFAULTS) as EliminationType[]).map((k) => (
+              <option key={k} value={k}>{f.rules[k].label}</option>
             ))}
           </select>
         </label>
         {rule && (
           <label className="field" style={{ maxWidth: 160 }}>
-            {RULE_LABELS[rule.type].unit}
+            {f.rules[rule.type].unit}
             <input
               type="number"
               min={ELIMINATION_LIMITS[rule.type].min}
@@ -676,7 +686,7 @@ export function EliminationField({ rule, onChange, label = "Elimination", noneLa
       </div>
       {rule && (
         <span className="muted">
-          {describeRule(rule)}. Ties go to the faster player; players still tied all survive. At least the top player always survives.
+          {ruleText(t, rule)}. {f.tiesHint}
         </span>
       )}
     </div>

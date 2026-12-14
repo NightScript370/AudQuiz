@@ -5,20 +5,16 @@ import { useEffect, useState } from "react";
 import QuestionStage from "./QuestionStage";
 import { StageFrame, PhoneFrame, sampleHostState, samplePlayerState, sampleJoin } from "../editor/preview";
 import { Lobby, Leaderboard } from "../pages/HostGame";
+import { useT } from "../i18n";
 import { DEFAULT_THEME, type QuizInput, type PlayerState } from "../../../shared/types";
 
-const QUESTION = "Which planet has the most known moons?";
-const OPTIONS = [
-  { text: "Saturn", isCorrect: true },
-  { text: "Jupiter", isCorrect: false },
-  { text: "Uranus", isCorrect: false },
-  { text: "Neptune", isCorrect: false },
-];
+/** Answers in the demo; the first is right. */
+const OPTION_COUNT = 4;
 const COUNTS = [5, 2, 1, 0];
 const TIME = 20;
 
 const QUIZ: QuizInput = {
-  title: "Space trivia",
+  title: "",
   description: "",
   isPublic: false,
   mode: "classic",
@@ -30,8 +26,9 @@ const QUIZ: QuizInput = {
   royaleAuto: null,
   segments: [],
   questions: Array.from({ length: 10 }, () => ({
-    text: QUESTION, timeLimitSec: TIME, music: null, transition: null, theme: null, mediaId: null,
-    timerStart: "with_question", shuffleAnswers: false, options: OPTIONS.map((o) => ({ ...o, mediaId: null, pinned: false })),
+    text: "", timeLimitSec: TIME, music: null, transition: null, theme: null, mediaId: null,
+    timerStart: "with_question", shuffleAnswers: false,
+    options: Array.from({ length: OPTION_COUNT }, (_, i) => ({ text: "", isCorrect: i === 0, mediaId: null, pinned: false })),
   })) as QuizInput["questions"],
 };
 
@@ -71,7 +68,11 @@ export default function LandingDemo() {
   const secondsLeft = Math.max(0, TIME - Math.floor(elapsed / 1000));
   const tapped = phase === "question" && elapsed > 2500;
 
-  const host = sampleHostState(QUIZ, "lobby");
+  const t = useT();
+  const demo = t.landingDemo;
+  const OPTIONS = demo.options.map((text, i) => ({ text, isCorrect: i === 0 }));
+  const quiz = { ...QUIZ, title: demo.title };
+  const host = sampleHostState(quiz, "lobby");
   const { joinUrl, qrUrl } = sampleJoin();
   const board = {
     ...host,
@@ -81,27 +82,28 @@ export default function LandingDemo() {
 
   const playerPhase: PlayerState["phase"] = phase;
   const player: PlayerState = {
-    ...samplePlayerState(playerPhase, { questionIndex: phase === "lobby" ? -1 : 3, total: 10, optionColors: DEFAULT_THEME.optionColors, optionCount: OPTIONS.length }),
+    ...samplePlayerState(playerPhase, { questionIndex: phase === "lobby" ? -1 : 3, total: 10, optionColors: DEFAULT_THEME.optionColors, optionCount: OPTION_COUNT }),
     endsAt: phase === "question" ? startedAt + TIME * 1000 : null,
     serverNow: startedAt,
     canAnswer: phase === "question" && !tapped,
     answeredOption: tapped || phase === "reveal" || phase === "leaderboard" ? 0 : null,
+    text: null,
     result: phase === "reveal" || phase === "leaderboard" ? { correct: true, voided: false, points: 940, streak: 3, streakBonus: 100 } : null,
   };
 
   return (
-    <div className="landing-demo" aria-label="A game in progress: the big screen and a player's phone" role="img">
-      <div className="landing-projector" aria-hidden="true">
-        <StageFrame theme={DEFAULT_THEME} quizTitle={QUIZ.title} progress={phase === "question" || phase === "reveal" ? { index: 3, total: 10 } : undefined} corner={phase !== "lobby"} exact>
+    <div className="landing-demo" aria-label={demo.label} role="img">
+      <div className="landing-projector" aria-hidden="true" inert>
+        <StageFrame theme={DEFAULT_THEME} quizTitle={quiz.title} progress={phase === "question" || phase === "reveal" ? { index: 3, total: 10 } : undefined} corner={phase !== "lobby"} exact>
           {phase === "lobby" && <Lobby state={host} joinUrl={joinUrl} qrUrl={qrUrl} />}
           {(phase === "question" || phase === "reveal") && (
             <QuestionStage
-              text={QUESTION}
+              text={demo.question}
               options={OPTIONS}
               secondsLeft={phase === "question" ? secondsLeft : null}
               totalSeconds={TIME}
               reveal={phase === "reveal" ? { counts: COUNTS } : null}
-              sideInfo={phase === "question" ? <div className="side-pill"><strong>{tapped ? 6 : 3} / 8</strong> answered</div> : null}
+              sideInfo={phase === "question" ? <div className="side-pill"><strong>{tapped ? 6 : 3} / 8</strong> {t.host.answered}</div> : null}
             />
           )}
           {phase === "leaderboard" && <Leaderboard state={board} />}

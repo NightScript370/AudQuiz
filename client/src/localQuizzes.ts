@@ -9,6 +9,7 @@ import {
   type QuizFull,
   type QuizInput,
 } from "../../shared/types";
+import { tNow } from "./i18n";
 import { api } from "./lib";
 
 /** Same cap as the server's default, so a device-only quiz can later be saved to an account. */
@@ -60,7 +61,7 @@ function db(): Promise<IDBDatabase> {
         d.createObjectStore("media", { keyPath: "id" }).createIndex("quizId", "quizId");
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error("This browser can't store quizzes"));
+      req.onerror = () => reject(req.error ?? new Error(tNow().errors.noStorage));
     });
     dbPromise.catch(() => (dbPromise = null));
   }
@@ -155,14 +156,14 @@ function mediaInfos(media: MediaRecord[]): MediaInfo[] {
 
 export async function loadLocalQuiz(id: string): Promise<{ quiz: QuizFull; media: MediaInfo[] }> {
   const r = await getQuiz(id);
-  if (!r) throw new Error("This quiz isn't on this device. Device-only quizzes stay in the browser that made them.");
+  if (!r) throw new Error(tNow().errors.notOnDevice);
   const media = await mediaOf(id);
   return { quiz: toFull(r, media), media: mediaInfos(media) };
 }
 
 export async function saveLocalQuiz(id: string, input: QuizInput): Promise<QuizFull> {
   const r = await getQuiz(id);
-  if (!r) throw new Error("This quiz is no longer on this device");
+  if (!r) throw new Error(tNow().errors.noLongerOnDevice);
   const next: QuizRecord = { ...r, title: input.title, input: { ...input, isPublic: false }, updatedAt: new Date().toISOString() };
   await putQuiz(next);
   return toFull(next, await mediaOf(id));
@@ -190,7 +191,7 @@ function fileMime(file: File) {
 export async function addLocalMedia(quizId: string, file: File): Promise<MediaInfo> {
   const mimeType = fileMime(file);
   if (!mediaKindOf(mimeType)) throw new Error("Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg), an audio file or a font (WOFF2, WOFF, TTF, OTF)");
-  if (file.size > LOCAL_MAX_UPLOAD_MB * 1024 * 1024) throw new Error(`File is larger than ${LOCAL_MAX_UPLOAD_MB} MB`);
+  if (file.size > LOCAL_MAX_UPLOAD_MB * 1024 * 1024) throw new Error(tNow().server.fileTooBig({ maxMb: LOCAL_MAX_UPLOAD_MB }));
   const rec: MediaRecord = {
     id: newLocalId(),
     quizId,
@@ -245,7 +246,7 @@ export function scrubMissingMedia(input: QuizInput, ids: Set<string>): QuizInput
 /** What the server needs to host this quiz: its content and the types of its files (not the files). */
 export async function localQuizForHosting(id: string): Promise<{ quiz: QuizInput; media: { id: string; mimeType: string }[]; title: string; urls: Map<string, string> }> {
   const r = await getQuiz(id);
-  if (!r) throw new Error("This quiz isn't on this device. Device-only quizzes stay in the browser that made them.");
+  if (!r) throw new Error(tNow().errors.notOnDevice);
   const media = await mediaOf(id);
   const infos = mediaInfos(media);
   return {
@@ -258,7 +259,7 @@ export async function localQuizForHosting(id: string): Promise<{ quiz: QuizInput
 
 export async function localSummary(id: string) {
   const r = await getQuiz(id);
-  if (!r) throw new Error("This quiz isn't on this device. Device-only quizzes stay in the browser that made them.");
+  if (!r) throw new Error(tNow().errors.notOnDevice);
   return { id, title: r.title, description: r.input.description, isPublic: false, questionCount: r.input.questions.length, updatedAt: r.updatedAt };
 }
 
@@ -269,13 +270,13 @@ export async function localSummary(id: string) {
  */
 export async function saveLocalToAccount(id: string, onProgress?: (text: string) => void): Promise<string> {
   const r = await getQuiz(id);
-  if (!r) throw new Error("This quiz is no longer on this device");
+  if (!r) throw new Error(tNow().errors.noLongerOnDevice);
   const media = await mediaOf(id);
-  const created = await api.createQuiz(r.title || "Untitled quiz");
+  const created = await api.createQuiz(r.title || tNow().editor.untitled);
   try {
     let json = JSON.stringify(scrubMissingMedia(r.input, new Set(media.map((m) => m.id))));
     for (const [i, m] of media.entries()) {
-      onProgress?.(`Uploading file ${i + 1} of ${media.length}…`);
+      onProgress?.(tNow().editor.uploadingFile(i + 1, media.length));
       const uploaded = await api.uploadMedia(created.id, "", new File([m.blob], m.originalName, { type: m.mimeType }));
       json = json.split(JSON.stringify(m.id)).join(JSON.stringify(uploaded.id));
     }

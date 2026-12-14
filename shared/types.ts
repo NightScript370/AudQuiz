@@ -36,6 +36,12 @@ export interface Theme {
   accent: string;
   fontFamily: string;
   optionColors: string[]; // up to MAX_OPTIONS colors
+  /**
+   * Each answer's text color, picked by the author; null or missing = automatic (a shade of the
+   * answer color). Always shown at 4.5:1 or better: a color that falls short is moved toward
+   * white or black until it reads (see `answerTextColor`).
+   */
+  optionTextColors?: (string | null)[] | null;
   /** Uploaded font (a media file) used before `fontFamily`; null = just `fontFamily`. */
   fontMediaId?: string | null;
   /** Animated background behind the projector screen; missing/null = plain background color. */
@@ -244,6 +250,59 @@ export function uploadedFontFamily(mediaId: string): string {
   return `aq-font-${mediaId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 }
 
+/** Relative luminance of a #rrggbb color (WCAG 2.x). */
+function luminance(hex: string): number {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return 0;
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The WCAG contrast ratio of two colors, from 1 to 21. */
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Text contrast every answer gets (WCAG AA for normal text). */
+export const ANSWER_TEXT_CONTRAST = 4.5;
+
+/**
+ * Text color for `bg`: `wanted` (default: `bg` itself) moved toward white or black just enough to
+ * reach 4.5:1 — so with no `wanted` it's a shade of the background. At worst it ends at white or
+ * black, so it always passes; a `wanted` that already passes is returned as is.
+ */
+export function textColorOn(bg: string, wanted?: string | null): string {
+  const hex = /^#?([0-9a-f]{6})$/i;
+  if (!hex.test(bg.trim())) return "#ffffff";
+  const from = wanted && hex.test(wanted.trim()) ? wanted.trim() : bg;
+  const n = parseInt(hex.exec(from)![1], 16);
+  const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  // Toward whichever of white or black stands out more on the background.
+  const target = contrastRatio("#ffffff", bg) >= contrastRatio("#000000", bg) ? 255 : 0;
+  const mix = (t: number) =>
+    "#" + rgb.map((v) => Math.round(v + (target - v) * t).toString(16).padStart(2, "0")).join("");
+  if (from !== bg && contrastRatio(from, bg) >= ANSWER_TEXT_CONTRAST) return from.toLowerCase();
+  // The smallest step toward white/black that reaches 4.5:1 (contrast grows with the step).
+  let lo = 0;
+  let hi = 1;
+  for (let k = 0; k < 16; k++) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(mix(mid), bg) >= ANSWER_TEXT_CONTRAST) hi = mid;
+    else lo = mid;
+  }
+  return mix(hi);
+}
+
+/** The text color answer `i` is shown in: the author's pick (kept readable) or automatic. */
+export function answerTextColor(theme: Pick<Theme, "optionColors" | "optionTextColors">, i: number): string {
+  return textColorOn(theme.optionColors[i] ?? DEFAULT_THEME.optionColors[i], theme.optionTextColors?.[i]);
+}
+
 export function themeToCssVars(theme: Theme): Record<string, string> {
   const vars: Record<string, string> = {
     "--aq-bg": theme.background,
@@ -253,7 +312,10 @@ export function themeToCssVars(theme: Theme): Record<string, string> {
     "--aq-font": theme.fontMediaId ? `"${uploadedFontFamily(theme.fontMediaId)}", ${theme.fontFamily}` : theme.fontFamily,
     "--aq-reveal": theme.reveal?.color ?? "#ffffff",
   };
-  theme.optionColors.forEach((c, i) => (vars[`--aq-option-${i + 1}`] = c));
+  theme.optionColors.forEach((c, i) => {
+    vars[`--aq-option-${i + 1}`] = c;
+    vars[`--aq-option-${i + 1}-text`] = answerTextColor(theme, i);
+  });
   return vars;
 }
 
@@ -725,12 +787,18 @@ export const TEAM_COLORS: { name: string; hex: string }[] = [
   { name: "Navy", hex: "#1e40af" },
 ];
 
-/** Default name and color for the team at `index` (0-based). */
-export function defaultTeam(index: number, style: TeamNameStyle): { name: string; color: string } {
+/**
+ * A team still named by default ("Red", "Team 3"): each screen shows that name in its own
+ * language. null once someone renames the team.
+ */
+export type TeamAutoName = { style: TeamNameStyle; index: number } | null;
+
+/** Default name (English), color and auto-name for the team at `index` (0-based). */
+export function defaultTeam(index: number, style: TeamNameStyle): { name: string; color: string; auto: TeamAutoName } {
   const c = TEAM_COLORS[index % TEAM_COLORS.length];
   const round = Math.floor(index / TEAM_COLORS.length);
   const name = style === "numbers" ? `Team ${index + 1}` : round === 0 ? c.name : `${c.name} ${round + 1}`;
-  return { name, color: c.hex };
+  return { name, color: c.hex, auto: { style, index } };
 }
 
 export const MAX_TEAM_NAME_LENGTH = 24;
@@ -739,6 +807,7 @@ export const MAX_TEAM_NAME_LENGTH = 24;
 export interface TeamStanding {
   id: string;
   name: string;
+  auto: TeamAutoName;
   color: string;
   memberIds: string[];
   score: number;
@@ -884,12 +953,20 @@ export interface PlayerState {
   totalQuestions: number;
   optionCount: number;
   optionColors: string[];
+  /** Each answer's text color, already made readable on its answer color. */
+  optionTextColors: string[];
   endsAt: number | null;
   serverNow: number;
   canAnswer: boolean; // false if joined mid-question or already answered
   /** The question's clip is playing on the big screen; answers open when it ends. */
   awaitingMedia: boolean;
   answeredOption: number | null; // index
+  /**
+   * The current question's words, for players who turn on "Show questions on my phone" (screen
+   * readers, low vision). `correct` (option indexes) only once the answer is revealed. Empty
+   * option text = a picture answer.
+   */
+  text: { question: string; options: string[]; correct: number[] | null } | null;
   /** Set at reveal. points includes streakBonus. */
   result: { correct: boolean; voided: boolean; points: number; streak: number; streakBonus: number } | null;
   /** Streak bonuses are on in this game. */
@@ -903,16 +980,19 @@ export interface PlayerState {
   standing: { of: number; ahead: { name: string; gap: number } | null; leadBy: number | null } | null;
   royale: (RoyaleState & { eliminated: boolean; eliminatedNow: boolean }) | null;
   /** The player's team, if teams are on and they have one. */
-  team: { id: string; name: string; color: string; score: number; rank: number; teamCount: number } | null;
+  team: { id: string; name: string; auto: TeamAutoName; color: string; score: number; rank: number; teamCount: number } | null;
   /** Set when the player must pick a team themselves ("players choose"). */
-  teamChoice: { id: string; name: string; color: string; members: number; full: boolean }[] | null;
+  teamChoice: { id: string; name: string; auto: TeamAutoName; color: string; members: number; full: boolean }[] | null;
   /** On a segment's title screen: what is coming up. */
   segment: { name: string; description: string; pointsMultiplier: number } | null;
 }
 
 export interface Ack<T = {}> {
   ok: boolean;
+  /** English text of a refusal; `code` and `params` let each screen show it in its language (shared/messages.ts). */
   error?: string;
+  code?: string;
+  params?: Record<string, unknown>;
   data?: T;
 }
 

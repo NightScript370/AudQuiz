@@ -5,6 +5,7 @@ import { userFromCookie, liveGameLimitOf } from "./auth";
 import { config } from "./config";
 import { connectionLimiter, joinLimiter, socketIp } from "./limits";
 import { saveReport } from "./routes/reports";
+import { msg, type ServerMessage } from "../../shared/messages";
 import { isClean } from "./wordFilter";
 import { canHost, cleanQuiz, quizInputSchema, type MediaKinds } from "./routes/quizzes";
 import { RoomRegistry, type Room } from "./rooms";
@@ -16,11 +17,11 @@ const LOCAL_MEDIA_ID = /^local-[A-Za-z0-9_-]{1,58}$/;
 type Reply = (ack: Ack<any>) => void;
 
 /** Collapses spaces and checks length and words; returns the clean name or an error. */
-function cleanName(name: unknown): { name: string } | { error: string } {
+function cleanName(name: unknown): { name: string } | { error: ServerMessage } {
   const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
-  if (!clean) return { error: "Please enter a name" };
-  if (clean.length > MAX_NAME_LENGTH) return { error: `Name must be at most ${MAX_NAME_LENGTH} characters` };
-  if (!isClean(clean)) return { error: "Please choose a different name" };
+  if (!clean) return { error: msg("enterName") };
+  if (clean.length > MAX_NAME_LENGTH) return { error: msg("nameTooLong", { max: MAX_NAME_LENGTH }) };
+  if (!isClean(clean)) return { error: msg("pickOtherName") };
   return { name: clean };
 }
 
@@ -51,7 +52,7 @@ function on(socket: Socket, event: string, fn: (payload: any, reply: Reply) => P
       await fn(payload ?? {}, reply);
     } catch (e) {
       console.error(`[socket] ${event} failed`, e);
-      reply({ ok: false, error: "Server error" });
+      reply({ ok: false, ...msg("serverError") });
     }
   });
 }
@@ -63,19 +64,18 @@ export function attachSocketHandlers(io: Server) {
   // Many new connections from one address in a short time: a script, not a crowd.
   io.use((socket, next) => {
     if (connectionLimiter.hit(socketIp(socket))) return next();
-    next(new Error("Too many connections from your network. Please wait a minute and try again."));
+    next(Object.assign(new Error(msg("tooManyConnections").error), { data: msg("tooManyConnections") }));
   });
 
   /** Refuses a new game when this account (or, signed out, this address) already runs as many as it may. */
-  function liveGameLimitError(socket: Socket, user: User | null): { runner: string; error?: string } {
+  function liveGameLimitError(socket: Socket, user: User | null): { runner: string; error?: ServerMessage } {
     const runner = user ? `user:${user.id}` : `ip:${socketIp(socket)}`;
     const max = user ? liveGameLimitOf(user) : config.anonLiveGamesPerIp;
     if (max === null) return { runner };
     let running = 0;
     for (const room of rooms.all()) if (roomRunners.get(room) === runner) running++;
     if (running < max) return { runner };
-    const who = user ? "Your account" : "Your network";
-    return { runner, error: `${who} already has ${running} ${running === 1 ? "game" : "games"} running, the most at once. End one first (a game also ends a few minutes after its host screen is closed).` };
+    return { runner, error: msg("liveGameLimit", { signedIn: !!user, running }) };
   }
 
   function hostRoomOf(socket: Socket): Room | undefined {
@@ -96,15 +96,15 @@ export function attachSocketHandlers(io: Server) {
     // ---------------- host ----------------
 
     on(socket, "host:create", async ({ quizId, key }, reply) => {
-      if (typeof quizId !== "string") return reply({ ok: false, error: "Missing quiz" });
+      if (typeof quizId !== "string") return reply({ ok: false, ...msg("missingQuiz") });
       const quiz = await prisma.quiz.findUnique({ where: { id: quizId }, include: quizInclude });
       const user = await userFromCookie(socket.handshake.headers.cookie);
       if (!quiz || !canHost(quiz, user, key)) {
-        return reply({ ok: false, error: "Quiz not found or you don't have access to it" });
+        return reply({ ok: false, ...msg("noQuizAccess") });
       }
-      if (quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
+      if (quiz.questions.length === 0) return reply({ ok: false, ...msg("noQuestions") });
       const live = liveGameLimitError(socket, user);
-      if (live.error) return reply({ ok: false, error: live.error });
+      if (live.error) return reply({ ok: false, ...live.error });
       openRoom(toQuizFull(quiz), live.runner, reply, user ? { hostId: user.id, quizId: quiz.id } : null);
     });
 
@@ -114,18 +114,18 @@ export function attachSocketHandlers(io: Server) {
       const parsed = quizInputSchema.safeParse(raw);
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
-        return reply({ ok: false, error: `This quiz can't be played yet: ${issue?.path.join(".")} ${issue?.message}` });
+        return reply({ ok: false, ...msg("cantPlayYet", { detail: `${issue?.path.join(".")} ${issue?.message}` }) });
       }
       const kinds: MediaKinds = new Map();
       for (const m of Array.isArray(media) ? media.slice(0, 1000) : []) {
         if (m && typeof m.id === "string" && LOCAL_MEDIA_ID.test(m.id) && typeof m.mimeType === "string") kinds.set(m.id, mediaKindOf(m.mimeType));
       }
       const cleaned = cleanQuiz(parsed.data, kinds);
-      if (!cleaned.ok) return reply({ ok: false, error: cleaned.error });
-      if (cleaned.quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
+      if (!cleaned.ok) return reply({ ok: false, ...cleaned.error });
+      if (cleaned.quiz.questions.length === 0) return reply({ ok: false, ...msg("noQuestions") });
       const user = await userFromCookie(socket.handshake.headers.cookie);
       const live = liveGameLimitError(socket, user);
-      if (live.error) return reply({ ok: false, error: live.error });
+      if (live.error) return reply({ ok: false, ...live.error });
       const now = new Date().toISOString();
       // Not saved (it stays off the server), but a signed-in host may print its report at the end.
       const room = openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, live.runner, reply, null);
@@ -156,8 +156,8 @@ export function attachSocketHandlers(io: Server) {
     // hosted while signed in, the report itself to print (never stored).
     on(socket, "host:report", async (_p, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
-      if (room.phase !== "final") return reply({ ok: false, error: "The game hasn't finished" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
+      if (room.phase !== "final") return reply({ ok: false, ...msg("notFinished") });
       const id = await (roomReports.get(room) ?? Promise.resolve(null));
       if (id) return reply({ ok: true, data: { id } });
       if (printOnly.has(room) && !room.solo) {
@@ -169,7 +169,7 @@ export function attachSocketHandlers(io: Server) {
     on(socket, "host:resume", ({ code, hostToken }, reply) => {
       const room = rooms.get(code);
       if (!room || typeof hostToken !== "string" || !keyMatches(hostToken, room.hostToken)) {
-        return reply({ ok: false, error: "Room not found" });
+        return reply({ ok: false, ...msg("roomNotFound") });
       }
       room.hostSocketId = socket.id;
       room.hostLeftAt = null;
@@ -182,7 +182,7 @@ export function attachSocketHandlers(io: Server) {
     on(socket, "host:attach", ({ code, hostToken }, reply) => {
       const room = rooms.get(code);
       if (!room || typeof hostToken !== "string" || !keyMatches(hostToken, room.hostToken)) {
-        return reply({ ok: false, error: "Room not found" });
+        return reply({ ok: false, ...msg("roomNotFound") });
       }
       room.controllerSockets.add(socket.id);
       reply({ ok: true });
@@ -191,7 +191,7 @@ export function attachSocketHandlers(io: Server) {
 
     on(socket, "host:next", (_p, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       room.next();
       reply({ ok: true });
     });
@@ -199,34 +199,34 @@ export function attachSocketHandlers(io: Server) {
     // Answer reveal: accept other answers or void the question, for this game only (fix null = undo).
     on(socket, "host:fix", ({ fix }, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const parsed =
         fix === null ? null
         : fix && fix.voided === true ? { voided: true as const }
         : fix && Array.isArray(fix.correct) ? { correct: fix.correct as number[] }
         : undefined;
-      if (parsed === undefined) return reply({ ok: false, error: "Invalid fix" });
+      if (parsed === undefined) return reply({ ok: false, ...msg("invalidFix") });
       const err = room.fixQuestion(parsed);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     // Between questions: jump to a question, a segment's first unplayed question, or the final results.
     on(socket, "host:jump", (payload, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const target =
         payload.final === true ? { final: true as const }
         : typeof payload.segment === "number" ? { segment: payload.segment }
         : typeof payload.question === "number" ? { question: payload.question }
         : null;
-      if (!target) return reply({ ok: false, error: "Invalid jump" });
+      if (!target) return reply({ ok: false, ...msg("invalidJump") });
       const err = room.jumpTo(target);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:mediaEnded", ({ questionIndex }, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       room.openAnswers(Number(questionIndex));
       reply({ ok: true });
     });
@@ -234,22 +234,22 @@ export function attachSocketHandlers(io: Server) {
     // Solo play: the presenter plays the quiz on the projector (only from an empty lobby).
     on(socket, "host:solo", (_p, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const err = room.startSolo(socket.id);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:answer", ({ optionIndex }, reply) => {
       const room = hostRoomOf(socket);
       const player = room?.soloPlayer();
-      if (!room || !player) return reply({ ok: false, error: "Not playing solo" });
+      if (!room || !player) return reply({ ok: false, ...msg("notSolo") });
       const err = room.answer(player, Number(optionIndex));
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:end", (_p, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       room.close();
       reply({ ok: true });
     });
@@ -257,78 +257,77 @@ export function attachSocketHandlers(io: Server) {
     // Moderation and game options: the main host screen or its Teams window.
     on(socket, "host:player:rename", ({ playerId, name }, reply) => {
       const room = teamControllerRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const checked = cleanName(name);
-      if ("error" in checked) return reply({ ok: false, error: checked.error });
+      if ("error" in checked) return reply({ ok: false, ...checked.error });
       const err = room.rename(playerId, checked.name);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:player:kick", ({ playerId }, reply) => {
       const room = teamControllerRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const err = room.kick(playerId);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:streaks", ({ on: enabled }, reply) => {
       const room = hostRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const err = room.setStreaks(enabled === true);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:teams:setup", (config, reply) => {
       const room = teamControllerRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const err = room.setupTeams(config);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:teams:off", (_p, reply) => {
       const room = teamControllerRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       room.clearTeams();
       reply({ ok: true });
     });
 
     on(socket, "host:teams:move", ({ playerId, teamId }, reply) => {
       const room = teamControllerRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
       const err = room.moveToTeam(playerId, teamId ?? null);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     on(socket, "host:teams:rename", ({ teamId, name }, reply) => {
       const room = teamControllerRoomOf(socket);
-      if (!room) return reply({ ok: false, error: "Not hosting a room" });
-      if (typeof name === "string" && !isClean(name)) return reply({ ok: false, error: "Please choose a different team name" });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
+      if (typeof name === "string" && !isClean(name)) return reply({ ok: false, ...msg("pickOtherTeamName") });
       const err = room.renameTeam(teamId, name);
-      reply(err ? { ok: false, error: err } : { ok: true });
+      reply(err ? { ok: false, ...err } : { ok: true });
     });
 
     // ---------------- attendee ----------------
 
     const tooManyTries = () => !joinLimiter.hit(socket.id);
-    const TRY_LATER = "Too many tries. Please wait a minute and try again.";
 
     on(socket, "player:check", ({ code }, reply) => {
-      if (tooManyTries()) return reply({ ok: false, error: TRY_LATER });
+      if (tooManyTries()) return reply({ ok: false, ...msg("tooManyTries") });
       const room = rooms.get(code);
-      if (!room) return reply({ ok: false, error: "No game with that code" });
+      if (!room) return reply({ ok: false, ...msg("noGame") });
       reply({ ok: true, data: { code: room.code, quizTitle: room.quiz.title } });
     });
 
     on(socket, "player:join", ({ code, name }, reply) => {
-      if (tooManyTries()) return reply({ ok: false, error: TRY_LATER });
+      if (tooManyTries()) return reply({ ok: false, ...msg("tooManyTries") });
       const room = rooms.get(code);
-      if (!room) return reply({ ok: false, error: "No game with that code" });
-      if (room.phase === "final") return reply({ ok: false, error: "This game has finished" });
-      if (room.solo) return reply({ ok: false, error: "This game is being played solo" });
+      if (!room) return reply({ ok: false, ...msg("noGame") });
+      if (room.phase === "final") return reply({ ok: false, ...msg("gameFinished") });
+      if (room.solo) return reply({ ok: false, ...msg("gameIsSolo") });
       const checked = cleanName(name);
-      if ("error" in checked) return reply({ ok: false, error: checked.error });
+      if ("error" in checked) return reply({ ok: false, ...checked.error });
       const clean = checked.name;
-      if (room.nameTaken(clean)) return reply({ ok: false, error: "That name is already taken in this room" });
+      if (room.nameTaken(clean)) return reply({ ok: false, ...msg("nameTaken") });
       const player = room.addPlayer(clean, socket.id);
       reply({ ok: true, data: { code: room.code, token: player.token } });
       room.broadcast();
@@ -337,7 +336,7 @@ export function attachSocketHandlers(io: Server) {
     on(socket, "player:resume", ({ code, token }, reply) => {
       const room = rooms.get(code);
       const player = room?.findPlayerByToken(token);
-      if (!room || !player) return reply({ ok: false, error: "Session expired" });
+      if (!room || !player) return reply({ ok: false, ...msg("sessionExpired") });
       player.socketId = socket.id;
       reply({ ok: true, data: { code: room.code } });
       room.broadcast();
@@ -359,10 +358,10 @@ export function attachSocketHandlers(io: Server) {
         const player = room.findPlayerBySocket(socket.id);
         if (player) {
           const err = room.answer(player, Number(optionIndex));
-          return reply(err ? { ok: false, error: err } : { ok: true });
+          return reply(err ? { ok: false, ...err } : { ok: true });
         }
       }
-      reply({ ok: false, error: "Not in a game" });
+      reply({ ok: false, ...msg("notInGame") });
     });
 
     on(socket, "player:team", ({ teamId }, reply) => {
@@ -370,10 +369,10 @@ export function attachSocketHandlers(io: Server) {
         const player = room.findPlayerBySocket(socket.id);
         if (player) {
           const err = room.chooseTeam(player, teamId);
-          return reply(err ? { ok: false, error: err } : { ok: true });
+          return reply(err ? { ok: false, ...err } : { ok: true });
         }
       }
-      reply({ ok: false, error: "Not in a game" });
+      reply({ ok: false, ...msg("notInGame") });
     });
 
     // ---------------- disconnect ----------------

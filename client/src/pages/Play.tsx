@@ -1,23 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { emit, getSocket, useCountdown, OPTION_LETTERS, OPTION_SHAPES } from "../lib";
-import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH, describeRule, type PlayerState } from "../../../shared/types";
+import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH, type PlayerState } from "../../../shared/types";
+import { LanguageMenu, ruleText, teamLabel, useT } from "../i18n";
+import { DisplayButton, displayClass, usePlayerDisplay } from "../components/PlayerDisplay";
+import LiveRegion from "../components/LiveRegion";
 
 const SESSION = "audquiz.player";
 
 export default function Play() {
+  const t = useT();
+  const display = usePlayerDisplay();
   const [params] = useSearchParams();
   const [step, setStep] = useState<"code" | "name" | "game" | "closed">("code");
   // Why the game screen went away (shown on the "closed" screen).
-  const [closedReason, setClosedReason] = useState("");
+  const [closedReason, setClosedReason] = useState<"closed" | "gone">("closed");
   const [code, setCode] = useState((params.get("code") ?? "").toUpperCase());
   const [quizTitle, setQuizTitle] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<PlayerState | null>(null);
-  /** Shown on the join page, e.g. after the host removed this player. */
-  const [notice, setNotice] = useState("");
+  /** Shown on the join page after the host removed this player. */
+  const [kicked, setKicked] = useState(false);
 
   useEffect(() => {
     const socket = getSocket();
@@ -27,7 +32,7 @@ export default function Play() {
     };
     const onClosed = () => {
       sessionStorage.removeItem(SESSION);
-      setClosedReason("The game was closed. Thanks for playing!");
+      setClosedReason("closed");
       setStep("closed");
     };
     // The host removed this player: back to the join page.
@@ -37,7 +42,7 @@ export default function Play() {
       setCode("");
       setName("");
       setError("");
-      setNotice("The host removed you from the game.");
+      setKicked(true);
       setStep("code");
     };
     // Resume after reload / phone sleep.
@@ -51,7 +56,7 @@ export default function Play() {
         setState(null);
         setStep((s) => {
           if (s !== "game") return s;
-          setClosedReason("This game is no longer running.");
+          setClosedReason("gone");
           return "closed";
         });
       }
@@ -73,10 +78,10 @@ export default function Play() {
     e.preventDefault();
     setBusy(true);
     setError("");
-    setNotice("");
+    setKicked(false);
     const ack = await emit<{ code: string; quizTitle: string }>("player:check", { code });
     setBusy(false);
-    if (!ack.ok) return setError(ack.error ?? "No game with that code");
+    if (!ack.ok) return setError(ack.error ?? t.server.noGame());
     setQuizTitle(ack.data!.quizTitle);
     setStep("name");
   }
@@ -87,12 +92,12 @@ export default function Play() {
     setError("");
     const ack = await emit<{ code: string; token: string }>("player:join", { code, name });
     setBusy(false);
-    if (!ack.ok) return setError(ack.error ?? "Could not join");
+    if (!ack.ok) return setError(ack.error ?? t.play.couldNotJoin);
     sessionStorage.setItem(SESSION, JSON.stringify(ack.data));
   }
 
   async function leave() {
-    if (!confirm("Leave this game? Your points stay on the leaderboard, but you can't come back to this game.")) return;
+    if (!confirm(t.play.leaveConfirm)) return;
     await emit("player:leave");
     sessionStorage.removeItem(SESSION);
     setState(null);
@@ -105,41 +110,59 @@ export default function Play() {
   if (step === "game" && state) return <PlayerGame state={state} onLeave={leave} />;
 
   return (
-    <div className="phone">
+    <main className={`phone ${displayClass(display)}`}>
+      <div className="phone-join-bar">
+        <LanguageMenu />
+        <DisplayButton />
+      </div>
       <div className="phone-center">
-        <Link to="/" className="logo big">Aud<span>Quiz</span></Link>
+        <Link to="/" className="logo big" aria-label="AudQuiz">Aud<span>Quiz</span></Link>
+        <h1 className="sr-only">{t.home.join}</h1>
         {step === "closed" && (
           <>
-            <p>{closedReason}</p>
-            <button onClick={() => { setStep("code"); setState(null); setCode(""); }}>Join another game</button>
+            <p role="status">{closedReason === "closed" ? t.play.closedThanks : t.play.noLongerRunning}</p>
+            <button onClick={() => { setStep("code"); setState(null); setCode(""); }}>{t.play.joinAnother}</button>
           </>
         )}
-        {step === "code" && notice && <p className="error flush">{notice}</p>}
+        {step === "code" && kicked && <p className="error flush" role="alert">{t.play.removed}</p>}
         {step === "code" && (
           <form className="join-form" onSubmit={checkCode}>
+            <label htmlFor="join-code" className="sr-only">{t.play.gameCode}</label>
             <input
+              id="join-code"
               className="code"
-              placeholder="Game code"
+              placeholder={t.play.gameCode}
               value={code}
               maxLength={ROOM_CODE_LENGTH}
               autoFocus
               autoComplete="off"
+              aria-describedby={error ? "join-error" : undefined}
               onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
             />
-            <button className="primary big" disabled={busy || code.length !== ROOM_CODE_LENGTH}>Enter</button>
+            <button className="primary big" disabled={busy || code.length !== ROOM_CODE_LENGTH}>{t.play.enter}</button>
           </form>
         )}
         {step === "name" && (
           <form className="join-form" onSubmit={join}>
-            <div className="muted">{quizTitle}</div>
-            <input placeholder="Your name" value={name} maxLength={MAX_NAME_LENGTH} autoFocus onChange={(e) => setName(e.target.value)} />
-            <button className="primary big" disabled={busy || !name.trim()}>Join</button>
-            <button type="button" onClick={() => { setStep("code"); setError(""); }}>Back</button>
+            <div className="muted" dir="auto">{quizTitle}</div>
+            <label htmlFor="join-name" className="sr-only">{t.play.yourName}</label>
+            <input
+              id="join-name"
+              placeholder={t.play.yourName}
+              value={name}
+              maxLength={MAX_NAME_LENGTH}
+              autoFocus
+              dir="auto"
+              aria-describedby={error ? "join-error" : undefined}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <button className="primary big" disabled={busy || !name.trim()}>{t.common.join}</button>
+            <button type="button" onClick={() => { setStep("code"); setError(""); }}>{t.common.back}</button>
           </form>
         )}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" id="join-error" role="alert">{error}</div>}
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -153,8 +176,8 @@ function useCountUp(to: number): number {
       return;
     }
     const start = performance.now();
-    const tick = (t: number) => {
-      const k = Math.min(1, (t - start) / 800);
+    const tick = (time: number) => {
+      const k = Math.min(1, (time - start) / 800);
       setN(Math.round(to * (1 - (1 - k) ** 3)));
       if (k < 1) raf.current = requestAnimationFrame(tick);
     };
@@ -166,43 +189,84 @@ function useCountUp(to: number): number {
 
 /** "#4 of 23 · 120 pts behind Ada", or the lead when first. */
 function StandingLine({ state }: { state: PlayerState }) {
+  const t = useT().play;
   const s = state.standing;
   if (!state.rank || !s) return null;
   let gap = "";
-  if (s.ahead) gap = `${s.ahead.gap} pts behind ${s.ahead.name}`;
-  else if (s.leadBy === 0) gap = "Tied for first";
-  else if (s.leadBy !== null) gap = `In the lead by ${s.leadBy} pts`;
+  if (s.ahead) gap = t.behind(s.ahead.gap, s.ahead.name);
+  else if (s.leadBy === 0) gap = t.tiedFirst;
+  else if (s.leadBy !== null) gap = t.leadBy(s.leadBy);
   return (
     <div className="phone-standing">
-      <div className="phone-rank">#{state.rank} <span>of {s.of}</span></div>
+      <div className="phone-rank">#{state.rank} <span>{t.rankOf(s.of)}</span></div>
       {gap && <div className="phone-gap">{gap}</div>}
     </div>
   );
 }
 
+/** An answer's words for the phone: its text, or "Answer B (picture)". */
+function optionWords(t: ReturnType<typeof useT>, text: string, i: number) {
+  return text || t.play.pictureAnswer(OPTION_LETTERS[i]);
+}
+
 function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerState["result"]> }) {
+  const t = useT();
   const shown = useCountUp(r.points);
+  const display = usePlayerDisplay();
+  const right = display.showText && state.text?.correct?.length ? (
+    <p className="phone-right-answer">
+      {t.play.rightAnswer}{" "}
+      {state.text.correct.map((k) => (
+        <span key={k} dir="auto" className="phone-right-option">{OPTION_LETTERS[k]}. {optionWords(t, state.text!.options[k], k)}</span>
+      ))}
+    </p>
+  ) : null;
   if (r.voided) {
     return (
       <>
-        <div className="result-badge">🚫</div>
-        <h2 className="flush">Question voided</h2>
-        <p className="muted">The host cancelled this question: no points for anyone, and streaks stay as they were.</p>
+        <div className="result-badge" aria-hidden="true">🚫</div>
+        <h2 className="flush">{t.play.voided}</h2>
+        <p className="muted">{t.play.voidedText}</p>
         <StandingLine state={state} />
       </>
     );
   }
   return (
     <>
-      <div className="result-badge">{r.correct ? "✅" : "❌"}</div>
-      <h2 className="flush">{r.correct ? "Correct!" : state.answeredOption === null ? "No answer" : "Not quite"}</h2>
+      <div className="result-badge" aria-hidden="true">{r.correct ? "✅" : "❌"}</div>
+      <h2 className="flush">{r.correct ? t.play.correct : state.answeredOption === null ? t.play.noAnswer : t.play.notQuite}</h2>
       {r.points > 0 && <p className="phone-points">+{shown}</p>}
       {r.streak >= 2 && (
-        <p className="phone-streak">🔥 {r.streak} in a row{r.streakBonus > 0 ? ` · +${r.streakBonus} streak bonus` : ""}</p>
+        <p className="phone-streak"><span aria-hidden="true">🔥 </span>{t.play.inARow(r.streak)}{r.streakBonus > 0 ? ` · ${t.play.streakBonus(r.streakBonus)}` : ""}</p>
       )}
+      {right}
       <StandingLine state={state} />
     </>
   );
+}
+
+/** What a screen reader hears when the phone's screen changes. */
+function announcement(t: ReturnType<typeof useT>, state: PlayerState, showText: boolean, chosen: number | null): string {
+  const r = state.result;
+  switch (state.phase) {
+    case "lobby":
+      return t.play.youreIn;
+    case "question":
+      if (chosen !== null) return t.play.lockedIn;
+      if (state.awaitingMedia) return t.play.answersAfterClip;
+      if (!state.canAnswer) return t.play.joinedDuring;
+      return [t.play.question(state.questionIndex + 1), showText && state.text ? state.text.question : "", t.play.chooseAnswer].filter(Boolean).join(". ");
+    case "reveal":
+      if (!r) return t.play.scoreFromNext;
+      if (r.voided) return t.play.voided;
+      return `${r.correct ? t.play.correct : state.answeredOption === null ? t.play.noAnswer : t.play.notQuite}${r.points ? ` +${r.points}` : ""}`;
+    case "final":
+      return t.play.gameOver;
+    case "elimination":
+      return state.royale?.eliminatedNow ? t.play.eliminated : state.royale?.eliminated ? t.play.spectating : t.play.survived;
+    default:
+      return "";
+  }
 }
 
 /**
@@ -210,6 +274,8 @@ function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerS
  * server and no socket events are listened to.
  */
 export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerState; onLeave: () => void; preview?: boolean }) {
+  const t = useT();
+  const display = usePlayerDisplay();
   const secondsLeft = useCountdown(state.endsAt, state.serverNow);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<number | null>(null);
@@ -236,7 +302,7 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
       clearTimeout(timer);
     };
   }, [preview]);
-  const renameNotice = renamedTo && <div className="rename-notice" role="status">The host renamed you to {renamedTo}</div>;
+  const renameNotice = renamedTo && <div className="rename-notice" role="status">{t.play.renamed(renamedTo)}</div>;
 
   async function answer(i: number) {
     if (pending !== null) return;
@@ -244,41 +310,53 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
     if (preview) return;
     const ack = await emit("player:answer", { optionIndex: i });
     if (!ack.ok) {
-      setError(ack.error ?? "Could not send answer");
+      setError(ack.error ?? t.play.couldNotSend);
       setPending(null);
     } else {
       navigator.vibrate?.(40); // a short buzz: the answer counted (Android; iPhones ignore it)
     }
   }
 
+  const chosen = state.phase === "question" ? state.answeredOption ?? pending : null;
+  // Spoken when the screen changes; the countdown is spoken at 10 and 5 seconds.
+  const spoken = announcement(t, state, display.showText, chosen);
+  const timeWarning = state.phase === "question" && chosen === null && state.canAnswer && (secondsLeft === 10 || secondsLeft === 5) ? t.play.timeLeft(secondsLeft) : "";
+
   const header = (
-    <div className="stage-bar phone-bar">
-      <span className="pill">{state.name}</span>
+    <header className="stage-bar phone-bar">
+      <span className="pill" dir="auto">{state.name}</span>
       {state.team && (
-        <span className="pill phone-team" style={{ background: state.team.color }}>{state.team.name}</span>
+        <span className="pill phone-team" style={{ background: state.team.color }} dir="auto">{teamLabel(t, state.team)}</span>
       )}
       <div className="spacer" />
-      {state.phase === "question" && secondsLeft !== null && <span className="pill">⏱ {secondsLeft}</span>}
-      <span className="pill">{state.score} pts</span>
-      <button className="leave-btn" onClick={onLeave} aria-label="Leave game">Leave</button>
-    </div>
+      {state.phase === "question" && secondsLeft !== null && (
+        <span className="pill" aria-label={t.play.timeLeft(secondsLeft)}><span aria-hidden="true">⏱ </span>{secondsLeft}</span>
+      )}
+      <span className="pill">{t.common.pts(state.score)}</span>
+      {!preview && <DisplayButton />}
+      <button className="leave-btn" onClick={onLeave} aria-label={t.play.leaveGame}>{t.play.leave}</button>
+    </header>
   );
   const hostAway = !state.hostConnected && state.phase !== "final" && (
-    <div className="host-away">The host disconnected. Waiting for them to come back… (the game closes if they don't return within 2 minutes)</div>
+    <div className="host-away" role="status">{t.play.hostAway}</div>
   );
 
-  const center = (children: React.ReactNode) => (
-    <div className="phone">
+  const shell = (body: React.ReactNode) => (
+    <div className={`phone ${preview ? "" : displayClass(display)}`}>
       {header}
       {hostAway}
       {renameNotice}
-      <div className="phone-center">{children}</div>
+      <LiveRegion message={spoken} />
+      <LiveRegion message={timeWarning} />
+      <main className="phone-main">{body}</main>
     </div>
   );
+  const center = (children: React.ReactNode) => shell(<div className="phone-center">{children}</div>);
 
   const team = state.team;
+  const teamName = team ? teamLabel(t, team) : "";
   const teamLine = team && team.teamCount > 1 && (
-    <p className="muted">{team.name} is #{team.rank} of {team.teamCount} teams ({team.score} avg)</p>
+    <p className="muted">{t.play.teamRank(teamName, team.rank, team.teamCount, team.score)}</p>
   );
 
   // "Players choose": pick a team (not during a question; anyone left over is placed when it starts).
@@ -288,7 +366,7 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
 
   const royale = state.royale;
   const royaleHint = royale?.nextRule && state.phase === "leaderboard" && (
-    <p className="phone-warning">⚔ Elimination next: {describeRule(royale.nextRule)}</p>
+    <p className="phone-warning"><span aria-hidden="true">⚔ </span>{t.play.eliminationNext(ruleText(t, royale.nextRule))}</p>
   );
 
   // Battle Royale: the moment of elimination, then spectating until the end.
@@ -296,28 +374,28 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
     return royale.eliminatedNow
       ? center(
           <>
-            <div className="result-badge">💀</div>
-            <h2>Eliminated!</h2>
-            <p className="phone-score">{state.score} points</p>
-            {state.rank && <p className="muted">You placed #{state.rank}</p>}
+            <div className="result-badge" aria-hidden="true">💀</div>
+            <h2>{t.play.eliminated}</h2>
+            <p className="phone-score">{t.common.points(state.score)}</p>
+            {state.rank && <p className="muted">{t.play.youPlaced(state.rank)}</p>}
           </>,
         )
       : royale.eliminated
-        ? center(<><h2>Spectating</h2><p className="muted">{royale.aliveCount} players remain.</p></>)
+        ? center(<><h2>{t.play.spectating}</h2><p className="muted">{t.play.remain(royale.aliveCount)}</p></>)
         : center(
             <>
-              <div className="result-badge">🛡️</div>
-              <h2>You survived!</h2>
-              <p className="muted">{royale.aliveCount === 1 ? "You're the last one standing!" : `${royale.aliveCount} players remain.`}</p>
+              <div className="result-badge" aria-hidden="true">🛡️</div>
+              <h2>{t.play.survived}</h2>
+              <p className="muted">{royale.aliveCount === 1 ? t.play.lastStanding : t.play.remain(royale.aliveCount)}</p>
             </>,
           );
   }
   if (royale?.eliminated && state.phase !== "final") {
     return center(
       <>
-        <div className="result-badge">👀</div>
-        <h2>Spectating</h2>
-        <p className="muted">You were eliminated{state.rank ? ` in place #${state.rank}` : ""}. Watch the big screen to see who wins.</p>
+        <div className="result-badge" aria-hidden="true">👀</div>
+        <h2>{t.play.spectating}</h2>
+        <p className="muted">{t.play.youWereEliminated(state.rank)}</p>
       </>,
     );
   }
@@ -327,67 +405,75 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
       return center(
         team ? (
           <>
-            <p className="muted flush">Your team is…</p>
-            <div className="team-badge" style={{ background: team.color }}>{team.name}</div>
-            <p className="muted">Look at the big screen to find your teammates.</p>
+            <p className="muted flush">{t.play.yourTeamIs}</p>
+            <div className="team-badge" style={{ background: team.color }} dir="auto">{teamName}</div>
+            <p className="muted">{t.play.findTeammates}</p>
           </>
         ) : (
-          <><h2>Teams are being revealed</h2><p className="muted">Watch the big screen.</p></>
+          <><h2>{t.play.teamsRevealed}</h2><p className="muted">{t.play.watch}</p></>
         ),
       );
 
     case "intro":
       return center(
         <>
-          <p className="muted flush">Up next</p>
-          <h2>{state.segment?.name ?? "Next round"}</h2>
-          {state.segment?.description && <p>{state.segment.description}</p>}
-          {state.segment && state.segment.pointsMultiplier > 1 && <p className="phone-score">×{state.segment.pointsMultiplier} points</p>}
-          <p className="muted">Watch the big screen.</p>
+          <p className="muted flush">{t.play.upNext}</p>
+          <h2 dir="auto">{state.segment?.name ?? t.play.nextRound}</h2>
+          {state.segment?.description && <p dir="auto">{state.segment.description}</p>}
+          {state.segment && state.segment.pointsMultiplier > 1 && <p className="phone-score">{t.play.timesPoints(state.segment.pointsMultiplier)}</p>}
+          <p className="muted">{t.play.watch}</p>
         </>,
       );
 
     case "lobby":
       return center(
         <>
-          <h2>You're in!</h2>
-          {team && <p className="phone-score">Your team: <span style={{ color: team.color }}>{team.name}</span></p>}
-          <p className="muted">Watch the big screen. The game starts soon.</p>
+          <h2>{t.play.youreIn}</h2>
+          {team && <p className="phone-score">{t.play.yourTeam} <span style={{ color: team.color }} dir="auto">{teamName}</span></p>}
+          <p className="muted">{t.play.startsSoon}</p>
         </>,
       );
 
     case "question": {
-      const chosen = state.answeredOption ?? pending;
+      const words = display.showText ? state.text : null;
+      const questionWords = words && <p className="phone-question" dir="auto">{words.question}</p>;
       if (chosen !== null) {
         return center(
           <>
-            <div className="phone-btn chosen" style={{ background: state.optionColors[chosen] }}>{OPTION_SHAPES[chosen]}</div>
-            <h2>Answer locked in</h2>
-            <p className="muted">Waiting for the others…</p>
+            <div className="phone-btn chosen" style={{ background: state.optionColors[chosen], color: state.optionTextColors[chosen] }} aria-hidden="true">{OPTION_SHAPES[chosen]}</div>
+            <h2>{t.play.lockedIn}</h2>
+            {words && <p dir="auto">{OPTION_LETTERS[chosen]}. {optionWords(t, words.options[chosen], chosen)}</p>}
+            <p className="muted">{t.play.waitingOthers}</p>
           </>,
         );
       }
       if (state.awaitingMedia) {
-        return center(<><div className="result-badge">🎬</div><h2>Watch the big screen</h2><p className="muted">Answers open when the clip ends.</p></>);
+        return center(<><div className="result-badge" aria-hidden="true">🎬</div><h2>{t.play.watchClip}</h2>{questionWords}<p className="muted">{t.play.answersAfterClip}</p></>);
       }
       if (!state.canAnswer) {
-        return center(<><h2>Get ready</h2><p className="muted">You joined during this question. You can play from the next one.</p></>);
+        return center(<><h2>{t.play.getReady}</h2><p className="muted">{t.play.joinedDuring}</p></>);
       }
-      return (
-        <div className="phone">
-          {header}
-          {hostAway}
-          {renameNotice}
-          <div className={`phone-buttons n${state.optionCount}`}>
+      return shell(
+        <>
+          <h2 className="sr-only">{t.play.question(state.questionIndex + 1)}</h2>
+          {questionWords && <div className="phone-question-box">{questionWords}</div>}
+          <div className={`phone-buttons n${state.optionCount}${words ? " with-text" : ""}`} role="group" aria-label={t.play.chooseAnswer}>
             {Array.from({ length: state.optionCount }, (_, i) => (
-              <button key={i} className="phone-btn" style={{ background: state.optionColors[i] }} onClick={() => answer(i)} aria-label={`Option ${OPTION_LETTERS[i]}`}>
-                <span>{OPTION_SHAPES[i]}</span>
-                <span className="phone-btn-letter">{OPTION_LETTERS[i]}</span>
+              <button
+                key={i}
+                className="phone-btn"
+                style={{ background: state.optionColors[i], color: state.optionTextColors[i] }}
+                onClick={() => answer(i)}
+                aria-label={words ? `${OPTION_LETTERS[i]}. ${optionWords(t, words.options[i], i)}` : t.play.option(OPTION_LETTERS[i])}
+              >
+                <span aria-hidden="true">{OPTION_SHAPES[i]}</span>
+                <span className="phone-btn-letter" aria-hidden="true">{OPTION_LETTERS[i]}</span>
+                {words && <span className="phone-btn-text" dir="auto" aria-hidden="true">{optionWords(t, words.options[i], i)}</span>}
               </button>
             ))}
           </div>
-          {error && <div className="error phone-error">{error}</div>}
-        </div>
+          {error && <div className="error phone-error" role="alert">{error}</div>}
+        </>,
       );
     }
 
@@ -402,7 +488,7 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
             {royaleHint}
           </>
         ) : (
-          <><h2>Next question is yours</h2><p className="muted">You'll score from the next question.</p>{royaleHint}</>
+          <><h2>{t.play.nextIsYours}</h2><p className="muted">{t.play.scoreFromNext}</p>{royaleHint}</>
         ),
       );
     }
@@ -410,12 +496,12 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
     case "final":
       return center(
         <>
-          <div className="result-badge">🏁</div>
-          <h2>Game over</h2>
-          <p className="phone-points">{state.score} points</p>
-          {state.rank && <p className="muted">Final place: #{state.rank}{state.standing ? ` of ${state.standing.of}` : ""}</p>}
+          <div className="result-badge" aria-hidden="true">🏁</div>
+          <h2>{t.play.gameOver}</h2>
+          <p className="phone-points">{t.common.points(state.score)}</p>
+          {state.rank && <p className="muted">{t.play.finalPlace(state.rank, state.standing?.of ?? null)}</p>}
           {team && team.teamCount > 1 && (
-            <p className="strong">{team.name} finished #{team.rank} of {team.teamCount} teams</p>
+            <p className="strong">{t.play.teamFinished(teamName, team.rank, team.teamCount)}</p>
           )}
         </>,
       );
@@ -423,6 +509,7 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
 }
 
 function TeamPicker({ choices }: { choices: NonNullable<PlayerState["teamChoice"]> }) {
+  const t = useT();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function pick(teamId: string) {
@@ -430,21 +517,21 @@ function TeamPicker({ choices }: { choices: NonNullable<PlayerState["teamChoice"
     setError("");
     const ack = await emit("player:team", { teamId });
     setBusy(false);
-    if (!ack.ok) setError(ack.error ?? "Could not join that team");
+    if (!ack.ok) setError(ack.error ?? t.play.couldNotJoinTeam);
   }
   return (
     <>
-      <h2>Pick your team</h2>
-      <p className="muted">You can't change it afterwards.</p>
+      <h2>{t.play.pickTeam}</h2>
+      <p className="muted">{t.play.cantChange}</p>
       <div className="team-pick">
-        {choices.map((t) => (
-          <button key={t.id} disabled={busy || t.full} onClick={() => pick(t.id)} style={{ borderLeftColor: t.color }}>
-            <span>{t.name}</span>
-            <span className="muted">{t.full ? "Full" : `${t.members} player${t.members === 1 ? "" : "s"}`}</span>
+        {choices.map((c) => (
+          <button key={c.id} disabled={busy || c.full} onClick={() => pick(c.id)} style={{ borderInlineStartColor: c.color }}>
+            <span dir="auto">{teamLabel(t, c)}</span>
+            <span className="muted">{c.full ? t.play.full : t.common.players(c.members)}</span>
           </button>
         ))}
       </div>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </>
   );
 }

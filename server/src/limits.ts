@@ -1,6 +1,7 @@
 // Rate limits (kept in memory; they reset when the server restarts).
 import type { Request, Response, NextFunction } from "express";
 import type { Socket } from "socket.io";
+import { msg } from "../../shared/messages";
 
 /** Allows `max` hits per key within each `windowMs`. */
 export class RateLimiter {
@@ -45,12 +46,12 @@ export const connectionLimiter = new RateLimiter(300, MINUTE);
 export const joinLimiter = new RateLimiter(10, MINUTE);
 
 /** Express middleware refusing requests over the limit with 429. */
-export function limit(limiter: RateLimiter, what: string) {
+export function limit(limiter: RateLimiter, what: "quizzes" | "requests" | "saves" | "uploads") {
   return (req: Request, res: Response, next: NextFunction) => {
     const key = req.ip ?? "unknown";
     if (limiter.hit(key)) return next();
     const wait = limiter.retryAfter(key);
-    res.set("Retry-After", String(wait)).status(429).json({ error: `Too many ${what}. Please wait ${wait < 120 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`} and try again.` });
+    res.set("Retry-After", String(wait)).status(429).json(msg("tooMany", { what, seconds: wait }));
   };
 }
 

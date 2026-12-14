@@ -4,6 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import type { GameReport as Row, User } from "@prisma/client";
 import { prisma } from "../db";
 import { currentUser } from "../auth";
+import { msg } from "../../../shared/messages";
 import type { Room } from "../rooms";
 import {
   REPORT_RETENTION_DAYS,
@@ -72,7 +73,7 @@ const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) 
 
 async function requireUser(req: Request, res: Response) {
   const user = await currentUser(req);
-  if (!user) res.status(401).json({ error: "Please sign in to see reports" });
+  if (!user) res.status(401).json(msg("signInForReports"));
   return user;
 }
 
@@ -126,7 +127,7 @@ reportsRouter.get(
     const user = await requireUser(req, res);
     if (!user) return;
     const r = await prisma.gameReport.findFirst({ where: { AND: [visibleTo(user), { id: String(req.params.id) }] } });
-    if (!r) return res.status(404).json({ error: "Report not found. Reports are deleted after " + REPORT_RETENTION_DAYS + " days." });
+    if (!r) return res.status(404).json(msg("reportNotFound", { days: REPORT_RETENTION_DAYS }));
     const body: GameReport = {
       ...summaryOf(r, user),
       data: r.data as unknown as GameReportData,
@@ -143,7 +144,7 @@ reportsRouter.delete(
     const user = await requireUser(req, res);
     if (!user) return;
     const gone = await prisma.gameReport.deleteMany({ where: { AND: [visibleTo(user), { id: String(req.params.id) }] } });
-    if (!gone.count) return res.status(404).json({ error: "Report not found" });
+    if (!gone.count) return res.status(404).json(msg("reportNotFound", { days: REPORT_RETENTION_DAYS }));
     res.status(204).end();
   }),
 );

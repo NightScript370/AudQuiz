@@ -85,7 +85,30 @@ Live rooms are kept in server memory. Quizzes and uploaded music are stored in P
 | Battle Royale | Players are still eliminated one by one; teams just shrink. |
 | Hidden teams | An option in Setup, available only in the lobby and not with "Players choose". Hidden teams are set up in a **separate Teams window** (a pop-out the host can drag to a second monitor). The projector pop-up only points to that window. Until Start, the projector lobby shows a plain player list with no hint of teams, and phones show no team. Late joiners are still placed in the smallest team, silently. **Start** fills any unassigned players and shows a **team reveal** screen (projector: team columns; phones: "Your team is…"), with the lobby music. **Next** then starts question 1. |
 
-## Setup (Windows and Linux)
+### Languages
+
+| Rule | Behaviour |
+|---|---|
+| Languages | English, Hebrew (right to left) and French, for players' phones, the host's screens, home, the editor and reports. The legal pages, the accessibility statement and the admin page are English only. |
+| Choosing | The browser's language at first, then a language menu (top bar, and the phone's join screen). The choice is kept on that device. |
+| In a game | Every screen shows its own language: the host's projector and each phone can differ. |
+| Quiz text | Never translated. Each piece of quiz text is shown in the direction it was written in (`dir="auto"`). |
+| Default team names | Teams the host hasn't renamed ("Red", "Team 2") show in each screen's language; renamed teams show as typed. |
+| Server messages | The server sends a message code with parameters (`shared/messages.ts`); each screen shows it in its own language. |
+| Code | `client/src/i18n/`: `en.ts` is the source; `he.ts` and `fr.ts` must have every key (checked by TypeScript). |
+
+### Accessibility
+
+Target: WCAG 2.2 AA. The statement is at `/accessibility`.
+
+| Rule | Behaviour |
+|---|---|
+| Keyboard | Everything works with a keyboard, with a visible focus ring. Dialogs keep focus inside, close with Escape and give focus back. A "Skip to content" link starts each page. |
+| Screen readers | Phones announce each new screen, 10 and 5 seconds left, the result, score and rank. The host screen announces phase changes. |
+| Phone display ("Aa") | Bigger text (two steps), a readable font (Atkinson Hyperlegible, self-hosted) and **Show questions on my phone** (off by default): the question and answer words on the phone. Kept on the device. |
+| Motion | With the system's reduced-motion setting, animations, transitions, falling pictures and typing effects stop. |
+| Colors | Answer text is a lighter or darker shade of its answer's own color, just enough for 4.5:1 contrast. Authors can pick another text color per answer (the "Aa" chip beside each answer color) from a grid that offers only colors reaching 4.5:1; if the answer color changes later, the pick is moved toward white or black until it reads. The editor's Theme panel warns when other theme colors are below AA contrast (4.5:1 text, 3:1 accent). Answers are also told apart by letter and shape. |
+
 
 Requires Node 20+ and PostgreSQL.
 

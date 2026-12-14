@@ -4,11 +4,12 @@ import { TopBar, SignInTerms } from "./Home";
 import { api, getMyQuizzes, forgetMyQuiz, parseQuizLink, refreshMe, signInUrl, useMe, type MyQuiz } from "../lib";
 import { createLocalQuiz, deleteLocalQuiz, listLocalQuizzes, saveLocalToAccount, type LocalQuizMeta } from "../localQuizzes";
 import type { QuizSummary } from "../../../shared/types";
-
-const plural = (n: number, word: string) => `${n} ${n === 1 ? word : word.endsWith("quiz") ? `${word}zes` : `${word}s`}`;
+import { useT, type Messages } from "../i18n";
 
 /** "My quizzes": the account's quizzes, quizzes kept on this device, and importing from this browser. */
 export default function Create() {
+  const t = useT();
+  const c = t.create;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const me = useMe();
@@ -39,7 +40,7 @@ export default function Create() {
     setBusy(true);
     setError("");
     try {
-      const name = title.trim() || "Untitled quiz";
+      const name = title.trim() || t.editor.untitled;
       if (onDevice) {
         navigate(`/edit/${await createLocalQuiz(name)}`);
       } else {
@@ -55,26 +56,27 @@ export default function Create() {
 
   function openPasted() {
     const parsed = parseQuizLink(pasted);
-    if (!parsed || !parsed.key) return setError("That doesn't look like an edit link.");
+    if (!parsed || !parsed.key) return setError(c.badLink);
     navigate(`/edit/${parsed.id}#key=${encodeURIComponent(parsed.key)}`);
   }
 
   return (
     <div className="page">
       <TopBar />
+      <h1 className="sr-only">{t.account.myQuizzes}</h1>
       <div className="stack" style={{ gap: 24 }}>
         <div className="card stack">
-          <h2>New quiz</h2>
+          <h2>{c.newQuiz}</h2>
           <div className="row">
-            <input placeholder="Quiz title" value={title} onChange={(e) => setTitle(e.target.value)} style={{ flex: 1 }} maxLength={200} />
+            <input aria-label={c.quizTitle} placeholder={c.quizTitle} value={title} onChange={(e) => setTitle(e.target.value)} style={{ flex: 1 }} maxLength={200} dir="auto" />
             {(!user || room > 0) && (
-              <button className="primary" onClick={() => create(!user)} disabled={busy || !me}>Create</button>
+              <button className="primary" onClick={() => create(!user)} disabled={busy || !me}>{c.create}</button>
             )}
           </div>
           {me && !user && (
             <p className="muted flush">
-              Without an account, a new quiz is kept on this device only.
-              {me.github && <> <a href={signInUrl()}>Sign in with GitHub</a> to keep quizzes online, open them anywhere and share them.</>}
+              {c.deviceOnlyNote}
+              {me.github && <> <a href={signInUrl()}>{c.signInGithub}</a> {c.signInWhy}</>}
             </p>
           )}
           {me?.github && !user && (
@@ -82,11 +84,11 @@ export default function Create() {
           )}
           {user && room === 0 && (
             <div className="row spread">
-              <span className="muted">Your account keeps {user.quizLimit} quizzes, the most it can. Delete one, or make this one on this device only.</span>
-              <button onClick={() => create(true)} disabled={busy}>Create on this device</button>
+              <span className="muted">{c.atCap(user.quizLimit ?? 0)}</span>
+              <button onClick={() => create(true)} disabled={busy}>{c.createOnDevice}</button>
             </div>
           )}
-          {error && <div className="error">{error}</div>}
+          {error && <div className="error" role="alert">{error}</div>}
         </div>
 
         {user && (remembered.length > 0 || locals.length > 0) && (
@@ -96,19 +98,19 @@ export default function Create() {
         {user && (
           <div className="card stack">
             <h2>
-              Your quizzes <span className="muted">({user.quizLimit === null ? user.quizCount : `${user.quizCount} of ${user.quizLimit}`})</span>
+              {c.yours} <span className="muted">({user.quizLimit === null ? user.quizCount : c.countOf(user.quizCount, user.quizLimit)})</span>
             </h2>
-            {mine === null && <p className="muted">Loading…</p>}
-            {mine?.length === 0 && <p className="muted">None yet.</p>}
+            {mine === null && <p className="muted">{t.common.loading}</p>}
+            {mine?.length === 0 && <p className="muted">{c.noneYet}</p>}
             {mine?.map((q) => (
               <div key={q.id} className="quiz-list-row">
                 <span>
-                  <strong>{q.title}</strong> <span className="muted meta">{plural(q.questionCount, "question")}{q.isPublic ? ` · ${publicLabel(q)}` : ""}</span>
+                  <strong dir="auto">{q.title}</strong> <span className="muted meta">{t.common.questions(q.questionCount)}{q.isPublic ? ` · ${publicLabel(t, q)}` : ""}</span>
                 </span>
                 <div className="row">
-                  <Link className="btn" to={`/edit/${q.id}`}>Edit</Link>
-                  <Link className="btn" to={`/host/${q.id}`}>Host</Link>
-                  <Link className="btn" to={`/reports?quiz=${q.id}`}>Reports</Link>
+                  <Link className="btn" to={`/edit/${q.id}`} aria-label={c.actionOn(t.common.edit, q.title)}>{t.common.edit}</Link>
+                  <Link className="btn" to={`/host/${q.id}`} aria-label={c.actionOn(t.common.host, q.title)}>{t.common.host}</Link>
+                  <Link className="btn" to={`/reports?quiz=${q.id}`} aria-label={c.actionOn(t.account.reports, q.title)}>{t.account.reports}</Link>
                 </div>
               </div>
             ))}
@@ -117,8 +119,8 @@ export default function Create() {
 
         {locals.length > 0 && (
           <div className="card stack">
-            <h2>On this device only</h2>
-            <p className="muted flush">Kept in this browser and nowhere else. Clearing this browser's site data deletes them.</p>
+            <h2>{t.hostSelect.device}</h2>
+            <p className="muted flush">{c.deviceHelp}</p>
             {locals.map((q) => (
               <LocalRow key={q.id} q={q} canMove={!!user && room > 0} onChange={reload} />
             ))}
@@ -127,10 +129,10 @@ export default function Create() {
 
         {remembered.length > 0 && (
           <div className="card stack">
-            <h2>Made before accounts</h2>
+            <h2>{c.beforeAccounts}</h2>
             <p className="muted flush">
-              This browser remembers these quizzes' edit links.{" "}
-              {user ? "Add them to your account to keep them." : "Sign in to add them to your account."}
+              {c.remembers}{" "}
+              {user ? c.addToKeep : c.signInToAdd}
             </p>
             {remembered.map((q) => (
               <RememberedRow key={q.id} q={q} canClaim={!!user && room > 0} onChange={reload} />
@@ -139,11 +141,11 @@ export default function Create() {
         )}
 
         <div className="card stack">
-          <h2>Open with an edit link</h2>
-          <p className="muted flush">For a quiz someone shared with you.</p>
+          <h2>{c.openEditLink}</h2>
+          <p className="muted flush">{c.sharedWithYou}</p>
           <div className="row">
-            <input placeholder="Paste an edit link" value={pasted} onChange={(e) => setPasted(e.target.value)} style={{ flex: 1 }} />
-            <button onClick={openPasted}>Open</button>
+            <input aria-label={c.pasteEditLink} placeholder={c.pasteEditLink} value={pasted} onChange={(e) => setPasted(e.target.value)} style={{ flex: 1 }} />
+            <button onClick={openPasted}>{t.hostSelect.open}</button>
           </div>
         </div>
       </div>
@@ -152,23 +154,24 @@ export default function Create() {
 }
 
 /** "public", with where it stands in the review. */
-function publicLabel(q: QuizSummary) {
+export function publicLabel(t: Messages, q: QuizSummary) {
   const status = q.review?.status;
-  return status === "approved" ? "public" : status === "rejected" ? "public: not approved" : "public: waiting for approval";
+  return status === "approved" ? t.create.public : status === "rejected" ? t.create.publicRejected : t.create.publicWaiting;
 }
 
 function LocalRow({ q, canMove, onChange }: { q: LocalQuizMeta; canMove: boolean; onChange: () => void }) {
+  const t = useT();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   return (
     <div className="stack" style={{ gap: 4 }}>
       <div className="quiz-list-row">
         <span>
-          <strong>{q.title}</strong> <span className="muted meta">{plural(q.questionCount, "question")}</span>
+          <strong dir="auto">{q.title}</strong> <span className="muted meta">{t.common.questions(q.questionCount)}</span>
         </span>
         <div className="row">
-          <Link className="btn" to={`/edit/${q.id}`}>Edit</Link>
-          <Link className="btn" to={`/host/${q.id}`}>Host</Link>
+          <Link className="btn" to={`/edit/${q.id}`} aria-label={t.create.actionOn(t.common.edit, q.title)}>{t.common.edit}</Link>
+          <Link className="btn" to={`/host/${q.id}`} aria-label={t.create.actionOn(t.common.host, q.title)}>{t.common.host}</Link>
           {canMove && (
             <button
               disabled={!!busy}
@@ -185,36 +188,38 @@ function LocalRow({ q, canMove, onChange }: { q: LocalQuizMeta; canMove: boolean
                 }
               }}
             >
-              {busy || "Save to my account"}
+              {busy || t.create.saveToAccount}
             </button>
           )}
           <button
             className="danger"
             disabled={!!busy}
             onClick={async () => {
-              if (!confirm(`Delete "${q.title}" from this device? This cannot be undone.`)) return;
+              if (!confirm(t.create.deleteLocalConfirm(q.title))) return;
               await deleteLocalQuiz(q.id);
               onChange();
             }}
+            aria-label={t.create.actionOn(t.common.delete, q.title)}
           >
-            Delete
+            {t.common.delete}
           </button>
         </div>
       </div>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
 
 function RememberedRow({ q, canClaim, onChange }: { q: MyQuiz; canClaim: boolean; onChange: () => void }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
     <div className="stack" style={{ gap: 4 }}>
       <div className="quiz-list-row">
-        <strong>{q.title}</strong>
+        <strong dir="auto">{q.title}</strong>
         <div className="row">
-          <Link className="btn" to={`/edit/${q.id}#key=${encodeURIComponent(q.editKey)}`}>Edit</Link>
+          <Link className="btn" to={`/edit/${q.id}#key=${encodeURIComponent(q.editKey)}`}>{t.common.edit}</Link>
           {canClaim && (
             <button
               disabled={busy}
@@ -233,21 +238,21 @@ function RememberedRow({ q, canClaim, onChange }: { q: MyQuiz; canClaim: boolean
                 }
               }}
             >
-              Add to my account
+              {t.create.addToAccount}
             </button>
           )}
           <button
-            title="Remove from this list (does not delete the quiz)"
+            title={t.create.forgetHint}
             onClick={() => {
               forgetMyQuiz(q.id);
               onChange();
             }}
           >
-            Forget
+            {t.create.forget}
           </button>
         </div>
       </div>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -257,6 +262,8 @@ const DISMISSED = "audquiz.importDismissed";
 
 /** After signing in: pick which quizzes this browser has to put into the account (up to its cap). */
 function ImportCard({ remembered, locals, room, onDone }: { remembered: MyQuiz[]; locals: LocalQuizMeta[]; room: number; onDone: () => void }) {
+  const t = useT();
+  const c = t.create;
   const items: ImportItem[] = [...remembered.map((q) => ({ kind: "remembered" as const, q })), ...locals.map((q) => ({ kind: "local" as const, q }))];
   const signature = items.map((i) => i.q.id).sort().join(",");
   const [hidden, setHidden] = useState(() => localStorage.getItem(DISMISSED) === signature);
@@ -268,13 +275,13 @@ function ImportCard({ remembered, locals, room, onDone }: { remembered: MyQuiz[]
   async function run() {
     const errs: string[] = [];
     for (const item of items.filter((i) => picked.has(i.q.id))) {
-      setProgress(`Adding "${item.q.title}"…`);
+      setProgress(c.adding(item.q.title));
       try {
         if (item.kind === "remembered") {
           await api.claimQuiz(item.q.id, item.q.editKey);
           forgetMyQuiz(item.q.id);
         } else {
-          await saveLocalToAccount(item.q.id, (t) => setProgress(`"${item.q.title}": ${t}`));
+          await saveLocalToAccount(item.q.id, (p) => setProgress(`"${item.q.title}": ${p}`));
         }
       } catch (e: any) {
         errs.push(`"${item.q.title}": ${e.message}`);
@@ -297,13 +304,9 @@ function ImportCard({ remembered, locals, room, onDone }: { remembered: MyQuiz[]
 
   return (
     <div className="card stack">
-      <h2>Add this browser's quizzes to your account</h2>
+      <h2>{c.importTitle}</h2>
       <p className="muted flush">
-        {room === Infinity
-          ? "Pick the ones to keep in your account."
-          : room === 0
-            ? "Your account is full. Delete a quiz there to make room."
-            : `Your account has room for ${plural(room, "more quiz")}. Pick which ones to add; the rest stay where they are.`}
+        {room === Infinity ? c.importPick : room === 0 ? c.importFull : c.importRoom(room)}
       </p>
       <div className="import-list">
         {items.map((i) => (
@@ -315,15 +318,15 @@ function ImportCard({ remembered, locals, room, onDone }: { remembered: MyQuiz[]
               onChange={(e) => toggle(i.q.id, e.target.checked)}
             />
             <span>
-              <strong>{i.q.title}</strong> <span className="muted">— {i.kind === "local" ? "on this device only" : "made before accounts"}</span>
+              <strong dir="auto">{i.q.title}</strong> <span className="muted">— {i.kind === "local" ? c.onDeviceShort : c.beforeAccountsShort}</span>
             </span>
           </label>
         ))}
       </div>
-      {errors.map((e) => <div key={e} className="error">{e}</div>)}
+      {errors.map((e) => <div key={e} className="error" role="alert">{e}</div>)}
       <div className="row">
         <button className="primary" disabled={!!progress || picked.size === 0} onClick={run}>
-          {progress || `Add ${plural(picked.size, "quiz")}`}
+          {progress || c.addN(picked.size)}
         </button>
         <button
           disabled={!!progress}
@@ -332,7 +335,7 @@ function ImportCard({ remembered, locals, room, onDone }: { remembered: MyQuiz[]
             setHidden(true);
           }}
         >
-          Not now
+          {c.notNow}
         </button>
       </div>
     </div>

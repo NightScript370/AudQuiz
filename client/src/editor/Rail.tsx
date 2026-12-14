@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { describeRule, mergeTheme, segmentIndexAt, type QuestionInput, type SegmentInput, type Theme } from "../../../shared/types";
+import { mergeTheme, segmentIndexAt, type QuestionInput, type SegmentInput, type Theme } from "../../../shared/types";
 import { segmentProblem } from "./segments";
+import { ruleText, useT, type Messages } from "../i18n";
 
 /** A question nobody has started on: left out when saving. */
 export function isBlankQuestion(q: QuestionInput): boolean {
@@ -8,11 +9,12 @@ export function isBlankQuestion(q: QuestionInput): boolean {
 }
 
 /** What still stops a question from saving, or "" when it's fine (or blank, so it's skipped). */
-export function questionProblem(q: QuestionInput): string {
+export function questionProblem(t: Messages, q: QuestionInput): string {
   if (isBlankQuestion(q)) return "";
-  if (!q.text.trim()) return "The question has no text";
-  if (q.options.some((o) => !o.text.trim() && !o.mediaId)) return "An answer has no text or picture";
-  if (!q.options.some((o) => o.isCorrect)) return "No answer is marked correct";
+  const p = t.editor.problems;
+  if (!q.text.trim()) return p.noText;
+  if (q.options.some((o) => !o.text.trim() && !o.mediaId)) return p.emptyAnswer;
+  if (!q.options.some((o) => o.isCorrect)) return p.noCorrect;
   return "";
 }
 
@@ -42,6 +44,8 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
   onAddSegment: () => void;
   onAddToSegment: (i: number) => void;
 }) {
+  const tr = useT();
+  const r = tr.editor.rail;
   const [dragging, setDragging] = useState<number | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
 
@@ -65,10 +69,10 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
 
   const header = (k: number) => {
     const seg = segments[k];
-    const problem = segmentProblem(seg);
+    const problem = segmentProblem(tr, seg);
     const half = (e: React.DragEvent) => {
-      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      return e.clientY > r.top + r.height / 2;
+      const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      return e.clientY > box.top + box.height / 2;
     };
     return (
       <li
@@ -89,21 +93,22 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
           type="button"
           className={`rail-seg-head ${selectedSeg === k ? "active" : ""}`}
           aria-current={selectedSeg === k ? "true" : undefined}
-          title={problem || "Segment settings"}
+          title={problem || tr.editor.segmentSettings}
+          aria-label={r.segmentLabel(seg.name, seg.count, problem)}
           onClick={() => onSelectSegment(k)}
         >
-          <span className="rail-seg-name">{seg.name || <em>Unnamed segment</em>}</span>
-          <span className="rail-meta">
-            <span>{seg.count} Q</span>
-            {seg.showIntro && <span title="Shows a title screen">🎬</span>}
-            {seg.pointsMultiplier > 1 && <span title="Points multiplier">×{seg.pointsMultiplier}</span>}
-            {seg.leaderboard === "end" && <span title="Leaderboard only at the end of the segment">🏁</span>}
-            {seg.theme && <span title="Has its own look">🎨</span>}
+          <span className="rail-seg-name" dir="auto">{seg.name || <em>{r.unnamedSegment}</em>}</span>
+          <span className="rail-meta" aria-hidden="true">
+            <span>{r.qCount(seg.count)}</span>
+            {seg.showIntro && <span title={r.hasIntro}>🎬</span>}
+            {seg.pointsMultiplier > 1 && <span title={r.multiplier}>×{seg.pointsMultiplier}</span>}
+            {seg.leaderboard === "end" && <span title={r.lbAtEnd}>🏁</span>}
+            {seg.theme && <span title={r.ownLook}>🎨</span>}
             {problem && <span className="rail-warn">⚠</span>}
           </span>
         </button>
-        <button type="button" className="rail-seg-add" title={`Add a question to ${seg.name || "this segment"}`} aria-label={`Add a question to ${seg.name || "this segment"}`} onClick={() => onAddToSegment(k)}>＋</button>
-        {seg.count === 0 && <div className="rail-seg-empty">Empty: drag questions here or press ＋</div>}
+        <button type="button" className="rail-seg-add" title={r.addTo(seg.name)} aria-label={r.addTo(seg.name)} onClick={() => onAddToSegment(k)}>＋</button>
+        {seg.count === 0 && <div className="rail-seg-empty">{r.emptySegment}</div>}
       </li>
     );
   };
@@ -116,7 +121,7 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
     const si = segmentIndexAt(segments, i);
     const seg = segments[si];
     const t = mergeTheme(mergeTheme(quizTheme, seg?.theme), q.theme);
-    const problem = questionProblem(q);
+    const problem = questionProblem(tr, q);
     const key = `q-${i}`;
     rows.push(
       <li
@@ -131,8 +136,8 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
         onDragOver={(e) => {
           if (dragging === null) return;
           e.preventDefault();
-          const r = e.currentTarget.getBoundingClientRect();
-          const after = e.clientY > r.top + r.height / 2;
+          const box = e.currentTarget.getBoundingClientRect();
+          const after = e.clientY > box.top + box.height / 2;
           setDrop({ key, at: i + (after ? 1 : 0), into: si >= 0 ? si : null, line: after ? "after" : "before" });
         }}
         onDrop={(e) => {
@@ -148,8 +153,8 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
           type="button"
           className={`rail-thumb ${selectedSeg === null && selected === i ? "active" : ""}`}
           aria-current={selectedSeg === null && selected === i ? "true" : undefined}
-          aria-label={`Question ${i + 1}${seg ? ` (${seg.name})` : ""}: ${q.text || "untitled"}${problem ? ` (${problem})` : ""}`}
-          title={problem || "Drag to reorder (or Alt+↑/↓)"}
+          aria-label={r.questionLabel(i + 1, seg?.name ?? null, q.text, problem)}
+          title={problem || r.dragHint}
           onClick={() => onSelect(i)}
           onKeyDown={(e) => {
             if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -159,17 +164,17 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
         >
           <span className="rail-num">{i + 1}</span>
           <span className="rail-mini" style={{ background: t.background, color: t.text, fontFamily: t.fontFamily }}>
-            <span className="rail-q" style={{ background: t.surface }}>{q.text || <em>Untitled</em>}</span>
+            <span className="rail-q" style={{ background: t.surface }} dir="auto">{q.text || <em>{r.untitled}</em>}</span>
             <span className="rail-opts">
               {q.options.map((o, k) => (
                 <span key={k} className={o.isCorrect ? "ok" : ""} style={{ background: t.optionColors[k] }} />
               ))}
             </span>
           </span>
-          <span className="rail-meta">
-            <span>⏱ {q.timeLimitSec}s</span>
-            {q.mediaId && <span title="Has a picture or clip">🖼</span>}
-            {q.theme && <span title="Has its own look">🎨</span>}
+          <span className="rail-meta" aria-hidden="true">
+            <span>⏱ {r.secs(q.timeLimitSec)}</span>
+            {q.mediaId && <span title={r.hasMedia}>🖼</span>}
+            {q.theme && <span title={r.ownLook}>🎨</span>}
             {problem && <span className="rail-warn" title={problem}>⚠</span>}
           </span>
         </button>
@@ -178,22 +183,22 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
     // Battle Royale: where players get eliminated.
     if (royale && i < questions.length - 1) {
       const rule = segEliminates ? (seg && i === seg.start + seg.count - 1 ? seg.eliminationAfter : null) : null;
-      if (rule) rows.push(<li key={`elim-${i}`} className="elim-divider" title={`End of ${seg!.name}`}>⚔ {describeRule(rule)}</li>);
-      else if (!segEliminates && autoPoints.includes(i)) rows.push(<li key={`elim-${i}`} className="elim-divider" title="Automatic elimination">⚔ Elimination {autoPoints.indexOf(i) + 1}</li>);
+      if (rule) rows.push(<li key={`elim-${i}`} className="elim-divider" title={r.endOf(seg!.name)}>⚔ {ruleText(tr, rule)}</li>);
+      else if (!segEliminates && autoPoints.includes(i)) rows.push(<li key={`elim-${i}`} className="elim-divider" title={r.autoElim}>⚔ {tr.editor.elimN(autoPoints.indexOf(i) + 1)}</li>);
     }
   });
   headersAt(questions.length);
 
   // Dropping below the last item puts the question at the end, outside segments.
   return (
-    <nav className="rail" aria-label="Questions">
+    <nav className="rail" aria-label={tr.editor.tabs.questions}>
       <ol className="rail-list">
         {rows}
         <li className={`rail-end ${lineCls("end")}`} {...target("end", questions.length, null, "before")} />
       </ol>
       <div className="rail-adds">
-        <button type="button" className="rail-add" onClick={onAdd}>＋ Question</button>
-        <button type="button" className="rail-add" onClick={onAddSegment}>＋ Segment</button>
+        <button type="button" className="rail-add" onClick={onAdd}>＋ {tr.editor.question}</button>
+        <button type="button" className="rail-add" onClick={onAddSegment}>＋ {tr.editor.segment}</button>
       </div>
     </nav>
   );

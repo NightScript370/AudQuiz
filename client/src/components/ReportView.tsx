@@ -1,12 +1,16 @@
 // A game's report (anonymous: no player names): score spread, each question, eliminations.
 // Used for saved reports and for the print-only report of a device-only quiz.
-import { describeRule, type GameReportData, type QuizMode } from "../../../shared/types";
+import type { GameReportData, QuizMode } from "../../../shared/types";
 import { OPTION_LETTERS } from "../lib";
+import { ruleText, useLang, useT } from "../i18n";
 
 const pct = (n: number, of: number) => (of ? Math.round((n / of) * 100) : 0);
-const secs = (ms: number | null) => (ms === null ? "—" : `${(ms / 1000).toFixed(1)} s`);
 
 export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: string; mode: QuizMode; playedAt: string; data: GameReportData }) {
+  const t = useT();
+  const r = t.report;
+  const lang = useLang();
+  const secs = (ms: number | null) => (ms === null ? "—" : t.common.seconds(Number((ms / 1000).toFixed(1))));
   const { scores, questions, eliminations } = data;
   const counted = questions.filter((q) => !q.voided);
   const players = counted.reduce((n, q) => n + q.players, 0);
@@ -15,43 +19,49 @@ export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: str
   return (
     <article className="report">
       <header className="report-head">
-        <h1>{quizTitle}</h1>
+        <h1 dir="auto">{quizTitle}</h1>
         <p className="muted">
-          {new Date(playedAt).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })} · {scores.players} {scores.players === 1 ? "player" : "players"} ·{" "}
-          {questions.length} {questions.length === 1 ? "question" : "questions"}{mode === "battle_royale" ? " · Battle Royale" : ""}
+          {new Date(playedAt).toLocaleString(lang, { dateStyle: "full", timeStyle: "short" })} · {t.common.players(scores.players)} ·{" "}
+          {t.common.questions(questions.length)}{mode === "battle_royale" ? ` · ${t.host.battleRoyale}` : ""}
         </p>
       </header>
 
-      <section className="report-cards" aria-label="Summary">
-        <div className="card"><span className="report-big">{players ? `${pct(right, players)}%` : "—"}</span><span className="muted">right answers</span></div>
-        <div className="card"><span className="report-big">{scores.average}</span><span className="muted">average score</span></div>
-        <div className="card"><span className="report-big">{scores.median}</span><span className="muted">median score</span></div>
-        <div className="card"><span className="report-big">{scores.top}</span><span className="muted">top score</span></div>
+      <section className="report-cards" aria-label={r.summary}>
+        <div className="card"><span className="report-big">{players ? `${pct(right, players)}%` : "—"}</span><span className="muted">{r.rightAnswers}</span></div>
+        <div className="card"><span className="report-big">{scores.average}</span><span className="muted">{r.average}</span></div>
+        <div className="card"><span className="report-big">{scores.median}</span><span className="muted">{r.median}</span></div>
+        <div className="card"><span className="report-big">{scores.top}</span><span className="muted">{r.top}</span></div>
       </section>
 
       {scores.buckets.length > 1 && (
         <section>
-          <h2>Score spread</h2>
-          <p className="muted">How many players finished in each range of points.</p>
-          <div className="report-histogram" role="table" aria-label="Players per score range">
+          <h2>{r.spread}</h2>
+          <p className="muted">{r.spreadHelp}</p>
+          <div className="report-histogram" aria-hidden="true">
             {scores.buckets.map((b) => (
-              <div key={b.from} className="report-bar-col" role="row">
-                <span className="report-bar-count" role="cell">{b.count}</span>
-                <div className="report-bar" style={{ height: `${(b.count / maxBucket) * 100}%` }} aria-hidden="true" />
-                <span className="report-bar-label" role="rowheader">{b.from}–{b.to}</span>
+              <div key={b.from} className="report-bar-col">
+                <span className="report-bar-count">{b.count}</span>
+                <div className="report-bar" style={{ height: `${(b.count / maxBucket) * 100}%` }} />
+                <span className="report-bar-label"><bdi>{b.from}–{b.to}</bdi></span>
               </div>
             ))}
           </div>
+          {/* The same numbers as a table, for screen readers. */}
+          <table className="sr-only">
+            <caption>{r.spreadTable}</caption>
+            <thead><tr><th scope="col">{r.points}</th><th scope="col">{r.playersCol}</th></tr></thead>
+            <tbody>{scores.buckets.map((b) => <tr key={b.from}><td>{b.from}–{b.to}</td><td>{b.count}</td></tr>)}</tbody>
+          </table>
         </section>
       )}
 
       {eliminations.length > 0 && (
         <section>
-          <h2>Eliminations</h2>
+          <h2>{r.eliminations}</h2>
           <ul className="report-elims">
             {eliminations.map((e, i) => (
               <li key={i}>
-                After question {e.afterQuestion}: {describeRule(e.rule)}. <strong>{e.eliminated}</strong> out, {e.remaining} left.
+                {r.elimLine(e.afterQuestion, ruleText(t, e.rule), e.eliminated, e.remaining)}
               </li>
             ))}
           </ul>
@@ -59,33 +69,33 @@ export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: str
       )}
 
       <section>
-        <h2>Questions</h2>
-        <p className="muted">In the order they were played. Players = everyone who could answer (late joiners and eliminated players aren't counted).</p>
+        <h2>{r.questions}</h2>
+        <p className="muted">{r.questionsHelp}</p>
         <ol className="report-questions">
           {questions.map((q) => (
             <li key={q.number} className="card report-question">
               <div className="report-q-head">
                 <span className="report-q-num">{q.number}</span>
                 <div>
-                  {q.segment && <div className="muted report-q-seg">{q.segment}</div>}
-                  <strong>{q.text}</strong>
-                  {q.voided && <span className="badge report-flag">Voided</span>}
-                  {q.fixed && <span className="badge report-flag">Answer fixed</span>}
+                  {q.segment && <div className="muted report-q-seg" dir="auto">{q.segment}</div>}
+                  <strong dir="auto">{q.text}</strong>
+                  {q.voided && <span className="badge report-flag">{r.voided}</span>}
+                  {q.fixed && <span className="badge report-flag">{r.fixed}</span>}
                 </div>
-                <div className="report-q-rate" aria-label="Share of right answers">{q.voided ? "—" : `${pct(q.correct, q.players)}%`}</div>
+                <div className="report-q-rate"><span className="sr-only">{r.rightAnswers}: </span>{q.voided ? "—" : `${pct(q.correct, q.players)}%`}</div>
               </div>
               <ul className="report-options">
                 {q.options.map((o, k) => (
                   <li key={k} className={o.correct ? "right" : ""}>
-                    <span className="report-opt-text">{OPTION_LETTERS[k]}. {o.text}{o.correct ? " ✔" : ""}</span>
+                    <span className="report-opt-text" dir="auto">{OPTION_LETTERS[k]}. {o.text || t.play.pictureAnswer(OPTION_LETTERS[k])}{o.correct ? <> <span aria-hidden="true">✔</span><span className="sr-only">({t.stage.correct})</span></> : ""}</span>
                     <span className="report-opt-bar" aria-hidden="true"><span style={{ width: `${pct(o.count, q.players)}%` }} /></span>
-                    <span className="report-opt-count">{o.count}</span>
+                    <span className="report-opt-count">{o.count}<span className="sr-only"> {r.picked}</span></span>
                   </li>
                 ))}
               </ul>
               <p className="muted report-q-foot">
-                {q.correct} of {q.players} right · {q.players - q.answered} didn't answer · average {secs(q.avgMs)} of {q.timeLimitSec} s
-                {q.avgCorrectMs !== null ? ` · right answers in ${secs(q.avgCorrectMs)}` : ""}
+                {r.qFoot(q.correct, q.players, q.players - q.answered, secs(q.avgMs), q.timeLimitSec)}
+                {q.avgCorrectMs !== null ? ` · ${r.rightIn(secs(q.avgCorrectMs))}` : ""}
               </p>
             </li>
           ))}

@@ -1,4 +1,5 @@
 import { segmentIndexAt, type SegmentInput } from "../../../shared/types";
+import { tNow, type Messages } from "../i18n";
 
 /**
  * Segments are ranges of the question list (start, count). These helpers keep the ranges
@@ -17,7 +18,7 @@ export function newSegment(start: number, name: string): SegmentInput {
 /** A name not used by another segment yet ("Round 3"). */
 export function nextSegmentName(segments: SegmentInput[]): string {
   for (let n = segments.length + 1; ; n++) {
-    const name = `Round ${n}`;
+    const name = tNow().editor.roundN(n);
     if (!segments.some((s) => s.name === name)) return name;
   }
 }
@@ -168,7 +169,7 @@ export function removeWithQuestions<Q>(questions: Q[], segments: SegmentInput[],
 }
 
 /** What stops a segment from saving, or "". */
-export function segmentProblem(s: SegmentInput): string {
-  return s.name.trim() ? "" : "The segment has no name";
+export function segmentProblem(t: Messages, s: SegmentInput): string {
+  return s.name.trim() ? "" : t.editor.problems.segmentName;
 }
 

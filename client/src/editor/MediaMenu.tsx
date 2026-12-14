@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mediaKindOf, type MediaInfo, type MediaKind } from "../../../shared/types";
 import { KIND_ICON } from "./fields";
+import { useT } from "../i18n";
 
 /**
  * A button on the stage that opens a menu to pick a file from the library, upload one,
@@ -22,6 +23,7 @@ export function MediaMenu({
   label: string;
   children: React.ReactNode;
 }) {
+  const f = useT().editor.fields;
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -53,8 +55,19 @@ export function MediaMenu({
       if (e.key === "Escape") {
         setOpen(false);
         button.current?.focus();
+        return;
       }
+      // Arrow keys move between the menu's items.
+      if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+      if (!items.length) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+      const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (at + step + items.length) % items.length;
+      items[next].focus();
     };
+    requestAnimationFrame(() => menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus());
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -69,7 +82,7 @@ export function MediaMenu({
     try {
       const m = await onUpload(file);
       if (!kinds.includes(mediaKindOf(m.mimeType)!)) {
-        setError("That file type can't be used here; it was added to the library.");
+        setError(f.wrongType);
         setOpen(true);
       } else {
         onChange(m.id);
@@ -93,7 +106,7 @@ export function MediaMenu({
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={busy ? "Uploading…" : `${label} (or drop a file here)`}
+        title={busy ? f.uploading : f.orDrop(label)}
         onClick={() => setOpen((o) => !o)}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes("Files")) return;
@@ -109,21 +122,21 @@ export function MediaMenu({
           upload(file);
         }}
       >
-        {busy ? <span className="media-menu-busy">Uploading…</span> : children}
+        {busy ? <span className="media-menu-busy">{f.uploading}</span> : children}
       </button>
       <input ref={input} type="file" accept={accept} hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
       {open &&
         createPortal(
-          <div ref={menu} className="media-menu" role="menu" style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden" }}>
+          <div ref={menu} className="media-menu" role="menu" aria-label={label} style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden" }}>
             <button type="button" role="menuitem" onClick={() => input.current?.click()} disabled={busy}>
-              ⬆ Upload a file…
+              {f.uploadAFile}
             </button>
             {value && (
               <button type="button" role="menuitem" className="danger" onClick={() => { onChange(null); setOpen(false); }}>
-                ✕ Remove
+                ✕ {f.remove}
               </button>
             )}
-            {choices.length > 0 && <div className="media-menu-label">From the library</div>}
+            {choices.length > 0 && <div className="media-menu-label" aria-hidden="true">{f.fromLibrary}</div>}
             <div className="media-menu-grid">
               {choices.map((m) => {
                 const kind = mediaKindOf(m.mimeType)!;
@@ -138,12 +151,12 @@ export function MediaMenu({
                     onClick={() => { onChange(m.id); setOpen(false); }}
                   >
                     {kind === "image" ? <img src={m.url} alt="" /> : <span className="media-menu-icon">{KIND_ICON[kind]}</span>}
-                    <span className="media-menu-name">{m.originalName}</span>
+                    <span className="media-menu-name" dir="auto">{m.originalName}</span>
                   </button>
                 );
               })}
             </div>
-            {error && <div className="error">{error}</div>}
+            {error && <div className="error" role="alert">{error}</div>}
           </div>,
           document.body,
         )}

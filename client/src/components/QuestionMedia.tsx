@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MediaKind } from "../../../shared/types";
+import { useT } from "../i18n";
 import { mediaSrc } from "../lib";
 
 /**
@@ -15,6 +16,7 @@ export default function QuestionMedia({
   onPlayingChange?: (playing: boolean) => void;
   onEnded?: () => void;
 }) {
+  const t = useT();
   const el = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -62,7 +64,7 @@ export default function QuestionMedia({
         </>
       )}
       <button className="media-replay" onClick={play}>
-        {blocked ? "▶ Play clip" : playing ? "↺ Restart" : "↺ Replay"}
+        {blocked ? t.stage.playClip : playing ? t.stage.restart : t.stage.replay}
       </button>
     </div>
   );

@@ -2,6 +2,7 @@ import { io, type Socket } from "socket.io-client";
 import { useEffect, useMemo, useState } from "react";
 import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, SiteConfig, MediaRemovalInfo, ReportSummary, QuizReports, GameReport } from "../../shared/types";
 import { themeToCssVars } from "../../shared/types";
+import { serverText, tNow } from "./i18n";
 
 // ---------- secret keys travel in the URL fragment (#key=...), never sent to the server in URLs ----------
 
@@ -71,7 +72,8 @@ async function request<T>(method: string, url: string, opts: { body?: unknown; h
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const issue = data.issues?.[0];
-    throw Object.assign(new Error(issue ? `${data.error}: ${issue.path?.join(".")} ${issue.message}` : data.error ?? `Request failed (${res.status})`), { status: res.status, data });
+    const text = serverText(data, tNow().errors.requestFailed(res.status));
+    throw Object.assign(new Error(issue ? `${text}: ${issue.path?.join(".")} ${issue.message}` : text), { status: res.status, data });
   }
   return data as T;
 }
@@ -130,7 +132,7 @@ export const api = {
     };
     // Ask before sending a large file that the server would refuse.
     if (/^(audio|video)\//.test(file.type) && !me?.user?.rightsConfirmed && !rightsConfirmedHere()) {
-      if (!(await askRights())) throw new Error("Upload cancelled: please confirm you may use this music or video.");
+      if (!(await askRights())) throw new Error(tNow().rights.cancelled);
       const m = await send(true);
       refreshMe();
       return m;
@@ -139,7 +141,7 @@ export const api = {
       return await send(rightsConfirmedHere());
     } catch (e: any) {
       if (!e?.data?.needsRights) throw e;
-      if (!(await askRights())) throw new Error("Upload cancelled: please confirm you may use this music or video.");
+      if (!(await askRights())) throw new Error(tNow().rights.cancelled);
       const m = await send(true);
       refreshMe();
       return m;
@@ -214,7 +216,7 @@ export function setRightsAsker(fn: typeof rightsAsker) {
 }
 function askRights(): Promise<boolean> {
   return new Promise((resolve) => {
-    if (!rightsAsker) return resolve(confirm("Do you have the right to use this music or video?"));
+    if (!rightsAsker) return resolve(confirm(tNow().rights.question));
     rightsAsker((ok) => {
       if (ok && !me?.user) localStorage.setItem(RIGHTS_KEY, "1");
       resolve(ok);
@@ -322,7 +324,9 @@ setInterval(() => socket?.connected && sampleClock(), 30_000);
 export function emit<T = any>(event: string, payload: unknown = {}): Promise<Ack<T>> {
   return new Promise((resolve) => {
     getSocket().timeout(8000).emit(event, payload, (err: unknown, ack: Ack<T>) => {
-      resolve(err ? { ok: false, error: "Connection problem, please try again" } : ack);
+      // Refusals arrive with a code: show them in this screen's language.
+      if (err) resolve({ ok: false, code: "connection", error: serverText({ code: "connection" }) });
+      else resolve(ack.ok ? ack : { ...ack, error: serverText(ack) });
     });
   });
 }

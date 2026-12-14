@@ -2,31 +2,54 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { signInUrl, signOut, useMe } from "../lib";
 import LandingDemo from "../components/LandingDemo";
+import { LanguageMenu, useT } from "../i18n";
 
 export function TopBar({ children }: { children?: React.ReactNode }) {
+  const t = useT();
+  // Jumps keyboard and screen reader users past the bar to what follows it.
+  const skip = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const next = e.currentTarget.closest(".topbar")?.nextElementSibling as HTMLElement | null;
+    if (!next) return;
+    e.preventDefault();
+    next.tabIndex = -1;
+    next.focus();
+  };
   return (
-    <div className="topbar">
-      <Link to="/" className="logo">
+    <header className="topbar">
+      <a href="#" className="skip-link" onClick={skip}>{t.common.skipToContent}</a>
+      <Link to="/" className="logo" aria-label="AudQuiz">
         Aud<span>Quiz</span>
       </Link>
       <div className="spacer" />
       {children}
+      <LanguageMenu />
       <AccountChip />
-    </div>
+    </header>
   );
 }
 
 /** Sign in with GitHub, or the signed-in account with a small menu. */
 function AccountChip() {
   const me = useMe();
+  const t = useT();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    // Escape closes the menu and puts focus back on its button.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      box.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
   if (!me) return null;
   const user = me.user;
@@ -35,12 +58,12 @@ function AccountChip() {
     return (
       <div className="account" ref={box}>
         <button className="account-signin" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          {me.github ? "Sign in" : "Sign in (dev)"}
+          {me.github ? t.account.signIn : t.account.signInDev}
         </button>
         {open && (
           <div className="account-menu account-signin-menu">
             <a className="btn primary" href={me.github ? signInUrl() : `/api/auth/dev?return=${encodeURIComponent(window.location.pathname)}`}>
-              {me.github ? "Continue with GitHub" : "Sign in (dev)"}
+              {me.github ? t.account.continueGithub : t.account.signInDev}
             </a>
             <SignInTerms />
           </div>
@@ -50,20 +73,20 @@ function AccountChip() {
   }
   return (
     <div className="account" ref={box}>
-      <button className="account-chip" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <button className="account-chip" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`${user.login} — ${t.account.menu}`}>
         {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : <span className="account-initial">{user.login.slice(0, 1).toUpperCase()}</span>}
         <span>{user.login}</span>
       </button>
       {open && (
         <div className="account-menu">
           <div className="muted">
-            {user.quizLimit === null ? `${user.quizCount} quizzes` : `${user.quizCount} of ${user.quizLimit} quizzes`}
+            {t.account.quizCount(user.quizCount, user.quizLimit)}
             <br />
-            {user.storageLimit === null ? `${megabytes(user.storageUsed)} of files` : `${megabytes(user.storageUsed)} of ${megabytes(user.storageLimit)} of files`}
+            {t.account.storage(megabytes(user.storageUsed), user.storageLimit === null ? null : megabytes(user.storageLimit))}
           </div>
-          <Link to="/create" onClick={() => setOpen(false)}>My quizzes</Link>
-          <Link to="/reports" onClick={() => setOpen(false)}>Reports</Link>
-          {user.isAdmin && <Link to="/admin" onClick={() => setOpen(false)}>Admin</Link>}
+          <Link to="/create" onClick={() => setOpen(false)}>{t.account.myQuizzes}</Link>
+          <Link to="/reports" onClick={() => setOpen(false)}>{t.account.reports}</Link>
+          {user.isAdmin && <Link to="/admin" onClick={() => setOpen(false)}>{t.account.admin}</Link>}
           <button
             onClick={async () => {
               setOpen(false);
@@ -71,7 +94,7 @@ function AccountChip() {
               navigate("/");
             }}
           >
-            Sign out
+            {t.account.signOut}
           </button>
         </div>
       )}
@@ -81,9 +104,10 @@ function AccountChip() {
 
 /** Shown beside every way of signing in. */
 export function SignInTerms() {
+  const t = useT().account;
   return (
     <p className="muted sign-in-terms">
-      By signing in, you agree to the <Link to="/terms">Terms of Service</Link> and <Link to="/privacy">Privacy Policy</Link>.
+      {t.termsBefore}<Link to="/terms">{t.terms}</Link>{t.and}<Link to="/privacy">{t.privacy}</Link>{t.termsAfter}
     </p>
   );
 }
@@ -94,34 +118,11 @@ export function megabytes(bytes: number) {
   return `${mb < 10 && mb > 0 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
 
-const STEPS = [
-  { icon: "✏️", title: "Create", text: "Write your questions, add pictures, clips and music, and pick a look. Sign in with GitHub to keep quizzes online, or keep one on this device without an account." },
-  { icon: "📽️", title: "Host", text: "Open a room on the projector or a shared screen. A room code and QR code appear in the lobby." },
-  { icon: "📱", title: "Play", text: "Everyone joins from their phone's browser. No app and no account, just the code and a name." },
-];
-
-const FEATURES = [
-  { icon: "🧩", title: "Rounds", text: "Group questions into segments with their own title screen, points multiplier, music and look." },
-  { icon: "⚔️", title: "Battle Royale", text: "Knock players out between rounds by rank, score or percentage until the finalists remain." },
-  { icon: "👥", title: "Teams", text: "Split the room into teams automatically or let players choose; team scores show beside the players'." },
-  { icon: "🎵", title: "Music", text: "A track for every screen, crossfading as the game moves on, overridable per round and question." },
-  { icon: "🎨", title: "Themes", text: "Colors, fonts, falling pictures, patterns and celebrations, with ready-made presets." },
-  { icon: "🖼️", title: "Pictures and clips", text: "Pictures, videos and audio clips on questions and answers. The timer can wait for a clip to end." },
-  { icon: "🔥", title: "Streaks and speed", text: "Faster answers earn more, and answers in a row build a streak bonus." },
-  { icon: "✎", title: "Fix on the fly", text: "Accept another answer or void a question mid-game, and jump to any question or round." },
-  { icon: "🙋", title: "Solo play", text: "Nobody joined? Play through the quiz yourself on the big screen." },
-];
-
-const USES = [
-  { icon: "🏫", title: "Classrooms", text: "Review a lesson with the whole class answering from their phones." },
-  { icon: "🏢", title: "Company events", text: "Onboarding, training check-ins and team-building games." },
-  { icon: "🎉", title: "Parties and family", text: "Birthdays, holidays and game nights on the living-room TV." },
-  { icon: "🍻", title: "Trivia nights", text: "Rounds, music and a leaderboard on the big screen for a pub or club." },
-];
-
 /** Room code box: players who typed the address instead of scanning the QR code get in from here. */
 function JoinBox() {
   const navigate = useNavigate();
+  const all = useT();
+  const t = all.home;
   const [code, setCode] = useState("");
   return (
     <form
@@ -131,9 +132,9 @@ function JoinBox() {
         navigate(code.trim() ? `/play?code=${encodeURIComponent(code.trim().toUpperCase())}` : "/play");
       }}
     >
-      <label htmlFor="landing-code">Got a code?</label>
-      <input id="landing-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Room code" autoComplete="off" autoCapitalize="characters" maxLength={12} />
-      <button className="primary" type="submit">Join</button>
+      <label htmlFor="landing-code">{t.gotCode}</label>
+      <input id="landing-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder={t.roomCode} autoComplete="off" autoCapitalize="characters" maxLength={12} />
+      <button className="primary" type="submit">{all.common.join}</button>
     </form>
   );
 }
@@ -153,26 +154,27 @@ function Cards({ items, className }: { items: { icon: string; title: string; tex
 }
 
 export default function Home() {
+  const t = useT().home;
   return (
     <div className="page landing">
       <TopBar />
       <section className="landing-hero">
         <div className="landing-hero-text">
-          <h1>Quiz night for the whole room</h1>
-          <p className="landing-lead">One big screen, everyone playing from their phone. Build a quiz with music, pictures and rounds, then run it live.</p>
+          <h1>{t.heroTitle}</h1>
+          <p className="landing-lead">{t.heroLead}</p>
           <JoinBox />
           <div className="row landing-ctas">
-            <Link to="/create" className="btn primary big">Create a quiz</Link>
-            <Link to="/host" className="btn big">Host a game</Link>
+            <Link to="/create" className="btn primary big">{t.create}</Link>
+            <Link to="/host" className="btn big">{t.host}</Link>
           </div>
         </div>
         <LandingDemo />
       </section>
 
       <section aria-labelledby="how">
-        <h2 id="how">How it works</h2>
+        <h2 id="how">{t.howItWorks}</h2>
         <ol className="landing-steps">
-          {STEPS.map((s, i) => (
+          {t.steps.map((s, i) => (
             <li key={s.title} className="card">
               <span className="landing-step-number" aria-hidden="true">{i + 1}</span>
               <span className="landing-icon" aria-hidden="true">{s.icon}</span>
@@ -184,29 +186,30 @@ export default function Home() {
       </section>
 
       <section aria-labelledby="features">
-        <h2 id="features">What's in it</h2>
-        <Cards items={FEATURES} className="landing-grid" />
+        <h2 id="features">{t.whatsInIt}</h2>
+        <Cards items={t.features} className="landing-grid" />
       </section>
 
       <section aria-labelledby="uses">
-        <h2 id="uses">Made for</h2>
-        <Cards items={USES} className="landing-grid" />
+        <h2 id="uses">{t.madeFor}</h2>
+        <Cards items={t.uses} className="landing-grid" />
       </section>
 
       <section className="landing-cta card">
-        <h2>Ready when you are</h2>
+        <h2>{t.ready}</h2>
         <div className="row">
-          <Link to="/create" className="btn primary big">Create a quiz</Link>
-          <Link to="/host" className="btn big">Host a game</Link>
-          <Link to="/play" className="btn big">Join a game</Link>
+          <Link to="/create" className="btn primary big">{t.create}</Link>
+          <Link to="/host" className="btn big">{t.host}</Link>
+          <Link to="/play" className="btn big">{t.join}</Link>
         </div>
       </section>
 
       <footer className="landing-footer muted">
-        <span>Made by NightScript</span>
-        <Link to="/terms">Terms</Link>
-        <Link to="/privacy">Privacy</Link>
-        <Link to="/copyright">Copyright</Link>
+        <span>{t.madeBy}</span>
+        <Link to="/terms">{t.footerTerms}</Link>
+        <Link to="/privacy">{t.footerPrivacy}</Link>
+        <Link to="/copyright">{t.footerCopyright}</Link>
+        <Link to="/accessibility">{t.footerAccessibility}</Link>
         <a href="https://github.com/NightScript370/AudQuiz" target="_blank" rel="noreferrer">GitHub</a>
       </footer>
     </div>

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { useT } from "../i18n";
 import QRCode from "qrcode";
 
 /** QR code that opens the join page with the room code filled in. */
 export default function JoinQr({ url, size }: { url: string; size: number }) {
+  const t = useT();
   const [svg, setSvg] = useState("");
   useEffect(() => {
     let live = true;
@@ -19,7 +21,7 @@ export default function JoinQr({ url, size }: { url: string; size: number }) {
       className="join-qr"
       style={{ width: size, height: size }}
       role="img"
-      aria-label={`QR code to join: ${url}`}
+      aria-label={t.host.qrLabel(url)}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );

@@ -6,34 +6,39 @@ import { TopBar } from "./Home";
 import { ReportView } from "../components/ReportView";
 import { api, signInUrl, useMe } from "../lib";
 import { REPORT_RETENTION_DAYS, type GameReport, type QuizReports, type ReportSummary } from "../../../shared/types";
+import { useLang, useT } from "../i18n";
 
 function SignInFirst() {
   const me = useMe();
+  const r = useT().report;
   return (
     <div className="card">
-      Reports are kept in your account. {me?.github ? <a href={signInUrl()}>Sign in with GitHub</a> : "Sign in"} to see the results of games you hosted.
+      {r.signInFirst} {me?.github ? <a href={signInUrl()}>{r.signInLink}</a> : r.signIn} {r.signInAfter}
     </div>
   );
 }
 
 function ReportRow({ r }: { r: ReportSummary }) {
+  const t = useT();
+  const lang = useLang();
   return (
     <li className="quiz-list-row card">
       <div>
-        <Link to={`/reports/${r.id}`}><strong>{r.quizTitle}</strong></Link>{" "}
+        <Link to={`/reports/${r.id}`}><strong dir="auto">{r.quizTitle}</strong></Link>{" "}
         <span className="muted meta">
-          {new Date(r.playedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · {r.playerCount} {r.playerCount === 1 ? "player" : "players"} ·{" "}
-          {r.questionCount} questions{r.correctRate !== null ? ` · ${Math.round(r.correctRate * 100)}% right` : ""}
-          {r.hostedByYou ? "" : " · hosted by someone else"}
+          {new Date(r.playedAt).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" })} ·{" "}
+          {t.report.rowMeta(t.common.players(r.playerCount), t.common.questions(r.questionCount), r.correctRate === null ? null : Math.round(r.correctRate * 100), !r.hostedByYou)}
         </span>
       </div>
-      <Link className="btn" to={`/reports/${r.id}`}>View</Link>
+      <Link className="btn" to={`/reports/${r.id}`} aria-label={t.report.viewOf(r.quizTitle)}>{t.report.view}</Link>
     </li>
   );
 }
 
 /** /reports, or /reports?quiz=<id> for one quiz. */
 export function ReportsList() {
+  const t = useT();
+  const rt = t.report;
   const me = useMe();
   const [params] = useSearchParams();
   const quizId = params.get("quiz");
@@ -48,32 +53,32 @@ export function ReportsList() {
   }, [me?.user?.login, quizId]);
 
   const list = quizId ? forQuiz?.reports : all;
-  const title = quizId ? (list?.[0]?.quizTitle ? `Reports: ${list[0].quizTitle}` : "Reports for this quiz") : "Reports";
+  const title = quizId ? (list?.[0]?.quizTitle ? rt.forQuiz(list[0].quizTitle) : rt.forThisQuiz) : rt.title;
   return (
     <div className="page">
       <TopBar />
-      <h1>{title}</h1>
+      <h1 dir="auto">{title}</h1>
       <p className="muted">
-        Results of finished games hosted while signed in, and of games others played with your quizzes. No player names are kept; reports are deleted {REPORT_RETENTION_DAYS} days after the game.
-        {quizId && <> <Link to="/reports">All reports</Link></>}
+        {rt.intro(REPORT_RETENTION_DAYS)}
+        {quizId && <> <Link to="/reports">{rt.allReports}</Link></>}
       </p>
-      {!me ? <p className="muted">Loading…</p> : !me.user ? <SignInFirst /> : error ? <p className="error">{error}</p> : !list ? <p className="muted">Loading…</p> : (
+      {!me ? <p className="muted">{t.common.loading}</p> : !me.user ? <SignInFirst /> : error ? <p className="error" role="alert">{error}</p> : !list ? <p className="muted">{t.common.loading}</p> : (
         <>
           {quizId && forQuiz && forQuiz.hardest.length > 0 && (
             <section className="card stack">
-              <h2>Hardest questions</h2>
-              <p className="muted flush">Across these games, fewest right answers first.</p>
+              <h2>{rt.hardest}</h2>
+              <p className="muted flush">{rt.hardestHelp}</p>
               <ol className="report-hardest">
                 {forQuiz.hardest.map((h) => (
                   <li key={h.text}>
-                    {h.text} <span className="muted">— {Math.round((h.correct / h.players) * 100)}% right ({h.correct} of {h.players}, {h.games} {h.games === 1 ? "game" : "games"})</span>
+                    <bdi>{h.text}</bdi> <span className="muted">— {rt.hardestLine(Math.round((h.correct / h.players) * 100), h.correct, h.players, h.games)}</span>
                   </li>
                 ))}
               </ol>
             </section>
           )}
           {list.length === 0 ? (
-            <p className="muted">No reports yet. When a game you host reaches the final results, its report appears here.</p>
+            <p className="muted">{rt.none}</p>
           ) : (
             <ul className="stack report-list">{list.map((r) => <ReportRow key={r.id} r={r} />)}</ul>
           )}
@@ -85,6 +90,9 @@ export function ReportsList() {
 
 /** /reports/:id */
 export function ReportPage() {
+  const t = useT();
+  const rt = t.report;
+  const lang = useLang();
   const { id = "" } = useParams();
   const me = useMe();
   const navigate = useNavigate();
@@ -96,7 +104,7 @@ export function ReportPage() {
   }, [id, me?.user?.login]);
 
   const remove = async () => {
-    if (!confirm("Delete this report? This can't be undone.")) return;
+    if (!confirm(rt.deleteConfirm)) return;
     try {
       await api.deleteReport(id);
       navigate(report?.quizId ? `/reports?quiz=${report.quizId}` : "/reports");
@@ -108,14 +116,14 @@ export function ReportPage() {
   return (
     <div className="page report-page">
       <TopBar />
-      {!me ? <p className="muted">Loading…</p> : !me.user ? <SignInFirst /> : error ? <p className="error">{error}</p> : !report ? <p className="muted">Loading…</p> : (
+      {!me ? <p className="muted">{t.common.loading}</p> : !me.user ? <SignInFirst /> : error ? <p className="error" role="alert">{error}</p> : !report ? <p className="muted">{t.common.loading}</p> : (
         <>
           <div className="row spread no-print">
-            <Link to={report.quizId ? `/reports?quiz=${report.quizId}` : "/reports"}>← {report.quizId ? "This quiz's reports" : "All reports"}</Link>
+            <Link to={report.quizId ? `/reports?quiz=${report.quizId}` : "/reports"}>{report.quizId ? rt.backQuiz : rt.backAll}</Link>
             <div className="row">
-              <span className="muted">Deleted on {new Date(report.expiresAt).toLocaleDateString()}</span>
-              <button className="primary" onClick={() => window.print()}>🖨 Print or save as PDF</button>
-              <button className="danger" onClick={remove}>Delete</button>
+              <span className="muted">{rt.deletedOn(new Date(report.expiresAt).toLocaleDateString(lang))}</span>
+              <button className="primary" onClick={() => window.print()}>{rt.print}</button>
+              <button className="danger" onClick={remove}>{t.common.delete}</button>
             </div>
           </div>
           <ReportView quizTitle={report.quizTitle} mode={report.mode} playedAt={report.playedAt} data={report.data} />

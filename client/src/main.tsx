@@ -10,7 +10,7 @@ import HostGame from "./pages/HostGame";
 import Admin from "./pages/Admin";
 import Play from "./pages/Play";
 import HostTeamsWindow from "./pages/HostTeamsWindow";
-import { Terms, Privacy, Copyright } from "./pages/Legal";
+import { Terms, Privacy, Copyright, Accessibility } from "./pages/Legal";
 import RightsDialog from "./components/RightsDialog";
 import { ReportsList, ReportPage } from "./pages/Reports";
 
@@ -31,6 +31,7 @@ createRoot(document.getElementById("root")!).render(
         <Route path="/terms" element={<Terms />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/copyright" element={<Copyright />} />
+        <Route path="/accessibility" element={<Accessibility />} />
         <Route path="*" element={<Home />} />
       </Routes>
       <RightsDialog />
