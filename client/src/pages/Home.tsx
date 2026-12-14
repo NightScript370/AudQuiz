@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import Field from "../components/Field";
 import { Link, useNavigate } from "react-router-dom";
 import { signInUrl, signOut, useMe } from "../lib";
 import LandingDemo from "../components/LandingDemo";
@@ -132,8 +133,9 @@ function JoinBox() {
         navigate(code.trim() ? `/play?code=${encodeURIComponent(code.trim().toUpperCase())}` : "/play");
       }}
     >
-      <label htmlFor="landing-code">{t.gotCode}</label>
-      <input id="landing-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder={t.roomCode} autoComplete="off" autoCapitalize="characters" maxLength={12} />
+      <Field label={t.roomCode}>
+        <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoComplete="off" autoCapitalize="characters" maxLength={12} />
+      </Field>
       <button className="primary" type="submit">{all.common.join}</button>
     </form>
   );

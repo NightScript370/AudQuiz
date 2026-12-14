@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Field from "../components/Field";
 import { Link, useNavigate } from "react-router-dom";
 import { TopBar } from "./Home";
 import { api, parseQuizLink, useMe } from "../lib";
@@ -40,7 +41,9 @@ export default function HostSelect() {
         <div className="card stack">
           <h2>{hs.private}</h2>
           <div className="row">
-            <input aria-label={hs.pasteLink} placeholder={hs.pasteLink} value={pasted} onChange={(e) => setPasted(e.target.value)} style={{ flex: 1 }} />
+            <Field label={hs.pasteLink} style={{ flex: 1 }}>
+              <input value={pasted} onChange={(e) => setPasted(e.target.value)} />
+            </Field>
             <button className="primary" onClick={openPasted}>{hs.open}</button>
           </div>
           {error && <div className="error" role="alert">{error}</div>}

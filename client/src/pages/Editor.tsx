@@ -1,3 +1,4 @@
+import Field from "../components/Field";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { TopBar, SignInTerms } from "./Home";
@@ -493,10 +494,11 @@ function ViewSwitch({ value, onChange, extra, onPeek }: {
   );
 }
 
-function Section({ title, children, hint }: { title: string; children: React.ReactNode; hint?: React.ReactNode }) {
+/** A block of the side panel. A lone text box or menu needs no title: its label is on its border. */
+function Section({ title, children, hint }: { title?: string; children: React.ReactNode; hint?: React.ReactNode }) {
   return (
     <section className="panel-section">
-      <h3>{title}</h3>
+      {title && <h3>{title}</h3>}
       {hint && <p className="muted hint">{hint}</p>}
       {children}
     </section>
@@ -722,11 +724,13 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
         {isBlankQuestion(q) && <p className="muted hint">{e.emptyLeftOut}</p>}
 
         {draft.segments.length > 0 && (
-          <Section title={e.segment}>
-            <select value={si} aria-label={e.segment} onChange={(ev) => ops.moveInto(sel, Number(ev.target.value) < 0 ? null : Number(ev.target.value))}>
-              <option value={-1}>{e.noSegment}</option>
-              {draft.segments.map((sg, k) => <option key={k} value={k}>{sg.name || e.segmentN(k + 1)}</option>)}
-            </select>
+          <Section>
+            <Field label={e.segment}>
+              <select value={si} onChange={(ev) => ops.moveInto(sel, Number(ev.target.value) < 0 ? null : Number(ev.target.value))}>
+                <option value={-1}>{e.noSegment}</option>
+                {draft.segments.map((sg, k) => <option key={k} value={k}>{sg.name || e.segmentN(k + 1)}</option>)}
+              </select>
+            </Field>
             {seg && (seg.pointsMultiplier > 1 || !seg.speedBonus || !seg.streaks) && (
               <p className="muted hint">
                 {e.scoringHere([seg.pointsMultiplier > 1 && t.host.timesPoints(seg.pointsMultiplier), !seg.speedBonus && e.noSpeedBonus, !seg.streaks && e.noStreakBonus].filter(Boolean).join(", "))}
@@ -735,17 +739,19 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
           </Section>
         )}
 
-        <Section title={e.timeLimit}>
+        <Section>
           <div className="row">
-            <input
-              type="number"
-              className="narrow"
-              min={MIN_TIME_LIMIT_SEC}
-              max={MAX_TIME_LIMIT_SEC}
-              value={q.timeLimitSec}
-              aria-label={e.timeLimitSeconds}
-              onChange={(ev) => onChange({ timeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(ev.target.value) || MIN_TIME_LIMIT_SEC)) })}
-            />
+            <Field label={e.timeLimit}>
+              <input
+                type="number"
+                className="narrow"
+                min={MIN_TIME_LIMIT_SEC}
+                max={MAX_TIME_LIMIT_SEC}
+                value={q.timeLimitSec}
+                aria-label={e.timeLimitSeconds}
+                onChange={(ev) => onChange({ timeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(ev.target.value) || MIN_TIME_LIMIT_SEC)) })}
+              />
+            </Field>
             <span className="muted">{e.seconds}</span>
             {[10, 20, 30, 60].map((s) => (
               <button key={s} className={`chip ${q.timeLimitSec === s ? "active" : ""}`} aria-pressed={q.timeLimitSec === s} aria-label={t.common.seconds(s)} onClick={() => onChange({ timeLimitSec: s })}>{s}</button>
@@ -796,11 +802,13 @@ function MoreOptions({ q, quiz, seg, media, upload, onChange }: {
         {e.moreOptions}
         {custom.length > 0 && <span className="badge">{e.custom(custom.join(", "))}</span>}
       </summary>
-      <Section title={e.transition}>
-        <select aria-label={e.transition} value={q.transition ?? ""} onChange={(ev) => onChange({ transition: (ev.target.value || null) as Transition | null })}>
-          <option value="">{inherited}</option>
-          {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
-        </select>
+      <Section>
+        <Field label={e.transition}>
+          <select value={q.transition ?? ""} onChange={(ev) => onChange({ transition: (ev.target.value || null) as Transition | null })}>
+            <option value="">{inherited}</option>
+            {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
+          </select>
+        </Field>
       </Section>
       <Section title={e.musicQuestion}>
         <MusicSlots
@@ -952,12 +960,11 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
         </Section>
 
         <Section title={e.scoring}>
-          <label className="field narrow-field">
-            {e.points}
+          <Field label={e.points} className="narrow-field">
             <select value={seg.pointsMultiplier} onChange={(ev) => change({ pointsMultiplier: Number(ev.target.value) })}>
               {POINTS_MULTIPLIERS.map((m) => <option key={m} value={m}>{m === 1 ? e.normal : e.multiplied(m)}</option>)}
             </select>
-          </label>
+          </Field>
           <label className="check">
             <input type="checkbox" checked={seg.speedBonus} onChange={(ev) => change({ speedBonus: ev.target.checked })} />
             <span><strong>{e.speedBonus}</strong> <span className="muted">— {seg.speedBonus ? e.speedOn : e.speedOff}</span></span>
@@ -968,19 +975,22 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
           </label>
         </Section>
 
-        <Section title={e.newQuestions} hint={e.newQuestionsHint}>
+        <Section>
           <div className="row">
-            <input
-              type="number"
-              className="narrow"
-              min={MIN_TIME_LIMIT_SEC}
-              max={MAX_TIME_LIMIT_SEC}
-              value={seg.defaultTimeLimitSec ?? 20}
-              aria-label={e.newQuestionsSeconds}
-              onChange={(ev) => change({ defaultTimeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(ev.target.value) || MIN_TIME_LIMIT_SEC)) })}
-            />
+            <Field label={e.newQuestions}>
+              <input
+                type="number"
+                className="narrow"
+                min={MIN_TIME_LIMIT_SEC}
+                max={MAX_TIME_LIMIT_SEC}
+                value={seg.defaultTimeLimitSec ?? 20}
+                aria-label={e.newQuestionsSeconds}
+                onChange={(ev) => change({ defaultTimeLimitSec: Math.max(MIN_TIME_LIMIT_SEC, Math.min(MAX_TIME_LIMIT_SEC, Number(ev.target.value) || MIN_TIME_LIMIT_SEC)) })}
+              />
+            </Field>
             <span className="muted">{e.seconds}</span>
           </div>
+          <p className="muted hint">{e.newQuestionsHint}</p>
         </Section>
 
         {royale && (
@@ -998,11 +1008,13 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
             {e.moreOptions}
             {custom.length > 0 && <span className="badge">{e.custom(custom.join(", "))}</span>}
           </summary>
-          <Section title={e.transition}>
-            <select aria-label={e.transition} value={seg.transition ?? ""} onChange={(ev) => change({ transition: (ev.target.value || null) as Transition | null })}>
-              <option value="">{e.quizDefault(e.transitions[draft.transition])}</option>
-              {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
-            </select>
+          <Section>
+            <Field label={e.transition}>
+              <select value={seg.transition ?? ""} onChange={(ev) => change({ transition: (ev.target.value || null) as Transition | null })}>
+                <option value="">{e.quizDefault(e.transitions[draft.transition])}</option>
+                {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
+              </select>
+            </Field>
           </Section>
           <Section title={e.musicSegment} hint={e.musicSegmentHint}>
             <MusicSlots
@@ -1142,12 +1154,15 @@ function ScreensTab({ draft, media, upload, update }: {
         {screen === "lobby" ? (
           <>
             <div className="inspector-head"><h2>{e.lobby}</h2></div>
-            <Section title={e.greeting} hint={e.greetingHint}>
-              <input type="text" aria-label={e.lobbyGreeting} maxLength={L.messageLength} placeholder={e.greetingExample} value={lobby.message} dir="auto" onChange={(ev) => setLobby({ message: ev.target.value })} />
-              <MediaPicker value={lobby.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel={e.noPicture} onChange={(mediaId) => setLobby({ mediaId })} onUpload={upload} />
+            <Section>
+              <Field label={e.greeting}>
+                <input type="text" maxLength={L.messageLength} placeholder={e.greetingExample} value={lobby.message} dir="auto" onChange={(ev) => setLobby({ message: ev.target.value })} />
+              </Field>
+              <p className="muted hint">{e.greetingHint}</p>
+              <MediaPicker floatLabel={e.picture} value={lobby.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel={e.noPicture} onChange={(mediaId) => setLobby({ mediaId })} onUpload={upload} />
             </Section>
-            <Section title={e.lobbyMusic}>
-              <MusicSlots screens={["lobby"]} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
+            <Section>
+              <MusicSlots screens={["lobby"]} label={() => e.lobbyMusic} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
             </Section>
           </>
         ) : (
@@ -1169,8 +1184,8 @@ function ScreensTab({ draft, media, upload, update }: {
                 </>
               )}
             </Section>
-            <Section title={e.finalMusic}>
-              <MusicSlots screens={["final"]} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
+            <Section>
+              <MusicSlots screens={["final"]} label={() => e.finalMusic} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
             </Section>
           </>
         )}
@@ -1316,14 +1331,12 @@ function SettingsTab(props: {
       </div>
       <div className="card stack">
         <h2>{e.details}</h2>
-        <label className="field">
-          {e.title}
+        <Field label={e.title}>
           <input value={draft.title} maxLength={200} dir="auto" onChange={(ev) => update({ title: ev.target.value })} />
-        </label>
-        <label className="field">
-          {e.description}
+        </Field>
+        <Field label={e.description}>
           <textarea rows={2} value={draft.description} maxLength={2000} dir="auto" onChange={(ev) => update({ description: ev.target.value })} />
-        </label>
+        </Field>
         <label className="check">
           <input type="checkbox" checked={draft.isPublic} disabled={!canPublish} onChange={(ev) => update({ isPublic: ev.target.checked })} />
           <span>
@@ -1336,13 +1349,12 @@ function SettingsTab(props: {
 
       <div className="card stack">
         <h2>{e.gameRules}</h2>
-        <label className="field narrow-field">
-          {e.gameMode}
+        <Field label={e.gameMode} className="narrow-field">
           <select value={draft.mode} onChange={(ev) => update({ mode: ev.target.value as QuizInput["mode"] })}>
             <option value="classic">{e.modeClassic}</option>
             <option value="battle_royale">{e.modeRoyale}</option>
           </select>
-        </label>
+        </Field>
         {draft.mode === "battle_royale" && <RoyaleSettings draft={draft} update={update} />}
         <label className="check">
           <input type="checkbox" checked={draft.shuffleQuestions} onChange={(ev) => update({ shuffleQuestions: ev.target.checked })} />
@@ -1361,12 +1373,11 @@ function SettingsTab(props: {
             <span className="muted">— {draft.segments.length < 2 ? e.shuffleSegmentsNeed : e.shuffleSegmentsOn}</span>
           </span>
         </label>
-        <label className="field narrow-field">
-          {e.defaultTransition}
+        <Field label={e.defaultTransition} className="narrow-field">
           <select value={draft.transition} onChange={(ev) => update({ transition: ev.target.value as Transition })}>
             {TRANSITIONS.map((x) => <option key={x} value={x}>{e.transitions[x]}</option>)}
           </select>
-        </label>
+        </Field>
       </div>
 
       <div className="card stack">
@@ -1600,8 +1611,7 @@ function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Parti
       </label>
       {auto && (
         <>
-          <label className="field narrow-field">
-            {e.elimCount}
+          <Field label={e.elimCount} className="narrow-field">
             <input
               type="number"
               min={ROYALE_AUTO_LIMITS.count.min}
@@ -1609,7 +1619,7 @@ function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Parti
               value={auto.count}
               onChange={(ev) => setAuto({ count: Math.max(ROYALE_AUTO_LIMITS.count.min, Math.min(ROYALE_AUTO_LIMITS.count.max, Math.round(Number(ev.target.value)) || 1)) })}
             />
-          </label>
+          </Field>
           <p className="muted flush">
             {points.length === 0 ? e.addMoreQuestions : e.elimPoints(draft.questions.length, points.map((p) => p + 1))}
             {points.length > 0 && points.length < auto.count && ` ${e.onlyFit(points.length)}`}
@@ -1633,8 +1643,7 @@ function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Parti
               />
             ))
           ) : (
-            <label className="field narrow-field">
-              {e.finalists}
+            <Field label={e.finalists} className="narrow-field">
               <input
                 type="number"
                 min={ROYALE_AUTO_LIMITS.finalists.min}
@@ -1642,7 +1651,7 @@ function RoyaleSettings({ draft, update }: { draft: QuizInput; update: (p: Parti
                 value={auto.finalists}
                 onChange={(ev) => setAuto({ finalists: Math.max(1, Math.min(ROYALE_AUTO_LIMITS.finalists.max, Math.round(Number(ev.target.value)) || 1)) })}
               />
-            </label>
+            </Field>
           )}
         </>
       )}

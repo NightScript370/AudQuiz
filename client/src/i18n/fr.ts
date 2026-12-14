@@ -437,6 +437,7 @@ export const fr: Messages = {
         final: "Résultats finaux",
       },
       repeatOf: (screen: string) => `${screen} : répétition`,
+      repeat: "Répétition",
       loop: "En boucle",
       playOnce: "Jouer une fois",
       noTracks: "Envoyez des morceaux dans la médiathèque (onglet Réglages) pour les choisir ici.",

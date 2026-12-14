@@ -435,6 +435,7 @@ export const he: Messages = {
         final: "תוצאות סיום",
       },
       repeatOf: (screen: string) => `${screen}: חזרה`,
+      repeat: "חזרה",
       loop: "בלולאה",
       playOnce: "פעם אחת",
       noTracks: "העלו קטעים בספריית המדיה (לשונית ההגדרות) כדי לבחור אותם כאן.",

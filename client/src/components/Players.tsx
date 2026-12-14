@@ -4,6 +4,7 @@ import { MAX_NAME_LENGTH, type HostState } from "../../../shared/types";
 import { TeamDot } from "./Teams";
 import Modal from "./Modal";
 import { tNow, useT } from "../i18n";
+import Field from "./Field";
 
 type HostPlayer = HostState["players"][number];
 
@@ -118,10 +119,9 @@ export function PlayerActions({ state, playerId, onClose }: { state: HostState; 
   if (!player) return null;
   return (
     <Frame title={player.name} onClose={onClose}>
-      <label className="field">
-        {t.playersDialog.name}
+      <Field label={t.playersDialog.name}>
         <PlayerNameEdit player={player} onError={setError} autoFocus />
-      </label>
+      </Field>
       {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
       <div className="row">
         <KickButton player={player} onError={setError} onDone={onClose} />

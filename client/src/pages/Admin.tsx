@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { TopBar, megabytes } from "./Home";
 import { api, useMe, type AdminQuizPayload, type AdminUserPatch, type AdminMediaLookup } from "../lib";
 import type { AdminQuizRow, AdminUsersResponse, AdminUserRow, ReviewStatus } from "../../../shared/types";
+import Field from "../components/Field";
 
 type Tab = ReviewStatus | "files" | "accounts";
 const TABS: { id: Tab; label: string }[] = [
@@ -196,10 +197,9 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
           </ul>
         </details>
       )}
-      <label className="field">
-        Note to the owner if you turn it down (optional)
+      <Field label="Note to the owner if you turn it down (optional)">
         <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Please remove the song in question 3" />
-      </label>
+      </Field>
       <div className="row">
         {status !== "approved" && <button className="primary" disabled={busy} onClick={() => decide(true)}>Approve and list</button>}
         {status !== "rejected" && <button className="danger" disabled={busy} onClick={() => decide(false)}>{status === "approved" ? "Remove from the list" : "Turn down"}</button>}
@@ -267,7 +267,9 @@ function Files() {
     <div className="stack">
       <p className="muted">For a copyright notice or another complaint about a file: paste its address (for example https://…/media/abc123) to see where it's used, then remove it with a reason the quiz's owner will see.</p>
       <form className="row" onSubmit={look}>
-        <input aria-label="File address or id" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://…/media/…" style={{ flex: 1, minWidth: "16em" }} />
+        <Field label="File address or id" style={{ flex: 1, minWidth: "16em" }}>
+          <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://…/media/…" />
+        </Field>
         <button type="submit">Find</button>
       </form>
       {error && <p className="error">{error}</p>}
@@ -282,10 +284,9 @@ function Files() {
           <div className="muted">
             In "{found.quiz.title}" by {found.quiz.owner ?? "nobody (made before accounts)"}{found.quiz.isPublic ? ", marked public" : ""}.
           </div>
-          <label className="field">
-            Reason shown to the owner
+          <Field label="Reason shown to the owner">
             <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-          </label>
+          </Field>
           <div className="row">
             <button className="danger" disabled={busy || !reason.trim()} onClick={remove}>Remove this file</button>
           </div>

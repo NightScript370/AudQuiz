@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Field from "../components/Field";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { TopBar, SignInTerms } from "./Home";
 import { api, getMyQuizzes, forgetMyQuiz, parseQuizLink, refreshMe, signInUrl, useMe, type MyQuiz } from "../lib";
@@ -68,7 +69,9 @@ export default function Create() {
         <div className="card stack">
           <h2>{c.newQuiz}</h2>
           <div className="row">
-            <input aria-label={c.quizTitle} placeholder={c.quizTitle} value={title} onChange={(e) => setTitle(e.target.value)} style={{ flex: 1 }} maxLength={200} dir="auto" />
+            <Field label={c.quizTitle} style={{ flex: 1 }}>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} dir="auto" />
+            </Field>
             {(!user || room > 0) && (
               <button className="primary" onClick={() => create(!user)} disabled={busy || !me}>{c.create}</button>
             )}
@@ -144,7 +147,9 @@ export default function Create() {
           <h2>{c.openEditLink}</h2>
           <p className="muted flush">{c.sharedWithYou}</p>
           <div className="row">
-            <input aria-label={c.pasteEditLink} placeholder={c.pasteEditLink} value={pasted} onChange={(e) => setPasted(e.target.value)} style={{ flex: 1 }} />
+            <Field label={c.pasteEditLink} style={{ flex: 1 }}>
+              <input value={pasted} onChange={(e) => setPasted(e.target.value)} />
+            </Field>
             <button onClick={openPasted}>{t.hostSelect.open}</button>
           </div>
         </div>

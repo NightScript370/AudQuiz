@@ -3,6 +3,7 @@ import { emit } from "../lib";
 import { KickButton, PlayerNameEdit } from "./Players";
 import Modal from "./Modal";
 import { teamLabel, useT } from "../i18n";
+import Field from "./Field";
 import {
   TEAM_SIZING_LIMITS,
   MAX_TEAM_NAME_LENGTH,
@@ -130,8 +131,7 @@ function SetupTab({
         <legend>{tt.makeBy}</legend>
         <label><input type="radio" name="team-by" checked={config.by === "count"} onChange={() => set({ by: "count", value: 2 })} /> {tt.byCount}</label>
         <label><input type="radio" name="team-by" checked={config.by === "size"} onChange={() => set({ by: "size", value: 4 })} /> {tt.bySize}</label>
-        <label className="field" style={{ maxWidth: 200 }}>
-          {config.by === "count" ? t.host.teams : tt.bySize} ({limits.min}–{limits.max})
+        <Field label={<>{config.by === "count" ? t.host.teams : tt.bySize} ({limits.min}–{limits.max})</>} style={{ maxWidth: 200 }}>
           <input
             type="number"
             min={limits.min}
@@ -139,7 +139,7 @@ function SetupTab({
             value={config.value}
             onChange={(e) => set({ value: Number(e.target.value) })}
           />
-        </label>
+        </Field>
         {config.by === "size" && (
           <p className="muted" style={{ margin: 0 }}>{tt.sizeHelp}</p>
         )}

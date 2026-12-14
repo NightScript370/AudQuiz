@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import Field from "../components/Field";
 import { Link, useSearchParams } from "react-router-dom";
 import { emit, getSocket, useCountdown, OPTION_LETTERS, OPTION_SHAPES } from "../lib";
 import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH, type PlayerState } from "../../../shared/types";
@@ -127,11 +128,9 @@ export default function Play() {
         {step === "code" && kicked && <p className="error flush" role="alert">{t.play.removed}</p>}
         {step === "code" && (
           <form className="join-form" onSubmit={checkCode}>
-            <label htmlFor="join-code" className="sr-only">{t.play.gameCode}</label>
+            <Field label={t.play.gameCode}>
             <input
-              id="join-code"
               className="code"
-              placeholder={t.play.gameCode}
               value={code}
               maxLength={ROOM_CODE_LENGTH}
               autoFocus
@@ -139,16 +138,15 @@ export default function Play() {
               aria-describedby={error ? "join-error" : undefined}
               onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
             />
+            </Field>
             <button className="primary big" disabled={busy || code.length !== ROOM_CODE_LENGTH}>{t.play.enter}</button>
           </form>
         )}
         {step === "name" && (
           <form className="join-form" onSubmit={join}>
             <div className="muted" dir="auto">{quizTitle}</div>
-            <label htmlFor="join-name" className="sr-only">{t.play.yourName}</label>
+            <Field label={t.play.yourName}>
             <input
-              id="join-name"
-              placeholder={t.play.yourName}
               value={name}
               maxLength={MAX_NAME_LENGTH}
               autoFocus
@@ -156,6 +154,7 @@ export default function Play() {
               aria-describedby={error ? "join-error" : undefined}
               onChange={(e) => setName(e.target.value)}
             />
+            </Field>
             <button className="primary big" disabled={busy || !name.trim()}>{t.common.join}</button>
             <button type="button" onClick={() => { setStep("code"); setError(""); }}>{t.common.back}</button>
           </form>

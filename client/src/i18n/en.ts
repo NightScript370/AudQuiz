@@ -435,6 +435,7 @@ export const en = {
         final: "Final results",
       },
       repeatOf: (screen: string) => `${screen}: repeat`,
+      repeat: "Repeat",
       loop: "Loop",
       playOnce: "Play once",
       noTracks: "Upload tracks in the Media library (Settings tab) to pick them here.",
