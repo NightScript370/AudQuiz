@@ -318,6 +318,33 @@ EOF
   fi
 }
 
+# Signing in with GitHub: asks for the OAuth App's keys once, if .env doesn't have them yet.
+github_config() {
+  [[ -n $(env_get GITHUB_CLIENT_ID) ]] && { info "✓ GitHub sign-in is set up"; return; }
+  bold "GitHub sign-in"
+  local url; url=$(env_get PUBLIC_URL)
+  info "Accounts use GitHub. Create an OAuth App at https://github.com/settings/developers with:"
+  info "  Homepage URL:               $url"
+  info "  Authorization callback URL: $url/api/auth/github/callback"
+  if ! ask "Enter its Client ID and a client secret now?" Y; then
+    warn "Skipped: nobody can sign in, so nobody can keep quizzes online. Run ./deploy.sh again to set it up."
+    return
+  fi
+  local id secret email
+  read -r -p "  Client ID: " id
+  read -r -s -p "  Client secret (not shown): " secret; echo
+  read -r -p "  Your email on GitHub (that account gets no quiz cap and takes over the quizzes made before accounts): " email
+  [[ -n $id && -n $secret ]] || { warn "Client ID or secret missing; skipped."; return; }
+  {
+    echo ""
+    echo "# GitHub sign-in (added by deploy.sh on $(date -u +%Y-%m-%d))"
+    echo "GITHUB_CLIENT_ID=$id"
+    echo "GITHUB_CLIENT_SECRET=$secret"
+    echo "ADMIN_EMAIL=$email"
+  } >> .env
+  info "✓ Added GitHub sign-in to .env"
+}
+
 main() {
   cd "$(dirname "$(readlink -f "$0")")"
   [[ -f package.json && -d server ]] || die "Run this from the AudQuiz repository."
@@ -340,6 +367,7 @@ main() {
   else
     first_time_config
   fi
+  github_config
 
   build_app
   setup_service

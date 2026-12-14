@@ -1,4 +1,6 @@
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { signInUrl, signOut, useMe } from "../lib";
 
 export function TopBar({ children }: { children?: React.ReactNode }) {
   return (
@@ -8,6 +10,56 @@ export function TopBar({ children }: { children?: React.ReactNode }) {
       </Link>
       <div className="spacer" />
       {children}
+      <AccountChip />
+    </div>
+  );
+}
+
+/** Sign in with GitHub, or the signed-in account with a small menu. */
+function AccountChip() {
+  const me = useMe();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  if (!me) return null;
+  const user = me.user;
+  if (!user) {
+    if (!me.github && !me.devLogin) return null;
+    return (
+      <a className="btn account-signin" href={me.github ? signInUrl() : `/api/auth/dev?return=${encodeURIComponent(window.location.pathname)}`}>
+        {me.github ? "Sign in with GitHub" : "Sign in (dev)"}
+      </a>
+    );
+  }
+  return (
+    <div className="account" ref={box}>
+      <button className="account-chip" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : <span className="account-initial">{user.login.slice(0, 1).toUpperCase()}</span>}
+        <span>{user.login}</span>
+      </button>
+      {open && (
+        <div className="account-menu">
+          <div className="muted">
+            {user.quizLimit === null ? `${user.quizCount} quizzes` : `${user.quizCount} of ${user.quizLimit} quizzes`}
+          </div>
+          <Link to="/create" onClick={() => setOpen(false)}>My quizzes</Link>
+          <button
+            onClick={async () => {
+              setOpen(false);
+              await signOut();
+              navigate("/");
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -32,8 +84,8 @@ export default function Home() {
           <p className="muted">Pick a quiz and run it on the projector.</p>
         </Link>
         <Link to="/create" className="card">
-          <h2>✏️ Create a quiz</h2>
-          <p className="muted">Write questions, add music, themes and transitions.</p>
+          <h2>✏️ My quizzes</h2>
+          <p className="muted">Create and edit quizzes: questions, music, themes and transitions.</p>
         </Link>
       </div>
     </div>

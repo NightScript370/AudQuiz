@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { mediaSrc as localSrc } from "../lib";
 import type { Backdrop as BackdropConfig, FallingLayer, PatternDirection, PatternLayer } from "../../../shared/types";
 
 /** Uploaded media is served at /media/<id> (same origin as the app). */
-const mediaSrc = (id: string) => `/media/${id}`;
+const mediaSrc = (id: string) => localSrc(`/media/${id}`);
 
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 

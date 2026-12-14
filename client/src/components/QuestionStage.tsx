@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { OPTION_LETTERS, OPTION_SHAPES } from "../lib";
+import { OPTION_LETTERS, OPTION_SHAPES, mediaSrc } from "../lib";
 
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
@@ -142,7 +142,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
               style={{ background: `var(--aq-option-${i + 1})` }}
             >
               <span className="shape" aria-hidden>{OPTION_SHAPES[i]}</span>
-              {edit ? edit.optionPicture(i) : o.mediaUrl && <img className="answer-img" src={o.mediaUrl} alt="" />}
+              {edit ? edit.optionPicture(i) : o.mediaUrl && <img className="answer-img" src={mediaSrc(o.mediaUrl)} alt="" />}
               {edit ? (
                 <span className="answer-edit">
                   <small className="answer-letter">{OPTION_LETTERS[i]}.</small>

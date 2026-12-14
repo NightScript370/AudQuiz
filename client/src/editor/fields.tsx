@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useUploadedFont } from "../components/ThemeExtras";
-import { api, OPTION_LETTERS } from "../lib";
+import { OPTION_LETTERS } from "../lib";
 import {
   DEFAULT_THEME,
   MAX_OPTIONS,
@@ -71,7 +71,12 @@ export function CopyLink({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function MediaManager({ quizId, editKey, media, onMedia }: { quizId: string; editKey: string; media: MediaInfo[]; onMedia: (m: MediaInfo[]) => void }) {
+export function MediaManager({ media, onMedia, upload: send, deleteMedia }: {
+  media: MediaInfo[];
+  onMedia: (m: MediaInfo[]) => void;
+  upload: (file: File) => Promise<MediaInfo>;
+  deleteMedia: (mediaId: string) => Promise<void>;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -80,7 +85,7 @@ export function MediaManager({ quizId, editKey, media, onMedia }: { quizId: stri
     setBusy(true);
     setError("");
     try {
-      const m = await api.uploadMedia(quizId, editKey, file);
+      const m = await send(file);
       onMedia([...media, m]);
     } catch (e: any) {
       setError(e.message);
@@ -105,7 +110,7 @@ export function MediaManager({ quizId, editKey, media, onMedia }: { quizId: stri
             className="danger"
             onClick={async () => {
               if (!confirm(`Delete "${m.originalName}"? Music screens using it fall back to the default track; questions and answers using it lose it.`)) return;
-              await api.deleteMedia(quizId, editKey, m.id);
+              await deleteMedia(m.id);
               onMedia(media.filter((x) => x.id !== m.id));
             }}
           >

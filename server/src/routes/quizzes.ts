@@ -7,6 +7,8 @@ import multer from "multer";
 import { Prisma } from "@prisma/client";
 import { prisma, quizInclude, toQuizFull, toSummary, newSecret, keyMatches, mediaUrl, cleanMusic, cleanThemeMedia, QUIZ_MUSIC_KEYS } from "../db";
 import { config } from "../config";
+import { currentUser, hasRoomFor, capMessage } from "../auth";
+import type { User, Quiz } from "@prisma/client";
 import {
   DEFAULT_THEME,
   MAX_OPTIONS,
@@ -37,6 +39,12 @@ import {
   mediaKindOf,
   QUIZ_ONLY_THEME_KEYS,
   type MediaInfo,
+  type MediaKind,
+  type QuizFull,
+  type QuizRole,
+  type QuizSharing,
+  type SavedQuestion,
+  type SavedSegment,
 } from "../../../shared/types";
 
 export const quizzesRouter = Router();
@@ -128,7 +136,7 @@ const royaleAutoSchema = z
   })
   .refine((a) => a.mode !== "rules" || a.rules.length === a.count, "Each automatic elimination needs a rule");
 
-const quizInputSchema = z.object({
+export const quizInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().max(2000),
   isPublic: z.boolean(),
@@ -187,19 +195,48 @@ function editKeyOf(req: Request) {
   return req.header("x-edit-key");
 }
 
-/** Loads a quiz and checks the edit key. Sends 404/403 and returns null on failure. */
-async function requireEditable(req: Request, res: Response) {
+/** What this request may do with the quiz (see QuizRole), or null. */
+export function roleFor(quiz: Pick<Quiz, "ownerId" | "editKey" | "editLinkOn">, user: User | null, key: unknown): QuizRole | null {
+  if (user && quiz.ownerId === user.id) return "owner";
+  if (!keyMatches(key, quiz.editKey)) return null;
+  if (quiz.ownerId === null) return "legacy";
+  return quiz.editLinkOn ? "editor" : null;
+}
+
+/** Whether this request may host the quiz: public, its owner or editor, or someone with a shared host link. */
+export function canHost(quiz: Pick<Quiz, "ownerId" | "editKey" | "editLinkOn" | "hostKey" | "hostLinkOn" | "isPublic">, user: User | null, key: unknown): boolean {
+  if (quiz.isPublic || roleFor(quiz, user, key)) return true;
+  return keyMatches(key, quiz.hostKey) && (quiz.ownerId === null || quiz.hostLinkOn);
+}
+
+/**
+ * Loads a quiz and checks that this request has one of the given roles (default: anyone who may edit).
+ * Sends 404/403 and returns null on failure.
+ */
+async function requireEditable(req: Request, res: Response, roles: QuizRole[] = ["owner", "editor", "legacy"]) {
   const quiz = await prisma.quiz.findUnique({ where: { id: String(req.params.id) } });
   if (!quiz) {
     res.status(404).json({ error: "Quiz not found" });
     return null;
   }
-  if (!keyMatches(editKeyOf(req), quiz.editKey)) {
-    res.status(403).json({ error: "Invalid edit key" });
+  const role = roleFor(quiz, await currentUser(req), editKeyOf(req));
+  if (!role) {
+    res.status(403).json({ error: "You don't have access to edit this quiz. Sign in with the account that owns it, or ask its owner for the edit link." });
     return null;
   }
-  return quiz;
+  if (!roles.includes(role)) {
+    res.status(403).json({ error: "Only the quiz's owner can do that." });
+    return null;
+  }
+  return { ...quiz, role };
 }
+
+const sharingOf = (q: Pick<Quiz, "editLinkOn" | "hostLinkOn" | "editKey" | "hostKey">): QuizSharing => ({
+  editLinkOn: q.editLinkOn,
+  hostLinkOn: q.hostLinkOn,
+  editKey: q.editKey,
+  hostKey: q.hostKey,
+});
 
 /**
  * Cleans a question's music overrides. `legacyElimination`: a quiz saved before segments, whose
@@ -246,38 +283,105 @@ quizzesRouter.get(
   }),
 );
 
-/** Create a new, empty quiz. Returns the secret keys once; the client stores them. */
-quizzesRouter.post(
-  "/",
+/** Quizzes of the signed-in account. */
+quizzesRouter.get(
+  "/mine",
   wrap(async (req, res) => {
-    const title = typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim().slice(0, 200) : "Untitled quiz";
-    const quiz = await prisma.quiz.create({
-      data: { title, editKey: newSecret(), hostKey: newSecret(), theme: DEFAULT_THEME as any, transition: "fade" },
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ error: "Please sign in" });
+    const quizzes = await prisma.quiz.findMany({
+      where: { ownerId: user.id },
+      orderBy: { updatedAt: "desc" },
+      select: { id: true, title: true, description: true, isPublic: true, updatedAt: true, _count: { select: { questions: true } } },
     });
-    res.status(201).json({ id: quiz.id, title: quiz.title, editKey: quiz.editKey, hostKey: quiz.hostKey });
+    res.json(quizzes.map(toSummary));
   }),
 );
 
-/** Summary for hosting: public quizzes, or private ones with a host/edit key. */
+/** Create a new, empty quiz in the signed-in account. */
+quizzesRouter.post(
+  "/",
+  wrap(async (req, res) => {
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ error: "Please sign in to keep quizzes online" });
+    if (!(await hasRoomFor(user))) return res.status(409).json({ error: capMessage(user), atCap: true });
+    const title = typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim().slice(0, 200) : "Untitled quiz";
+    const quiz = await prisma.quiz.create({
+      data: { title, ownerId: user.id, editKey: newSecret(), hostKey: newSecret(), theme: DEFAULT_THEME as any, transition: "fade" },
+    });
+    res.status(201).json({ id: quiz.id, title: quiz.title });
+  }),
+);
+
+/**
+ * Adds a quiz made before accounts to the signed-in account, given its edit link's key.
+ * Its edit and host links are switched off, like those of any quiz in an account.
+ */
+quizzesRouter.post(
+  "/:id/claim",
+  wrap(async (req, res) => {
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ error: "Please sign in" });
+    const quiz = await prisma.quiz.findUnique({ where: { id: String(req.params.id) } });
+    if (!quiz || !keyMatches(editKeyOf(req), quiz.editKey)) return res.status(404).json({ error: "Quiz not found or the edit link is wrong" });
+    if (quiz.ownerId === user.id) return res.json({ ok: true });
+    if (quiz.ownerId !== null) return res.status(409).json({ error: "This quiz already belongs to an account" });
+    if (!(await hasRoomFor(user))) return res.status(409).json({ error: capMessage(user), atCap: true });
+    // Only claim it if nobody else did in the meantime.
+    const done = await prisma.quiz.updateMany({ where: { id: quiz.id, ownerId: null }, data: { ownerId: user.id, editLinkOn: false, hostLinkOn: false } });
+    if (!done.count) return res.status(409).json({ error: "This quiz already belongs to an account" });
+    res.json({ ok: true });
+  }),
+);
+
+/** The owner turns the shared edit/host links on or off, or replaces them with new ones. */
+const sharingSchema = z.object({
+  editLinkOn: z.boolean().optional(),
+  hostLinkOn: z.boolean().optional(),
+  resetEditKey: z.boolean().optional(),
+  resetHostKey: z.boolean().optional(),
+});
+quizzesRouter.patch(
+  "/:id/sharing",
+  wrap(async (req, res) => {
+    const base = await requireEditable(req, res, ["owner"]);
+    if (!base) return;
+    const parsed = sharingSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid sharing settings" });
+    const { editLinkOn, hostLinkOn, resetEditKey, resetHostKey } = parsed.data;
+    const quiz = await prisma.quiz.update({
+      where: { id: base.id },
+      data: {
+        editLinkOn,
+        hostLinkOn,
+        ...(resetEditKey ? { editKey: newSecret() } : {}),
+        ...(resetHostKey ? { hostKey: newSecret() } : {}),
+      },
+    });
+    res.json(sharingOf(quiz));
+  }),
+);
+
+/** Summary for hosting: public quizzes, the owner's, or with a shared host/edit link. */
 quizzesRouter.get(
   "/:id/summary",
   wrap(async (req, res) => {
     const quiz = await prisma.quiz.findUnique({
       where: { id: String(req.params.id) },
       select: {
-        id: true, title: true, description: true, isPublic: true, updatedAt: true, hostKey: true, editKey: true,
+        id: true, title: true, description: true, isPublic: true, updatedAt: true, ownerId: true,
+        hostKey: true, editKey: true, editLinkOn: true, hostLinkOn: true,
         _count: { select: { questions: true } },
       },
     });
-    const key = req.header("x-host-key");
-    if (!quiz || (!quiz.isPublic && !keyMatches(key, quiz.hostKey) && !keyMatches(key, quiz.editKey))) {
-      return res.status(404).json({ error: "Quiz not found or key is wrong" });
+    if (!quiz || !canHost(quiz, await currentUser(req), req.header("x-host-key"))) {
+      return res.status(404).json({ error: "Quiz not found, or you don't have access to host it" });
     }
     res.json(toSummary(quiz));
   }),
 );
 
-/** Full quiz for the editor (requires the edit key). */
+/** Full quiz for the editor. */
 quizzesRouter.get(
   "/:id/edit",
   wrap(async (req, res) => {
@@ -285,11 +389,95 @@ quizzesRouter.get(
     if (!base) return;
     const quiz = await prisma.quiz.findUniqueOrThrow({ where: { id: base.id }, include: quizInclude });
     const media = await prisma.mediaFile.findMany({ where: { quizId: base.id }, orderBy: { createdAt: "asc" } });
-    res.json({ quiz: toQuizFull(quiz), hostKey: base.hostKey, media: media.map(toMediaInfo) });
+    res.json({
+      quiz: toQuizFull(quiz),
+      media: media.map(toMediaInfo),
+      role: base.role,
+      // The owner manages the links; a quiz from before accounts still shows its old links.
+      sharing: base.role === "editor" ? null : sharingOf(base),
+    });
   }),
 );
 
-/** Replace the quiz content (requires the edit key). */
+/** Media kinds by id, for checking what a quiz's content may point at. */
+export type MediaKinds = Map<string, MediaKind | null>;
+
+/**
+ * Checks and tidies a quiz's content: media must be among `kinds` (the quiz's own files) and of the right
+ * kind, eliminations only where they can happen. Used when saving, and when hosting a device-only quiz.
+ */
+export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKinds): { ok: true; quiz: Omit<QuizFull, "id" | "createdAt" | "updatedAt"> } | { ok: false; error: string } {
+  const ofKind = (k: MediaKind) => new Set([...kinds].filter(([, x]) => x === k).map(([id]) => id));
+  const ownMedia = ofKind("audio"); // music = audio only
+  const ownImages = ofKind("image");
+  const ownFonts = ofKind("font");
+  const questionMedia = (id: string | null | undefined) => {
+    const k = id ? kinds.get(id) : undefined;
+    return k === "image" || k === "video" || k === "audio" ? id! : null;
+  };
+  const optionMedia = (id: string | null | undefined) => (id && kinds.get(id) === "image" ? id : null);
+  for (const [i, q] of input.questions.entries()) {
+    if (q.options.some((o) => !o.text && !optionMedia(o.mediaId))) return { ok: false, error: `Question ${i + 1}: each answer needs text or a picture` };
+  }
+  const segments: SavedSegment[] = (input.segments ?? []).map((seg) => {
+    // Rules only matter in Battle Royale, and never after the last question (the game ends there).
+    const last = seg.start + seg.count - 1;
+    const rule = input.mode === "battle_royale" && seg.count > 0 && last < input.questions.length - 1 ? seg.eliminationAfter : null;
+    return {
+      id: crypto.randomUUID(),
+      name: seg.name,
+      description: seg.description,
+      mediaId: optionMedia(seg.mediaId),
+      showIntro: seg.showIntro,
+      start: seg.start,
+      count: seg.count,
+      theme: questionTheme(seg.theme, ownImages, ownFonts),
+      music: segmentMusic(seg.music, ownMedia, !!rule) ?? null,
+      transition: seg.transition,
+      defaultTimeLimitSec: seg.defaultTimeLimitSec,
+      pointsMultiplier: seg.pointsMultiplier,
+      streaks: seg.streaks,
+      speedBonus: seg.speedBonus,
+      leaderboard: seg.leaderboard,
+      eliminationAfter: rule,
+    };
+  });
+  const questions: SavedQuestion[] = input.questions.map((q) => {
+    const mediaId = questionMedia(q.mediaId);
+    return {
+      id: crypto.randomUUID(),
+      text: q.text,
+      timeLimitSec: q.timeLimitSec,
+      transition: q.transition,
+      theme: questionTheme(q.theme, ownImages, ownFonts),
+      music: questionMusic(q.music, ownMedia) ?? null,
+      mediaId,
+      mediaKind: mediaId ? kinds.get(mediaId) ?? null : null,
+      timerStart: q.timerStart ?? "with_question",
+      shuffleAnswers: q.shuffleAnswers ?? true,
+      options: q.options.map((o) => ({ id: crypto.randomUUID(), text: o.text, isCorrect: o.isCorrect, mediaId: optionMedia(o.mediaId), pinned: o.pinned ?? false })),
+    };
+  });
+  return {
+    ok: true,
+    quiz: {
+      title: input.title,
+      description: input.description,
+      isPublic: input.isPublic,
+      mode: input.mode,
+      theme: { ...DEFAULT_THEME, ...cleanThemeMedia(input.theme, ownImages, ownFonts) },
+      transition: input.transition,
+      music: cleanMusic(input.music, QUIZ_MUSIC_KEYS, ownMedia),
+      shuffleQuestions: input.shuffleQuestions ?? false,
+      shuffleSegments: input.shuffleSegments ?? false,
+      royaleAuto: input.royaleAuto ?? null,
+      segments,
+      questions,
+    },
+  };
+}
+
+/** Replace the quiz content. Someone with the shared edit link can't change whether it's public. */
 quizzesRouter.put(
   "/:id",
   wrap(async (req, res) => {
@@ -299,26 +487,14 @@ quizzesRouter.put(
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid quiz", issues: parsed.error.issues });
     }
-    const input = parsed.data;
-
     // Media may only reference this quiz's own uploads, of the right kind.
-    const kinds = new Map(
+    const kinds: MediaKinds = new Map(
       (await prisma.mediaFile.findMany({ where: { quizId: base.id }, select: { id: true, mimeType: true } })).map((m) => [m.id, mediaKindOf(m.mimeType)]),
     );
-    const ownMedia = new Set([...kinds].filter(([, k]) => k === "audio").map(([id]) => id)); // music = audio only
-    const quizMusic = cleanMusic(input.music, QUIZ_MUSIC_KEYS, ownMedia);
-    const questionMedia = (id: string | null | undefined) => {
-      const k = id ? kinds.get(id) : undefined;
-      return k === "image" || k === "video" || k === "audio" ? id! : null;
-    };
-    const optionMedia = (id: string | null | undefined) => (id && kinds.get(id) === "image" ? id : null);
-    const ownImages = new Set([...kinds].filter(([, k]) => k === "image").map(([id]) => id));
-    const ownFonts = new Set([...kinds].filter(([, k]) => k === "font").map(([id]) => id));
-    for (const [i, q] of input.questions.entries()) {
-      if (q.options.some((o) => !o.text && !optionMedia(o.mediaId))) {
-        return res.status(400).json({ error: `Question ${i + 1}: each answer needs text or a picture` });
-      }
-    }
+    const cleaned = cleanQuiz(parsed.data, kinds);
+    if (!cleaned.ok) return res.status(400).json({ error: cleaned.error });
+    const input = cleaned.quiz;
+    const isPublic = base.role === "editor" ? base.isPublic : input.isPublic;
 
     await prisma.$transaction(async (tx) => {
       await tx.question.deleteMany({ where: { quizId: base.id } });
@@ -328,20 +504,17 @@ quizzesRouter.put(
         data: {
           title: input.title,
           description: input.description,
-          isPublic: input.isPublic,
+          isPublic,
           mode: input.mode,
-          theme: cleanThemeMedia(input.theme, ownImages, ownFonts) as any,
+          theme: input.theme as any,
           transition: input.transition,
-          music: quizMusic as any,
-          shuffleQuestions: input.shuffleQuestions ?? false,
-          shuffleSegments: input.shuffleSegments ?? false,
+          music: input.music as any,
+          shuffleQuestions: input.shuffleQuestions,
+          shuffleSegments: input.shuffleSegments,
           royaleAuto: (input.royaleAuto ?? Prisma.DbNull) as any,
         },
       });
-      for (const [i, seg] of (input.segments ?? []).entries()) {
-        // Rules only matter in Battle Royale, and never after the last question (the game ends there).
-        const last = seg.start + seg.count - 1;
-        const rule = input.mode === "battle_royale" && seg.count > 0 && last < input.questions.length - 1 ? seg.eliminationAfter : null;
+      for (const [i, seg] of input.segments.entries()) {
         await tx.segment.create({
           data: {
             quizId: base.id,
@@ -350,18 +523,18 @@ quizzesRouter.put(
             count: seg.count,
             name: seg.name,
             description: seg.description,
-            mediaId: optionMedia(seg.mediaId),
+            mediaId: seg.mediaId,
             showIntro: seg.showIntro,
-            theme: (questionTheme(seg.theme, ownImages, ownFonts) ?? undefined) as any,
-            music: segmentMusic(seg.music, ownMedia, !!rule) as any,
+            theme: (seg.theme ?? undefined) as any,
+            music: (seg.music ?? undefined) as any,
             transition: seg.transition,
             defaultTimeLimitSec: seg.defaultTimeLimitSec,
             pointsMultiplier: seg.pointsMultiplier,
             streaks: seg.streaks,
             speedBonus: seg.speedBonus,
             leaderboard: seg.leaderboard,
-            eliminationType: rule?.type ?? null,
-            eliminationValue: rule?.value ?? null,
+            eliminationType: seg.eliminationAfter?.type ?? null,
+            eliminationValue: seg.eliminationAfter?.value ?? null,
           },
         });
       }
@@ -373,19 +546,13 @@ quizzesRouter.put(
             text: q.text,
             timeLimitSec: q.timeLimitSec,
             transition: q.transition,
-            theme: (questionTheme(q.theme, ownImages, ownFonts) ?? undefined) as any,
-            music: questionMusic(q.music, ownMedia) as any,
-            mediaId: questionMedia(q.mediaId),
-            timerStart: q.timerStart ?? "with_question",
-            shuffleAnswers: q.shuffleAnswers ?? true,
+            theme: (q.theme ?? undefined) as any,
+            music: (q.music ?? undefined) as any,
+            mediaId: q.mediaId,
+            timerStart: q.timerStart,
+            shuffleAnswers: q.shuffleAnswers,
             options: {
-              create: q.options.map((o, j) => ({
-                order: j,
-                text: o.text,
-                isCorrect: o.isCorrect,
-                mediaId: optionMedia(o.mediaId),
-                pinned: o.pinned ?? false,
-              })),
+              create: q.options.map((o, j) => ({ order: j, text: o.text, isCorrect: o.isCorrect, mediaId: o.mediaId, pinned: o.pinned })),
             },
           },
         });
@@ -400,7 +567,7 @@ quizzesRouter.put(
 quizzesRouter.delete(
   "/:id",
   wrap(async (req, res) => {
-    const base = await requireEditable(req, res);
+    const base = await requireEditable(req, res, ["owner", "legacy"]);
     if (!base) return;
     const media = await prisma.mediaFile.findMany({ where: { quizId: base.id } });
     await prisma.quiz.delete({ where: { id: base.id } });

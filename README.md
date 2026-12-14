@@ -14,8 +14,11 @@ Live rooms are kept in server memory. Quizzes and uploaded music are stored in P
 
 | Topic | Rule |
 | --- | --- |
-| Accounts | None yet. A quiz has a secret **edit link** (edit, delete, host) and a **host link** (host only). The browser that creates a quiz remembers it. |
-| Public / private | Public quizzes are listed for every host. Private quizzes need the host link. |
+| Accounts | Sign in with GitHub (more providers may follow). Every quiz stored on the server belongs to an account. A free account keeps up to 10 quizzes (`FREE_QUIZ_LIMIT`); the site owner's account (`ADMIN_EMAIL`) has no cap. Players never need an account. |
+| Device-only quizzes | Without signing in, a new quiz is kept **on this device only** (in the browser's storage, with its pictures, music and fonts) and never stored on the server. Signed-in people can make one only when their account is full. It can be edited and hosted from that browser; hosting sends its questions to the server for that game only, while its files stay on the device (phones never show them). It can't be public. **Save to my account** moves it, with its files, into the account. |
+| Sharing | The owner can turn on an **edit link** (edit and host, but not delete, make public or change the links) and a **host link** (host only), each off by default, and replace either with a new one. Private quizzes can be hosted by the owner, someone with the edit link, or someone with the host link. |
+| Before accounts | Quizzes made before accounts keep working with their old edit and host links until they join an account. After signing in, **My quizzes** offers to add the quizzes this browser remembers (and its device-only quizzes), letting you pick which when they don't all fit; a quiz can also be added from its editor. A quiz that joins an account has both links turned off. When the owner account (`ADMIN_EMAIL`) signs in, every such quiz nobody has added moves to it. |
+| Public / private | Public quizzes are listed for every host. Private quizzes need their owner or a shared link. |
 | Structure | A quiz is an ordered list of questions, each with its own time limit (5–240 s). Consecutive questions can be grouped into **segments** (rounds); questions can also sit outside segments. |
 | Segments | Each segment has a name, an optional description line and picture, and optionally a **title screen** before its first question (the host presses **Begin**; phones show "Up next: …"). A segment can override the look (quiz → segment → question), the transition, and music (including a "segment title screen" slot). Scoring per segment: ×1/×2/×3 points (the streak bonus is multiplied too), speed bonus on/off (off = every right answer scores 1000), streak bonus on/off (streaks keep counting). The leaderboard shows after every question or only after the segment's last one. In Battle Royale a segment can carry the elimination that follows it. The top bar shows "Name · 2 of 5" (and ×2) during a segment. In the editor, segments appear as headers in the question list: click one to edit its title screen and settings; ＋ adds a question to it (with the segment's default time limit); drag questions onto a header or use ↑/↓ to move questions in and out at the edges; a question's **Segment** setting moves it to another one; **Ungroup** removes a segment and keeps its questions. |
 | Options | 2–6 per question, one or more correct (any correct one scores). |
@@ -85,7 +88,9 @@ Requires Node 20+ and PostgreSQL.
    CREATE USER audquiz WITH PASSWORD 'choose-a-password';
    CREATE DATABASE audquiz OWNER audquiz;
    ```
-2. Copy `.env.example` to `.env` in the project root and set `DATABASE_URL`.
+2. Copy `.env.example` to `.env` in the project root and set `DATABASE_URL`. For signing in, create a GitHub OAuth App
+   (callback `http://localhost:5173/api/auth/github/callback` for development) and set `GITHUB_CLIENT_ID`,
+   `GITHUB_CLIENT_SECRET` and `ADMIN_EMAIL`.
 3. Install and prepare:
    ```
    npm install

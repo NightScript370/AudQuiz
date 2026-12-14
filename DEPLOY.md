@@ -75,6 +75,17 @@ sudo systemctl restart audquiz
 
 Do this right after the first run, before anyone creates quizzes on the VPS.
 
+## Signing in with GitHub
+
+Accounts use a GitHub OAuth App. Create one at https://github.com/settings/developers → **New OAuth App**:
+
+- Homepage URL: your address, e.g. `https://quiz.example.com`
+- Authorization callback URL: `https://quiz.example.com/api/auth/github/callback`
+
+`./deploy.sh` asks for its Client ID and a client secret (and your GitHub email, for `ADMIN_EMAIL`) when `.env`
+doesn't have them yet. Sign in once with your own GitHub account afterwards: every quiz made before accounts that
+nobody has added to an account moves to yours. Never set `DEV_LOGIN` on the server.
+
 ## Changing settings later
 
 - `MAX_UPLOAD_MB` in `.env`: also change `client_max_body_size` in `/etc/nginx/sites-available/audquiz`

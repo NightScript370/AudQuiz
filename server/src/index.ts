@@ -7,11 +7,30 @@ import { Server } from "socket.io";
 import { quizzesRouter } from "./routes/quizzes";
 import { mediaRouter } from "./routes/media";
 import { attachSocketHandlers } from "./socket";
+import { authRouter } from "./auth";
 
 const app = express();
 app.disable("x-powered-by");
+// nginx (on the same machine) tells us whether the visitor used HTTPS; needed for Secure cookies and the OAuth address.
+app.set("trust proxy", "loopback");
 app.use(express.json({ limit: "2mb" }));
 
+// Requests that change something must come from this site's own pages (the session cookie is
+// SameSite=Lax already; this also refuses another site's form posts and uploads).
+app.use("/api", (req, res, next) => {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  const origin = req.get("origin");
+  if (origin) {
+    try {
+      if (new URL(origin).host !== req.get("host")) return res.status(403).json({ error: "Cross-site request refused" });
+    } catch {
+      return res.status(403).json({ error: "Cross-site request refused" });
+    }
+  }
+  next();
+});
+
+app.use("/api/auth", authRouter);
 app.use("/api/quizzes", quizzesRouter);
 app.use("/media", mediaRouter);
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
@@ -32,7 +51,7 @@ app.use(onError);
 const server = http.createServer(app);
 // Shorter heartbeats than the default (25 s + 20 s) so a phone whose connection silently died is noticed,
 // and reconnects, within about 15 s instead of about 45 s.
-const io = new Server(server, { cors: { origin: false }, pingInterval: 10_000, pingTimeout: 5_000 });
+const io = new Server(server, { cors: { origin: false }, pingInterval: 10_000, pingTimeout: 5_000, maxHttpBufferSize: 3e6 });
 attachSocketHandlers(io);
 
 server.listen(config.port, () => {

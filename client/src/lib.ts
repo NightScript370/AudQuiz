@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { useEffect, useMemo, useState } from "react";
-import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme } from "../../shared/types";
+import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing } from "../../shared/types";
 import { themeToCssVars } from "../../shared/types";
 
 // ---------- secret keys travel in the URL fragment (#key=...), never sent to the server in URLs ----------
@@ -29,7 +29,7 @@ export function parseQuizLink(text: string): { id: string; key: string } | null 
   }
 }
 
-// ---------- quizzes created in this browser (no accounts yet) ----------
+// ---------- quizzes this browser remembers from before accounts (offered for import on sign-in) ----------
 
 export interface MyQuiz {
   id: string;
@@ -76,25 +76,102 @@ async function request<T>(method: string, url: string, opts: { body?: unknown; h
   return data as T;
 }
 
+const keyHeader = (editKey: string): Record<string, string> => (editKey ? { "x-edit-key": editKey } : {});
+
+export interface EditPayload {
+  quiz: QuizFull;
+  media: MediaInfo[];
+  role: QuizRole;
+  /** Owner (or a quiz from before accounts): the links; null for someone with the shared edit link. */
+  sharing: QuizSharing | null;
+}
+
 export const api = {
+  me: () => request<MeResponse>("GET", "/api/auth/me"),
+  logout: () => request<void>("POST", "/api/auth/logout"),
   publicQuizzes: () => request<QuizSummary[]>("GET", "/api/quizzes/public"),
-  createQuiz: (title: string) =>
-    request<{ id: string; title: string; editKey: string; hostKey: string }>("POST", "/api/quizzes", { body: { title } }),
+  myQuizzes: () => request<QuizSummary[]>("GET", "/api/quizzes/mine"),
+  createQuiz: (title: string) => request<{ id: string; title: string }>("POST", "/api/quizzes", { body: { title } }),
+  claimQuiz: (id: string, editKey: string) => request<{ ok: true }>("POST", `/api/quizzes/${id}/claim`, { headers: keyHeader(editKey) }),
+  setSharing: (id: string, patch: { editLinkOn?: boolean; hostLinkOn?: boolean; resetEditKey?: boolean; resetHostKey?: boolean }) =>
+    request<QuizSharing>("PATCH", `/api/quizzes/${id}/sharing`, { body: patch }),
   summary: (id: string, key: string) =>
     request<QuizSummary>("GET", `/api/quizzes/${id}/summary`, { headers: key ? { "x-host-key": key } : {} }),
-  loadForEdit: (id: string, editKey: string) =>
-    request<{ quiz: QuizFull; hostKey: string; media: MediaInfo[] }>("GET", `/api/quizzes/${id}/edit`, { headers: { "x-edit-key": editKey } }),
+  loadForEdit: (id: string, editKey: string) => request<EditPayload>("GET", `/api/quizzes/${id}/edit`, { headers: keyHeader(editKey) }),
   saveQuiz: (id: string, editKey: string, quiz: QuizInput) =>
-    request<{ quiz: QuizFull }>("PUT", `/api/quizzes/${id}`, { body: quiz, headers: { "x-edit-key": editKey } }),
-  deleteQuiz: (id: string, editKey: string) => request<void>("DELETE", `/api/quizzes/${id}`, { headers: { "x-edit-key": editKey } }),
+    request<{ quiz: QuizFull }>("PUT", `/api/quizzes/${id}`, { body: quiz, headers: keyHeader(editKey) }),
+  deleteQuiz: (id: string, editKey: string) => request<void>("DELETE", `/api/quizzes/${id}`, { headers: keyHeader(editKey) }),
   uploadMedia: (id: string, editKey: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
-    return request<MediaInfo>("POST", `/api/quizzes/${id}/media`, { body: form, headers: { "x-edit-key": editKey } });
+    return request<MediaInfo>("POST", `/api/quizzes/${id}/media`, { body: form, headers: keyHeader(editKey) });
   },
   deleteMedia: (id: string, editKey: string, mediaId: string) =>
-    request<void>("DELETE", `/api/quizzes/${id}/media/${mediaId}`, { headers: { "x-edit-key": editKey } }),
+    request<void>("DELETE", `/api/quizzes/${id}/media/${mediaId}`, { headers: keyHeader(editKey) }),
 };
+
+// ---------- the signed-in account ----------
+
+let me: MeResponse | null = null;
+let mePromise: Promise<MeResponse> | null = null;
+const meListeners = new Set<(m: MeResponse) => void>();
+
+/** Reloads who is signed in (after signing out, creating or deleting a quiz, …). */
+export function refreshMe(): Promise<MeResponse> {
+  mePromise = api
+    .me()
+    .catch((): MeResponse => ({ user: null, github: false, devLogin: false }))
+    .then((m) => {
+      me = m;
+      meListeners.forEach((f) => f(m));
+      return m;
+    });
+  return mePromise;
+}
+
+/** Who is signed in; null while loading. */
+export function useMe(): MeResponse | null {
+  const [value, setValue] = useState<MeResponse | null>(me);
+  useEffect(() => {
+    meListeners.add(setValue);
+    if (!mePromise) refreshMe();
+    else if (me) setValue(me);
+    return () => {
+      meListeners.delete(setValue);
+    };
+  }, []);
+  return value;
+}
+
+/** Address that signs in with GitHub and comes back to `returnTo` (default: this page). */
+export function signInUrl(returnTo = window.location.pathname + window.location.search) {
+  return `/api/auth/github?return=${encodeURIComponent(returnTo)}`;
+}
+
+export async function signOut() {
+  await api.logout();
+  await refreshMe();
+}
+
+// ---------- media kept on this device (device-only quizzes) ----------
+// The server sends media addresses as /media/<id>. For a device-only quiz the files live in this
+// browser, so the host screen swaps those addresses for local ones (see localQuizzes.ts).
+
+const localMedia = new Map<string, string>();
+
+export function setLocalMediaUrls(urls: Map<string, string>) {
+  localMedia.clear();
+  urls.forEach((url, id) => localMedia.set(id, url));
+}
+
+/** The address to load a piece of media from. */
+export function mediaSrc(url: string): string;
+export function mediaSrc(url: string | null | undefined): string | null;
+export function mediaSrc(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const m = url.match(/^\/media\/(local-[\w-]+)$/);
+  return m ? localMedia.get(m[1]) ?? url : url;
+}
 
 // ---------- realtime ----------
 

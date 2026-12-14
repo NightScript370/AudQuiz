@@ -556,6 +556,40 @@ export interface QuizFull extends Omit<QuizInput, "questions" | "segments"> {
   segments: SavedSegment[];
 }
 
+/** The signed-in account, as the client sees it. */
+export interface AccountInfo {
+  login: string;
+  name: string;
+  avatarUrl: string;
+  /** Quizzes this account keeps on the server. */
+  quizCount: number;
+  /** Most quizzes it may keep; null = no cap. */
+  quizLimit: number | null;
+}
+
+export interface MeResponse {
+  user: AccountInfo | null;
+  /** Signing in with GitHub is set up on this server. */
+  github: boolean;
+  /** Development sign-in without GitHub (DEV_LOGIN=1). */
+  devLogin: boolean;
+}
+
+/**
+ * What the person opening a quiz may do with it:
+ * owner = everything; editor = came with the owner's shared edit link (edit and host only);
+ * legacy = a quiz made before accounts, opened with its edit link (everything, until it's claimed).
+ */
+export type QuizRole = "owner" | "editor" | "legacy";
+
+/** The owner's sharing settings. */
+export interface QuizSharing {
+  editLinkOn: boolean;
+  hostLinkOn: boolean;
+  editKey: string;
+  hostKey: string;
+}
+
 export interface QuizSummary {
   id: string;
   title: string;

@@ -13,6 +13,11 @@ function resolveFromRoot(p: string): string {
   return path.isAbsolute(p) ? p : path.resolve(PROJECT_ROOT, p);
 }
 
+function numberOr(raw: string | undefined, fallback: number): number {
+  const n = Number(raw?.trim() || NaN);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
 export const config = {
   port: Number(process.env.PORT ?? 3000),
   uploadDir: resolveFromRoot(process.env.UPLOAD_DIR ?? "uploads"),
@@ -20,9 +25,28 @@ export const config = {
   clientDist: path.join(PROJECT_ROOT, "client", "dist"),
   /** Address players use to reach the site (for the join QR code); empty = the host's browser address. */
   publicUrl: (process.env.PUBLIC_URL ?? "").trim().replace(/\/+$/, ""),
+  /** GitHub OAuth App used for signing in (https://github.com/settings/developers). */
+  githubClientId: (process.env.GITHUB_CLIENT_ID ?? "").trim(),
+  githubClientSecret: (process.env.GITHUB_CLIENT_SECRET ?? "").trim(),
+  /**
+   * The site owner's email (a verified email on their GitHub account). That account has no quiz cap,
+   * and quizzes made before accounts that nobody claimed move to it when it signs in.
+   */
+  adminEmail: (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase(),
+  /** How many quizzes a free account can keep on the server. */
+  freeQuizLimit: numberOr(process.env.FREE_QUIZ_LIMIT, 10),
+  /** Development only: /api/auth/dev signs in a made-up account without GitHub. Never set this on a real server. */
+  devLogin: process.env.DEV_LOGIN === "1",
 };
 
 fs.mkdirSync(config.uploadDir, { recursive: true });
+
+if (config.devLogin) {
+  console.warn("[audquiz] DEV_LOGIN=1: anyone can sign in as anyone through /api/auth/dev. Development only!");
+}
+if (!config.githubClientId || !config.githubClientSecret) {
+  console.warn("[audquiz] GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET are not set: signing in is off.");
+}
 
 if (!process.env.DATABASE_URL) {
   console.warn("[audquiz] DATABASE_URL is not set. Copy .env.example to .env and fill it in.");

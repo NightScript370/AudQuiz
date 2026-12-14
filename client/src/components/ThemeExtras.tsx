@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { litCandles, uploadedFontFamily, type Celebration as CelebrationConfig, type ProgressStyle } from "../../../shared/types";
 import { FallingLayerView } from "./Backdrop";
+import { mediaSrc as localSrc } from "../lib";
 
 const loadedFonts = new Map<string, Promise<void>>();
 
@@ -8,7 +9,7 @@ const loadedFonts = new Map<string, Promise<void>>();
 export function useUploadedFont(mediaId: string | null | undefined) {
   useEffect(() => {
     if (!mediaId || loadedFonts.has(mediaId) || typeof FontFace === "undefined") return;
-    const face = new FontFace(uploadedFontFamily(mediaId), `url(/media/${encodeURIComponent(mediaId)})`, { display: "swap" });
+    const face = new FontFace(uploadedFontFamily(mediaId), `url(${localSrc(`/media/${encodeURIComponent(mediaId)}`)})`, { display: "swap" });
     const p = face.load().then(
       (f) => void document.fonts.add(f),
       () => void loadedFonts.delete(mediaId), // try again next time (e.g. a broken file was replaced)

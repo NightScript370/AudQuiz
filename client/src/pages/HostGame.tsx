@@ -6,9 +6,10 @@ import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
 import { PlayersDialog, PlayerActions } from "../components/Players";
-import { api, emit, getSocket, keyFromHash, OPTION_LETTERS, themeStyle, useCountdown, usePublicOrigin } from "../lib";
+import { api, emit, getSocket, keyFromHash, mediaSrc, OPTION_LETTERS, setLocalMediaUrls, themeStyle, useCountdown, usePublicOrigin } from "../lib";
+import { isLocalId, localQuizForHosting, localSummary } from "../localQuizzes";
 import JoinQr from "../components/JoinQr";
-import { describeRule, type HostState, type QuizSummary, type SoloReviewItem } from "../../../shared/types";
+import { describeRule, type Ack, type HostState, type QuizSummary, type SoloReviewItem } from "../../../shared/types";
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
@@ -31,10 +32,21 @@ export default function HostGame() {
   const [state, setState] = useState<HostState | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const local = isLocalId(id);
+  /** Device-only quiz: its files' addresses in this browser are ready. */
+  const [mediaReady, setMediaReady] = useState(!local);
 
   // Load quiz info; resume a room after a page reload if this tab already hosted one.
   useEffect(() => {
-    api.summary(id, key).then(setSummary).catch((e) => setError(e.message));
+    if (local) {
+      localSummary(id).then(setSummary).catch((e) => setError(e.message));
+      localQuizForHosting(id)
+        .then((h) => setLocalMediaUrls(h.urls))
+        .catch(() => {})
+        .finally(() => setMediaReady(true));
+    } else {
+      api.summary(id, key).then(setSummary).catch((e) => setError(e.message));
+    }
     const socket = getSocket();
     const onState = (s: HostState) => setState(s);
     socket.on("host:state", onState);
@@ -56,7 +68,18 @@ export default function HostGame() {
   async function openRoom() {
     setBusy(true);
     setError("");
-    const ack = await emit<{ code: string; hostToken: string }>("host:create", { quizId: id, key });
+    let ack: Ack<{ code: string; hostToken: string }>;
+    if (local) {
+      try {
+        const h = await localQuizForHosting(id);
+        setLocalMediaUrls(h.urls);
+        ack = await emit<{ code: string; hostToken: string }>("host:createLocal", { quiz: h.quiz, media: h.media });
+      } catch (e: any) {
+        ack = { ok: false as const, error: e.message as string };
+      }
+    } else {
+      ack = await emit<{ code: string; hostToken: string }>("host:create", { quizId: id, key });
+    }
     setBusy(false);
     if (!ack.ok) return setError(ack.error ?? "Could not open a room");
     sessionStorage.setItem(SESSION_KEY(id), JSON.stringify(ack.data));
@@ -69,7 +92,7 @@ export default function HostGame() {
     setState(null);
   }
 
-  if (!state) {
+  if (!state || !mediaReady) {
     return (
       <div className="page">
         <div className="topbar">
@@ -556,7 +579,7 @@ export function SegmentIntro({ segment, edit }: {
   ].filter(Boolean) as string[];
   return (
     <div className="segment-intro">
-      {edit ? edit.picture : segment.mediaUrl && <img className="segment-intro-img" src={segment.mediaUrl} alt="" />}
+      {edit ? edit.picture : segment.mediaUrl && <img className="segment-intro-img" src={mediaSrc(segment.mediaUrl)} alt="" />}
       {edit ? edit.name : <h1 className="segment-intro-name">{segment.name}</h1>}
       {edit ? edit.description : segment.description && <div className="segment-intro-desc">{segment.description}</div>}
       <div className="segment-intro-meta">
@@ -635,7 +658,7 @@ export function Lobby({ state, joinUrl, qrUrl, onPlayer, greeting: greetingOverr
       {greetingOverride ??
         (greeting && (greeting.message || greeting.mediaId) && (
           <div className="lobby-greeting">
-            {greeting.mediaId && <img src={`/media/${greeting.mediaId}`} alt="" />}
+            {greeting.mediaId && <img src={mediaSrc(`/media/${greeting.mediaId}`)} alt="" />}
             {greeting.message && <RotatingLine text={greeting.message} />}
           </div>
         ))}
@@ -843,7 +866,7 @@ function Music({ track, paused = false }: { track: HostState["music"]; paused?: 
   const [blocked, setBlocked] = useState(false);
   const pausedRef = useRef(paused);
 
-  const url = track?.url ?? null;
+  const url = mediaSrc(track?.url ?? null);
   const loop = track?.loop ?? true;
 
   useEffect(() => {

@@ -7,8 +7,44 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// A person signed in with GitHub. Quizzes stored on the server always belong to one.
+model User {
+  id          String    @id @default(cuid())
+  /// GitHub's numeric user id (as text)
+  githubId    String    @unique
+  login       String
+  name        String    @default("")
+  avatarUrl   String    @default("")
+  /// No cap on quizzes (the ADMIN_EMAIL account)
+  unlimited   Boolean   @default(false)
+  /// Quiz cap for this account; null = FREE_QUIZ_LIMIT
+  quizLimit   Int?
+  quizzes     Quiz[]
+  sessions    Session[]
+  createdAt   DateTime  @default(now())
+  lastLoginAt DateTime  @default(now())
+}
+
+/// A signed-in browser. The cookie holds a random token; only its SHA-256 is stored here.
+model Session {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId])
+}
+
 model Quiz {
   id          String     @id @default(cuid())
+  /// Owner; null only for quizzes made before accounts (they work by edit link until claimed)
+  ownerId     String?
+  owner       User?      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  /// The owner shares the edit link (edit and host only)
+  editLinkOn  Boolean    @default(false)
+  /// The owner shares the host link
+  hostLinkOn  Boolean    @default(false)
   title       String
   description String     @default("")
   isPublic    Boolean    @default(false)
@@ -36,6 +72,7 @@ model Quiz {
   updatedAt   DateTime   @updatedAt
 
   @@index([isPublic, updatedAt])
+  @@index([ownerId])
 }
 
 model Question {

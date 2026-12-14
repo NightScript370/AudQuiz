@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MediaKind } from "../../../shared/types";
+import { mediaSrc } from "../lib";
 
 /**
  * A question's picture, video or audio clip on the projector.
@@ -38,7 +39,7 @@ export default function QuestionMedia({
   useEffect(() => () => onPlayingChange?.(false), [onPlayingChange]);
 
   if (media.kind === "image") {
-    return <div className="question-media"><img src={media.url} alt="" /></div>;
+    return <div className="question-media"><img src={mediaSrc(media.url)} alt="" /></div>;
   }
 
   const events = {
@@ -53,10 +54,10 @@ export default function QuestionMedia({
   return (
     <div className="question-media">
       {media.kind === "video" ? (
-        <video ref={el} src={media.url} playsInline preload="auto" {...events} />
+        <video ref={el} src={mediaSrc(media.url)} playsInline preload="auto" {...events} />
       ) : (
         <>
-          <audio ref={el} src={media.url} preload="auto" {...events} />
+          <audio ref={el} src={mediaSrc(media.url)} preload="auto" {...events} />
           <div className={`audio-clip ${playing ? "playing" : ""}`} aria-hidden>🔊</div>
         </>
       )}

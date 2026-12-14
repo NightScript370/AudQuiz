@@ -5,7 +5,8 @@ import { Lobby, Final, SegmentIntro, SegmentPill } from "./HostGame";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { Celebration } from "../components/ThemeExtras";
-import { api, editLink, hostLink, keyFromHash, saveMyQuiz, forgetMyQuiz, OPTION_LETTERS } from "../lib";
+import { api, editLink, hostLink, keyFromHash, saveMyQuiz, forgetMyQuiz, OPTION_LETTERS, refreshMe, signInUrl, useMe } from "../lib";
+import { addLocalMedia, deleteLocalMedia, deleteLocalQuiz, isLocalId, loadLocalQuiz, saveLocalQuiz, saveLocalToAccount } from "../localQuizzes";
 import {
   ACCEPT,
   CopyLink,
@@ -66,6 +67,9 @@ import {
   type MediaInfo,
   type QuestionInput,
   type QuizInput,
+  type QuizFull,
+  type QuizRole,
+  type QuizSharing,
   type Theme,
   type Transition,
 } from "../../../shared/types";
@@ -99,12 +103,51 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 
 type Upload = (file: File) => Promise<MediaInfo>;
 
+/** Where the quiz lives: on the server (account, shared edit link, or from before accounts) or on this device. */
+interface Backend {
+  load(): Promise<{ quiz: QuizFull; media: MediaInfo[]; role: QuizRole; sharing: QuizSharing | null }>;
+  save(input: QuizInput): Promise<QuizFull>;
+  remove(): Promise<void>;
+  upload: Upload;
+  deleteMedia(mediaId: string): Promise<void>;
+}
+
+function serverBackend(id: string, editKey: string): Backend {
+  return {
+    load: () => api.loadForEdit(id, editKey),
+    save: async (input) => (await api.saveQuiz(id, editKey, input)).quiz,
+    remove: () => api.deleteQuiz(id, editKey),
+    upload: (file) => api.uploadMedia(id, editKey, file),
+    deleteMedia: (mediaId) => api.deleteMedia(id, editKey, mediaId),
+  };
+}
+
+function localBackend(id: string): Backend {
+  return {
+    load: async () => ({ ...(await loadLocalQuiz(id)), role: "owner", sharing: null }),
+    save: async (input) => {
+      // The same checks the server makes when saving.
+      const segBad = input.segments.findIndex((sg) => segmentProblem(sg));
+      if (segBad >= 0) throw new Error(`Segment ${segBad + 1}: ${segmentProblem(input.segments[segBad])}`);
+      const bad = input.questions.findIndex((q) => questionProblem(q));
+      if (bad >= 0) throw new Error(`Question ${bad + 1}: ${questionProblem(input.questions[bad])}`);
+      return saveLocalQuiz(id, input);
+    },
+    remove: () => deleteLocalQuiz(id),
+    upload: (file) => addLocalMedia(id, file),
+    deleteMedia: (mediaId) => deleteLocalMedia(id, mediaId),
+  };
+}
+
 export default function Editor() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const editKey = useMemo(keyFromHash, []);
+  const local = isLocalId(id);
+  const backend = useMemo(() => (local ? localBackend(id) : serverBackend(id, editKey)), [id, editKey, local]);
   const [draft, setDraft] = useState<QuizInput | null>(null);
-  const [hostKey, setHostKey] = useState("");
+  const [role, setRole] = useState<QuizRole>("owner");
+  const [sharing, setSharing] = useState<QuizSharing | null>(null);
   const [media, setMedia] = useState<MediaInfo[]>([]);
   const [tab, setTab] = useState<Tab>("questions");
   const [selected, setSelected] = useState(0);
@@ -116,18 +159,20 @@ export default function Editor() {
   const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
-    api
-      .loadForEdit(id, editKey)
-      .then(({ quiz, hostKey, media }) => {
+    backend
+      .load()
+      .then(({ quiz, media, role, sharing }) => {
         const { id: _id, createdAt: _c, updatedAt: _u, ...input } = quiz;
         // A new quiz starts with one empty question, so there is always something on the stage.
         setDraft(input.questions.length ? input : { ...input, questions: [newQuestion()] });
-        setHostKey(hostKey);
+        setRole(role);
+        setSharing(sharing);
         setMedia(media);
-        saveMyQuiz({ id, title: quiz.title, editKey, hostKey });
+        // A quiz from before accounts: remember it, so signing in can add it to the account.
+        if (role === "legacy" && sharing) saveMyQuiz({ id, title: quiz.title, editKey, hostKey: sharing.hostKey });
       })
       .catch((e) => setLoadError(e.message));
-  }, [id, editKey]);
+  }, [backend]);
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
@@ -184,12 +229,12 @@ export default function Editor() {
     try {
       // Questions nobody started on are left out (segments shrink to match).
       const kept = keepQuestions(draft.questions, draft.segments, (q) => !isBlankQuestion(q));
-      const { quiz } = await api.saveQuiz(id, editKey, { ...draft, ...kept });
+      const quiz = await backend.save({ ...draft, ...kept });
       const { id: _id, createdAt: _c, updatedAt: _u, ...input } = quiz;
       setDraft(input.questions.length ? input : { ...input, questions: [newQuestion()] });
       setDirty(false);
       setStatus("Saved ✓");
-      saveMyQuiz({ id, title: quiz.title, editKey, hostKey });
+      if (role === "legacy" && sharing) saveMyQuiz({ id, title: quiz.title, editKey, hostKey: sharing.hostKey });
     } catch (e: any) {
       setStatus("");
       setError(e.message);
@@ -208,17 +253,23 @@ export default function Editor() {
   }
   saveRef.current = save;
 
-  const host = () => navigate(`/host/${id}#key=${encodeURIComponent(hostKey)}`);
+  // The owner hosts as themself; someone with the edit link (or a quiz from before accounts) uses that link.
+  const host = () => navigate(`/host/${id}${local || role === "owner" ? "" : `#key=${encodeURIComponent(editKey)}`}`);
 
   async function remove() {
     if (!confirm("Delete this quiz permanently? This cannot be undone.")) return;
-    await api.deleteQuiz(id, editKey);
+    try {
+      await backend.remove();
+    } catch (e: any) {
+      return setError(e.message);
+    }
     forgetMyQuiz(id);
+    refreshMe();
     navigate("/create");
   }
 
   const upload: Upload = async (file) => {
-    const m = await api.uploadMedia(id, editKey, file);
+    const m = await backend.upload(file);
     setMedia((list) => [...list, m]);
     return m;
   };
@@ -383,7 +434,22 @@ export default function Editor() {
       {tab === "screens" && <ScreensTab draft={draft} media={media} upload={upload} update={update} />}
       {tab === "theme" && <ThemeTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
       {tab === "settings" && (
-        <SettingsTab draft={draft} update={update} media={media} quizId={id} editKey={editKey} hostKey={hostKey} onMedia={onMedia} onDelete={remove} onHost={host} dirty={dirty} />
+        <SettingsTab
+          draft={draft}
+          update={update}
+          media={media}
+          quizId={id}
+          editKey={editKey}
+          role={role}
+          local={local}
+          sharing={sharing}
+          onSharing={setSharing}
+          backend={backend}
+          onMedia={onMedia}
+          onDelete={remove}
+          onHost={host}
+          dirty={dirty}
+        />
       )}
     </div>
   );
@@ -1190,13 +1256,18 @@ function SettingsTab(props: {
   media: MediaInfo[];
   quizId: string;
   editKey: string;
-  hostKey: string;
+  role: QuizRole;
+  local: boolean;
+  sharing: QuizSharing | null;
+  onSharing: (s: QuizSharing) => void;
+  backend: Backend;
   onMedia: (m: MediaInfo[]) => void;
   onDelete: () => void;
   onHost: () => void;
   dirty: boolean;
 }) {
-  const { draft, update, media } = props;
+  const { draft, update, media, role, local } = props;
+  const canPublish = !local && role !== "editor";
   return (
     <div className="editor-settings">
       <div className="card row spread show-narrow">
@@ -1214,9 +1285,16 @@ function SettingsTab(props: {
           <textarea rows={2} value={draft.description} maxLength={2000} onChange={(e) => update({ description: e.target.value })} />
         </label>
         <label className="check">
-          <input type="checkbox" checked={draft.isPublic} onChange={(e) => update({ isPublic: e.target.checked })} />
+          <input type="checkbox" checked={draft.isPublic} disabled={!canPublish} onChange={(e) => update({ isPublic: e.target.checked })} />
           <span>
-            <strong>Public</strong> <span className="muted">— listed for every hoster. Private quizzes can only be hosted with the host link below.</span>
+            <strong>Public</strong>{" "}
+            <span className="muted">
+              {local
+                ? "— only quizzes kept in an account can be public."
+                : role === "editor"
+                  ? "— listed for every hoster. Only the quiz's owner can change this."
+                  : "— listed for every hoster. Private quizzes can only be hosted by you, or with the host link below if you share it."}
+            </span>
           </span>
         </label>
       </div>
@@ -1274,19 +1352,166 @@ function SettingsTab(props: {
         />
       </div>
 
-      <MediaManager quizId={props.quizId} editKey={props.editKey} media={media} onMedia={props.onMedia} />
+      <MediaManager media={media} onMedia={props.onMedia} upload={props.backend.upload} deleteMedia={props.backend.deleteMedia} />
 
-      <div className="card stack">
-        <h2>Links</h2>
-        <p className="muted flush">Anyone with the edit link can change or delete this quiz. Anyone with the host link can host it.</p>
-        <CopyLink label="Edit link" value={editLink(props.quizId, props.editKey)} />
-        <CopyLink label="Host link" value={hostLink(props.quizId, props.hostKey)} />
-      </div>
+      {local && <DeviceOnlyCard quizId={props.quizId} dirty={props.dirty} />}
+      {role === "owner" && !local && props.sharing && <SharingCard quizId={props.quizId} sharing={props.sharing} onSharing={props.onSharing} />}
+      {role === "legacy" && props.sharing && <LegacyCard quizId={props.quizId} editKey={props.editKey} sharing={props.sharing} dirty={props.dirty} />}
+      {role === "editor" && (
+        <div className="card stack">
+          <h2>Shared with you</h2>
+          <p className="muted flush">You opened this quiz with its owner's edit link: you can change it and host it. Only the owner can delete it, make it public or change its links.</p>
+        </div>
+      )}
 
-      <div className="card row spread">
-        <span className="muted">Delete this quiz and all of its uploaded files.</span>
-        <button className="danger" onClick={props.onDelete}>Delete quiz</button>
-      </div>
+      {role !== "editor" && (
+        <div className="card row spread">
+          <span className="muted">Delete this quiz and all of its {local ? "files" : "uploaded files"}.</span>
+          <button className="danger" onClick={props.onDelete}>Delete quiz</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The owner's shared links: each off until turned on, and can be replaced by a new one. */
+function SharingCard({ quizId, sharing, onSharing }: { quizId: string; sharing: QuizSharing; onSharing: (s: QuizSharing) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const change = async (patch: Parameters<typeof api.setSharing>[1], ask?: string) => {
+    if (ask && !confirm(ask)) return;
+    setBusy(true);
+    setError("");
+    try {
+      onSharing(await api.setSharing(quizId, patch));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card stack">
+      <h2>Sharing</h2>
+      <p className="muted flush">You can always edit and host this quiz while signed in. To let others in, turn on a link and send it to them.</p>
+      <label className="check">
+        <input type="checkbox" checked={sharing.editLinkOn} disabled={busy} onChange={(e) => change({ editLinkOn: e.target.checked })} />
+        <span>
+          <strong>Edit link</strong> <span className="muted">— anyone with it can change and host this quiz, but not delete it, make it public or change these links.</span>
+        </span>
+      </label>
+      {sharing.editLinkOn && (
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <div style={{ flex: 1 }}><CopyLink label="Edit link" value={editLink(quizId, sharing.editKey)} /></div>
+          <button disabled={busy} onClick={() => change({ resetEditKey: true }, "Make a new edit link? The current one stops working.")}>New link</button>
+        </div>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={sharing.hostLinkOn} disabled={busy} onChange={(e) => change({ hostLinkOn: e.target.checked })} />
+        <span>
+          <strong>Host link</strong> <span className="muted">— anyone with it can host this quiz (it's needed only while the quiz is private).</span>
+        </span>
+      </label>
+      {sharing.hostLinkOn && (
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <div style={{ flex: 1 }}><CopyLink label="Host link" value={hostLink(quizId, sharing.hostKey)} /></div>
+          <button disabled={busy} onClick={() => change({ resetHostKey: true }, "Make a new host link? The current one stops working.")}>New link</button>
+        </div>
+      )}
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+
+/** A quiz kept only in this browser: say so, and offer to move it into the account. */
+function DeviceOnlyCard({ quizId, dirty }: { quizId: string; dirty: boolean }) {
+  const me = useMe();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const user = me?.user;
+  const atCap = !!user && user.quizLimit !== null && user.quizCount >= user.quizLimit;
+  async function move() {
+    setError("");
+    try {
+      const newId = await saveLocalToAccount(quizId, setBusy);
+      await refreshMe();
+      navigate(`/edit/${newId}`, { replace: true });
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <div className="card stack">
+      <h2>On this device only</h2>
+      <p className="muted flush">
+        This quiz and its files are kept in this browser and nowhere else. Hosting it sends its questions to the server for that game only.
+        Clearing this browser's site data deletes it.
+      </p>
+      {!me ? null : !user ? (
+        <div className="row spread">
+          <span className="muted">Sign in to keep it in your account, open it anywhere and share it.</span>
+          <a className="btn" href={signInUrl()}>Sign in with GitHub</a>
+        </div>
+      ) : atCap ? (
+        <p className="muted flush">Your account already keeps {user.quizLimit} quizzes, the most it can. Delete one there to move this one in.</p>
+      ) : (
+        <div className="row spread">
+          <span className="muted">{dirty ? "Save your changes first." : "Moves it (with its files) into your account and removes it from this device."}</span>
+          <button className="primary" disabled={dirty || !!busy} onClick={move}>{busy || "Save to my account"}</button>
+        </div>
+      )}
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+
+/** A quiz made before accounts, opened with its edit link: its old links still work until someone claims it. */
+function LegacyCard({ quizId, editKey, sharing, dirty }: { quizId: string; editKey: string; sharing: QuizSharing; dirty: boolean }) {
+  const me = useMe();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const user = me?.user;
+  async function claim() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.claimQuiz(quizId, editKey);
+      forgetMyQuiz(quizId);
+      await refreshMe();
+      navigate(`/edit/${quizId}`, { replace: true });
+      window.location.reload();
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="card stack">
+      <h2>Links</h2>
+      <p className="muted flush">
+        This quiz was made before accounts. Until it's added to an account, anyone with the edit link can change or delete it, and anyone
+        with the host link can host it. Adding it to your account turns both links off (you can turn them back on).
+      </p>
+      <CopyLink label="Edit link" value={editLink(quizId, editKey)} />
+      <CopyLink label="Host link" value={hostLink(quizId, sharing.hostKey)} />
+      {me && (
+        user ? (
+          <div className="row spread">
+            <span className="muted">{dirty ? "Save your changes first." : "Keep it in your account."}</span>
+            <button className="primary" disabled={busy || dirty} onClick={claim}>Add to my account</button>
+          </div>
+        ) : (
+          <div className="row spread">
+            <span className="muted">Sign in to keep it in your account.</span>
+            <a className="btn" href={signInUrl(`/edit/${quizId}#key=${encodeURIComponent(editKey)}`)}>Sign in with GitHub</a>
+          </div>
+        )
+      )}
+      {error && <div className="error">{error}</div>}
     </div>
   );
 }

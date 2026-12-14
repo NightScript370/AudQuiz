@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { TopBar } from "./Home";
-import { api, getMyQuizzes, parseQuizLink } from "../lib";
+import { api, parseQuizLink, useMe } from "../lib";
+import { listLocalQuizzes, type LocalQuizMeta } from "../localQuizzes";
 import type { QuizSummary } from "../../../shared/types";
 
 export default function HostSelect() {
@@ -9,11 +10,18 @@ export default function HostSelect() {
   const [publicQuizzes, setPublicQuizzes] = useState<QuizSummary[] | null>(null);
   const [error, setError] = useState("");
   const [pasted, setPasted] = useState("");
-  const mine = getMyQuizzes();
+  const me = useMe();
+  const [mine, setMine] = useState<QuizSummary[]>([]);
+  const [locals, setLocals] = useState<LocalQuizMeta[]>([]);
 
   useEffect(() => {
     api.publicQuizzes().then(setPublicQuizzes).catch((e) => setError(e.message));
+    listLocalQuizzes().then(setLocals);
   }, []);
+  useEffect(() => {
+    if (me?.user) api.myQuizzes().then(setMine).catch(() => {});
+    else setMine([]);
+  }, [me?.user?.login]);
 
   function openPasted() {
     const parsed = parseQuizLink(pasted);
@@ -36,12 +44,26 @@ export default function HostSelect() {
 
         {mine.length > 0 && (
           <div className="stack">
-            <h2>Your quizzes on this browser</h2>
+            <h2>Your quizzes</h2>
             <div className="grid-cards">
               {mine.map((q) => (
-                <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}#key=${encodeURIComponent(q.hostKey)}`}>
+                <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
                   <h3>{q.title}</h3>
-                  <span className="muted">Host →</span>
+                  <span className="muted">{q.questionCount} question{q.questionCount === 1 ? "" : "s"} · Host →</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {locals.length > 0 && (
+          <div className="stack">
+            <h2>On this device only</h2>
+            <div className="grid-cards">
+              {locals.map((q) => (
+                <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
+                  <h3>{q.title}</h3>
+                  <span className="muted">{q.questionCount} question{q.questionCount === 1 ? "" : "s"} · Host →</span>
                 </Link>
               ))}
             </div>

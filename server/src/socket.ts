@@ -1,7 +1,12 @@
 import type { Server, Socket } from "socket.io";
 import { prisma, quizInclude, toQuizFull, keyMatches } from "./db";
+import { userFromCookie } from "./auth";
+import { canHost, cleanQuiz, quizInputSchema, type MediaKinds } from "./routes/quizzes";
 import { RoomRegistry, type Room } from "./rooms";
-import { MAX_NAME_LENGTH, type Ack } from "../../shared/types";
+import { MAX_NAME_LENGTH, mediaKindOf, type Ack, type QuizFull } from "../../shared/types";
+
+/** Ids of media kept on the host's device (device-only quizzes): "local-" and a random id. */
+const LOCAL_MEDIA_ID = /^local-[A-Za-z0-9_-]{1,58}$/;
 
 type Reply = (ack: Ack<any>) => void;
 
@@ -49,15 +54,38 @@ export function attachSocketHandlers(io: Server) {
     on(socket, "host:create", async ({ quizId, key }, reply) => {
       if (typeof quizId !== "string") return reply({ ok: false, error: "Missing quiz" });
       const quiz = await prisma.quiz.findUnique({ where: { id: quizId }, include: quizInclude });
-      if (!quiz || (!quiz.isPublic && !keyMatches(key, quiz.hostKey) && !keyMatches(key, quiz.editKey))) {
+      if (!quiz || !canHost(quiz, await userFromCookie(socket.handshake.headers.cookie), key)) {
         return reply({ ok: false, error: "Quiz not found or you don't have access to it" });
       }
       if (quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
-      const room = rooms.create(toQuizFull(quiz));
+      openRoom(toQuizFull(quiz), reply);
+    });
+
+    // A quiz kept only on the host's device: the server keeps it in memory for this game only.
+    // Its pictures, music and fonts stay on the device (phones never show them).
+    on(socket, "host:createLocal", async ({ quiz: raw, media }, reply) => {
+      const parsed = quizInputSchema.safeParse(raw);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        return reply({ ok: false, error: `This quiz can't be played yet: ${issue?.path.join(".")} ${issue?.message}` });
+      }
+      const kinds: MediaKinds = new Map();
+      for (const m of Array.isArray(media) ? media.slice(0, 1000) : []) {
+        if (m && typeof m.id === "string" && LOCAL_MEDIA_ID.test(m.id) && typeof m.mimeType === "string") kinds.set(m.id, mediaKindOf(m.mimeType));
+      }
+      const cleaned = cleanQuiz(parsed.data, kinds);
+      if (!cleaned.ok) return reply({ ok: false, error: cleaned.error });
+      if (cleaned.quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
+      const now = new Date().toISOString();
+      openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, reply);
+    });
+
+    function openRoom(quiz: QuizFull, reply: Reply) {
+      const room = rooms.create(quiz);
       room.hostSocketId = socket.id;
       reply({ ok: true, data: { code: room.code, hostToken: room.hostToken } });
       room.broadcast();
-    });
+    }
 
     on(socket, "host:resume", ({ code, hostToken }, reply) => {
       const room = rooms.get(code);
