@@ -29,6 +29,7 @@ model User {
   rightsConfirmedAt DateTime?
   quizzes     Quiz[]
   sessions    Session[]
+  reports     GameReport[]
   createdAt   DateTime  @default(now())
   lastLoginAt DateTime  @default(now())
 }
@@ -87,6 +88,7 @@ model Quiz {
   segments    Segment[]
   media       MediaFile[] @relation("QuizMedia")
   removals    MediaRemoval[]
+  reports     GameReport[]
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
 
@@ -169,6 +171,30 @@ model Option {
   media      MediaFile? @relation("OptionMedia", fields: [mediaId], references: [id], onDelete: SetNull)
 
   @@index([questionId, order])
+}
+
+/// Anonymous results of a finished game hosted while signed in (no player names; see shared/types.ts
+/// GameReportData). Seen by the host and the quiz's owner; deleted after REPORT_RETENTION_DAYS.
+model GameReport {
+  id            String   @id @default(cuid())
+  /// null once the quiz is deleted (the host keeps the report)
+  quizId        String?
+  quiz          Quiz?    @relation(fields: [quizId], references: [id], onDelete: SetNull)
+  hostId        String
+  host          User     @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  quizTitle     String
+  mode          String
+  playedAt      DateTime
+  playerCount   Int
+  questionCount Int
+  /// Share of right answers across non-voided questions, 0–1
+  correctRate   Float?
+  data          Json
+  createdAt     DateTime @default(now())
+
+  @@index([hostId, createdAt])
+  @@index([quizId, createdAt])
+  @@index([createdAt])
 }
 
 /// A file an admin removed from a quiz (e.g. after a copyright notice); the owner sees why in the editor.

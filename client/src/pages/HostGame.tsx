@@ -9,7 +9,9 @@ import { PlayersDialog, PlayerActions } from "../components/Players";
 import { api, emit, getSocket, keyFromHash, mediaSrc, OPTION_LETTERS, setLocalMediaUrls, themeStyle, useCountdown, usePublicOrigin } from "../lib";
 import { isLocalId, localQuizForHosting, localSummary } from "../localQuizzes";
 import JoinQr from "../components/JoinQr";
-import { describeRule, type Ack, type HostState, type QuizSummary, type SoloReviewItem } from "../../../shared/types";
+import { ReportView } from "../components/ReportView";
+import { createPortal } from "react-dom";
+import { describeRule, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
@@ -241,6 +243,7 @@ function HostStage({
           {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}>✎ Fix answer</button>}
           {state.jump && <button onClick={() => setJumpOpen(true)}>⤳ Jump</button>}
           {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} ▶</button>}
+          {state.phase === "final" && !solo && <FinalReportButton />}
           <button onClick={onEnd}>End game</button>
         </div>
       </div>
@@ -948,6 +951,40 @@ function Music({ track, paused = false }: { track: HostState["music"]; paused?: 
           {blocked ? "🔈 Enable sound" : muted ? "🔇" : "🔊"}
         </button>
       )}
+    </>
+  );
+}
+
+/**
+ * Final screen: the game's report. Saved (signed-in host): opens it in a new tab. A device-only quiz
+ * hosted while signed in: shown here to print, never stored. Otherwise nothing.
+ */
+function FinalReportButton() {
+  const [report, setReport] = useState<{ id?: string; print?: { quizTitle: string; mode: QuizMode; playedAt: string; data: GameReportData } } | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    emit<{ id?: string; print?: any }>("host:report").then((ack) => ack.ok && setReport(ack.data ?? null));
+  }, []);
+  if (report?.id) return <a className="btn" href={`/reports/${report.id}`} target="_blank" rel="noreferrer">📊 View report</a>;
+  if (!report?.print) return null;
+  const p = report.print;
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>🖨 Print report</button>
+      {open &&
+        createPortal(
+          <div className="report-print-overlay" role="dialog" aria-label="Game report">
+            <div className="row spread no-print">
+              <span className="muted">This quiz is kept on this device only, so its report isn't saved. Print it or save it as PDF now.</span>
+              <div className="row">
+                <button className="primary" onClick={() => window.print()}>🖨 Print or save as PDF</button>
+                <button onClick={() => setOpen(false)}>Close</button>
+              </div>
+            </div>
+            <ReportView quizTitle={p.quizTitle} mode={p.mode} playedAt={p.playedAt} data={p.data} />
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

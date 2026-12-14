@@ -62,6 +62,7 @@ function AccountChip() {
             {user.storageLimit === null ? `${megabytes(user.storageUsed)} of files` : `${megabytes(user.storageUsed)} of ${megabytes(user.storageLimit)} of files`}
           </div>
           <Link to="/create" onClick={() => setOpen(false)}>My quizzes</Link>
+          <Link to="/reports" onClick={() => setOpen(false)}>Reports</Link>
           {user.isAdmin && <Link to="/admin" onClick={() => setOpen(false)}>Admin</Link>}
           <button
             onClick={async () => {

@@ -30,6 +30,9 @@ import {
   type Phase,
   type PlayerState,
   type QuizFull,
+  type ReportQuestion,
+  type ReportElimination,
+  type GameReportData,
 } from "../../shared/types";
 
 /** Answers are accepted this long after the timer, to absorb network latency. */
@@ -104,6 +107,8 @@ export class Room {
   fixes = new Map<number, QuestionFix>();
   /** Questions that have been played (scored), by index. */
   played = new Set<number>();
+  /** When the first question started (for the report). */
+  startedAt: number | null = null;
   /** Questions asked so far, counting replays: the order of play. */
   asked = 0;
   /** What each player earned on each played question, taken back when the question is replayed. */
@@ -112,6 +117,13 @@ export class Room {
   private eliminationsDone = new Set<number>();
   /** After an elimination done at a jump: the question to go to next. */
   private jumpTarget: number | null = null;
+  /** Report: anonymous stats of each played question (by index), and the order they were played in. */
+  private records = new Map<number, Omit<ReportQuestion, "number">>();
+  private playOrder: number[] = [];
+  private eliminationLog: ReportElimination[] = [];
+  /** Called once when the game reaches the final results (see broadcast). */
+  onFinish: ((room: Room) => void) | null = null;
+  private finished = false;
   /** Player standings from before the current question was scored, so a fix can score it again. */
   private beforeScoring: { players: Map<string, { score: number; correctTimeMs: number; streak: number }>; streakIds: Set<string> } | null = null;
 
@@ -504,6 +516,39 @@ export class Room {
     const out = selectEliminated(this.alivePlayers(), rule);
     for (const p of out) p.eliminatedAfter = this.asked;
     this.lastElimination = { rule, ids: out.map((p) => p.id) };
+    this.eliminationLog.push({ afterQuestion: this.playOrder.length, rule, eliminated: out.length, remaining: this.alivePlayers().length });
+  }
+
+  // ---------- report (anonymous; see GameReportData) ----------
+
+  /** Stats of a just-scored question (again after a fix). `players` = who could answer it. */
+  private recordQuestion(i: number, players: number, voided: boolean, right: boolean[]) {
+    const q = this.quiz.questions[i];
+    const answers = [...this.answers.values()];
+    const correct = answers.filter((a) => a.correct);
+    const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+    this.records.set(i, {
+      text: q.text,
+      segment: this.segmentAt(i)?.name ?? null,
+      timeLimitSec: q.timeLimitSec,
+      options: q.options.map((o, k) => ({ text: o.text || `Answer ${String.fromCharCode(65 + k)} (picture)`, correct: right[k], count: answers.filter((a) => a.optionIndex === k).length })),
+      players: Math.max(players, answers.length),
+      answered: answers.length,
+      correct: voided ? 0 : correct.length,
+      voided,
+      fixed: this.fixes.has(i) && !voided,
+      avgMs: avg(answers.map((a) => a.elapsedMs)),
+      avgCorrectMs: voided ? null : avg(correct.map((a) => a.elapsedMs)),
+    });
+  }
+
+  /** The game's report: questions in the order played, eliminations, and the spread of final scores. */
+  report(): GameReportData {
+    const questions = this.playOrder
+      .filter((i) => this.records.has(i))
+      .map((i, k) => ({ number: k + 1, ...this.records.get(i)! }));
+    const scores = [...this.players.values()].filter((p) => !this.solo || p.id !== this.solo.playerId).map((p) => p.score).sort((a, b) => a - b);
+    return { questions, eliminations: this.eliminationLog, scores: scoreSpread(scores) };
   }
   /**
    * Host jump, between questions only: to a question (an already-played one is replayed, its
@@ -573,6 +618,10 @@ export class Room {
     this.phase = "question";
     this.questionIndex = index;
     this.asked += 1;
+    this.startedAt ??= Date.now();
+    // A replayed question moves to its new place in the order of play (its stats are redone when scored).
+    this.playOrder = this.playOrder.filter((i) => i !== index);
+    this.playOrder.push(index);
     this.answers.clear();
     for (const p of this.players.values()) p.lastPoints = 0;
     this.clearTimer();
@@ -682,6 +731,7 @@ export class Room {
       const p = this.players.get(id);
       return p ? [[id, { points: p.score - b.score, correctTimeMs: p.correctTimeMs - b.correctTimeMs }]] : [];
     })));
+    this.recordQuestion(i, before.streakIds.size, voided, right);
     if (this.solo) {
       const a = this.answers.get(this.solo.playerId);
       const p = this.players.get(this.solo.playerId);
@@ -996,6 +1046,14 @@ export class Room {
   }
 
   broadcast() {
+    if (this.phase === "final" && !this.finished) {
+      this.finished = true;
+      try {
+        this.onFinish?.(this);
+      } catch (e) {
+        console.error("[rooms] onFinish failed", e);
+      }
+    }
     if (this.hostSocketId || this.controllerSockets.size) {
       const hs = this.hostState();
       if (this.hostSocketId) this.emitter.toSocket(this.hostSocketId, "host:state", hs);
@@ -1008,6 +1066,23 @@ export class Room {
       if (p.socketId) this.emitter.toSocket(p.socketId, "player:state", this.playerState(p, board, royale, teams));
     }
   }
+}
+
+/** Average, median, top and a few even score ranges (sorted ascending scores in). */
+export function scoreSpread(sorted: number[]): GameReportData["scores"] {
+  const n = sorted.length;
+  if (!n) return { players: 0, average: 0, median: 0, top: 0, buckets: [] };
+  const top = sorted[n - 1];
+  const median = n % 2 ? sorted[(n - 1) / 2] : Math.round((sorted[n / 2 - 1] + sorted[n / 2]) / 2);
+  const average = Math.round(sorted.reduce((a, b) => a + b, 0) / n);
+  // A round step giving at most 8 ranges, e.g. 0–1000, 1000–2000, …
+  const raw = Math.max(1, top / 8);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw)!;
+  const count = Math.max(1, Math.floor(top / step) + 1);
+  const buckets = Array.from({ length: count }, (_, k) => ({ from: k * step, to: (k + 1) * step, count: 0 }));
+  for (const x of sorted) buckets[Math.min(count - 1, Math.floor(x / step))].count++;
+  return { players: n, average, median, top, buckets };
 }
 
 /** A player's place on the board: the nearest player ahead, or the lead over the next one. */

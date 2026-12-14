@@ -3,6 +3,7 @@
 import { Link } from "react-router-dom";
 import { TopBar } from "./Home";
 import { useSiteConfig } from "../lib";
+import { REPORT_RETENTION_DAYS } from "../../../shared/types";
 
 const UPDATED = "December 14, 2026";
 
@@ -144,6 +145,12 @@ export function Privacy() {
         Your phone keeps a small token for that game in its browser so you can reconnect if the page reloads. We
         suggest using a first name or nickname rather than your full name.
       </p>
+      <p>
+        When a game hosted by a signed-in person reaches its final results, we save an anonymous report of it for the
+        host and the quiz's owner: how many players chose each answer, how many got each question right, average answer
+        times, and how final scores were spread. It contains no names and nothing that identifies a player, and it is
+        deleted after {REPORT_RETENTION_DAYS} days.
+      </p>
 
       <h2>People who sign in</h2>
       <p>You sign in with GitHub. From GitHub we receive and keep:</p>
@@ -158,8 +165,8 @@ export function Privacy() {
       </p>
       <p>
         We also keep what you create: your quizzes, the files you upload (pictures, music, videos, fonts), their
-        sharing settings and review status, and, if applicable, the date you confirmed you may use the music and
-        videos you upload.
+        sharing settings and review status, the anonymous reports of games you hosted (see above), and, if
+        applicable, the date you confirmed you may use the music and videos you upload.
       </p>
 
       <h2>Quizzes kept on your device</h2>
@@ -199,7 +206,9 @@ export function Privacy() {
       <h2>How long we keep it</h2>
       <p>
         Your account and quizzes are kept until you delete them or ask us to delete your account. Deleted quizzes and
-        files are removed right away, except from backups, which are replaced over time. Game data is never saved.
+        files are removed right away, except from backups, which are replaced over time. Game reports are deleted
+        {" "}{REPORT_RETENTION_DAYS} days after the game (or sooner, if the host or the quiz's owner deletes them); players' names and
+        individual answers are never saved.
       </p>
 
       <h2>Your choices and rights</h2>

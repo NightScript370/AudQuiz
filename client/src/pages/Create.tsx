@@ -108,6 +108,7 @@ export default function Create() {
                 <div className="row">
                   <Link className="btn" to={`/edit/${q.id}`}>Edit</Link>
                   <Link className="btn" to={`/host/${q.id}`}>Host</Link>
+                  <Link className="btn" to={`/reports?quiz=${q.id}`}>Reports</Link>
                 </div>
               </div>
             ))}

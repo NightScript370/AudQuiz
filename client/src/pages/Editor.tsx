@@ -1396,6 +1396,12 @@ function SettingsTab(props: {
       <MediaManager media={media} onMedia={props.onMedia} upload={props.backend.upload} deleteMedia={props.backend.deleteMedia} />
 
       {local && <DeviceOnlyCard quizId={props.quizId} dirty={props.dirty} />}
+      {role === "owner" && !local && (
+        <div className="card row spread">
+          <span><strong>Reports</strong> <span className="muted">— results of finished games played with this quiz (no player names, kept 90 days).</span></span>
+          <Link className="btn" to={`/reports?quiz=${props.quizId}`}>Open reports</Link>
+        </div>
+      )}
       {role === "owner" && !local && props.sharing && <SharingCard quizId={props.quizId} sharing={props.sharing} onSharing={props.onSharing} />}
       {role === "legacy" && props.sharing && <LegacyCard quizId={props.quizId} editKey={props.editKey} sharing={props.sharing} dirty={props.dirty} />}
       {role === "editor" && (

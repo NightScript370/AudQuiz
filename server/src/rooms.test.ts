@@ -815,5 +815,50 @@ mr.close();
   kr.close();
 }
 
+// ---------------- game report (anonymous stats) ----------------
+{
+  const rr = reg.create(quiz);
+  const fin: { report: any } = { report: null };
+  rr.onFinish = (r) => (fin.report = r.report());
+  const [r1, r2, r3] = ["R1", "R2", "R3"].map((n, i) => rr.addPlayer(n, "r" + i));
+  rr.next(); // Q1
+  rr.answer(r1, 1); // right
+  rr.answer(r2, 0); // wrong; r3 doesn't answer
+  rr.next(); // host ends it
+  let rep = rr.report();
+  assert.equal(rep.questions.length, 1);
+  assert.deepEqual(rep.questions[0].options.map((o) => o.count), [1, 1]);
+  assert.equal(rep.questions[0].players, 3);
+  assert.equal(rep.questions[0].answered, 2);
+  assert.equal(rep.questions[0].correct, 1);
+  assert.ok(rep.questions[0].avgMs !== null && rep.questions[0].avgCorrectMs !== null);
+  // The host accepts the other answer too: the stats follow.
+  assert.equal(rr.fixQuestion({ correct: [0, 1] }), null);
+  rep = rr.report();
+  assert.equal(rep.questions[0].correct, 2);
+  assert.equal(rep.questions[0].fixed, true);
+  assert.deepEqual(rep.questions[0].options.map((o) => o.correct), [true, true]);
+  rr.next(); rr.next(); // leaderboard -> Q2
+  rr.answer(r1, 0); rr.answer(r2, 1); rr.answer(r3, 2);
+  assert.equal(rr.fixQuestion({ voided: true }), null);
+  assert.equal(fin.report, null, "not finished yet");
+  rr.next(); // voided last question -> final
+  assert.equal(rr.phase, "final");
+  rr.broadcast();
+  assert.ok(fin.report, "onFinish ran at the final results");
+  const done = fin.report as any;
+  assert.equal(done.questions.length, 2);
+  assert.equal(done.questions[1].voided, true);
+  assert.equal(done.questions[1].correct, 0);
+  assert.equal(done.scores.players, 3);
+  assert.equal(done.scores.buckets.reduce((n: number, b: any) => n + b.count, 0), 3, "every player is in a score range");
+  assert.ok(!JSON.stringify(done).includes("R1"), "no player names in the report");
+  let again = 0;
+  rr.onFinish = () => again++;
+  rr.broadcast();
+  assert.equal(again, 0, "onFinish runs once");
+  rr.close();
+}
+
 console.log("rooms engine: all assertions passed; events sent:", sent.length);
 process.exit(0);

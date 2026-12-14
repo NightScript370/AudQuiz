@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { useEffect, useMemo, useState } from "react";
-import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, SiteConfig, MediaRemovalInfo } from "../../shared/types";
+import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, SiteConfig, MediaRemovalInfo, ReportSummary, QuizReports, GameReport } from "../../shared/types";
 import { themeToCssVars } from "../../shared/types";
 
 // ---------- secret keys travel in the URL fragment (#key=...), never sent to the server in URLs ----------
@@ -147,6 +147,10 @@ export const api = {
   },
   deleteMedia: (id: string, editKey: string, mediaId: string) =>
     request<void>("DELETE", `/api/quizzes/${id}/media/${mediaId}`, { headers: keyHeader(editKey) }),
+  reports: () => request<ReportSummary[]>("GET", "/api/reports"),
+  quizReports: (quizId: string) => request<QuizReports>("GET", `/api/reports/quiz/${encodeURIComponent(quizId)}`),
+  report: (id: string) => request<GameReport>("GET", `/api/reports/${encodeURIComponent(id)}`),
+  deleteReport: (id: string) => request<void>("DELETE", `/api/reports/${encodeURIComponent(id)}`),
   admin: {
     quizzes: (status: ReviewStatus) => request<AdminQuizRow[]>("GET", `/api/admin/quizzes?status=${status}`),
     quiz: (id: string) => request<AdminQuizPayload>("GET", `/api/admin/quizzes/${id}`),

@@ -10,6 +10,7 @@ import { attachSocketHandlers } from "./socket";
 import { authRouter } from "./auth";
 import { adminRouter } from "./routes/admin";
 import { backfillContentHashes } from "./review";
+import { reportsRouter, deleteOldReports } from "./routes/reports";
 
 const app = express();
 app.disable("x-powered-by");
@@ -35,6 +36,7 @@ app.use("/api", (req, res, next) => {
 app.use("/api/auth", authRouter);
 app.use("/api/quizzes", quizzesRouter);
 app.use("/api/admin", adminRouter);
+app.use("/api/reports", reportsRouter);
 app.use("/media", mediaRouter);
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/config", (_req, res) =>
@@ -64,3 +66,8 @@ server.listen(config.port, () => {
 });
 
 backfillContentHashes().catch((e) => console.error("[review] could not store content hashes", e));
+
+// Reports are kept for REPORT_RETENTION_DAYS: clear out older ones now and every hour.
+const cleanReports = () => deleteOldReports().catch((e) => console.error("[reports] cleanup failed", e));
+cleanReports();
+setInterval(cleanReports, 60 * 60 * 1000).unref();

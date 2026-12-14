@@ -918,3 +918,78 @@ export interface Ack<T = {}> {
 
 export const ROOM_CODE_LENGTH = 6;
 export const MAX_NAME_LENGTH = 24;
+
+// ---------- game reports (saved results) ----------
+// Anonymous: no player names. Saved when a finished game was hosted while signed in (kept 90 days).
+
+export const REPORT_RETENTION_DAYS = 90;
+
+export interface ReportQuestion {
+  /** Position in the order played (1 = first). */
+  number: number;
+  text: string;
+  /** Segment (round) name, if any. */
+  segment: string | null;
+  timeLimitSec: number;
+  /** In the order shown in that game; `correct` includes the host's fixes. */
+  options: { text: string; correct: boolean; count: number }[];
+  /** Players who could answer (in the game, joined before it started, not eliminated). */
+  players: number;
+  answered: number;
+  correct: number;
+  /** The host voided it (nobody scored) or accepted other answers. */
+  voided: boolean;
+  fixed: boolean;
+  /** Average time to answer, all answers / right answers only (ms); null when nobody did. */
+  avgMs: number | null;
+  avgCorrectMs: number | null;
+}
+
+export interface ReportElimination {
+  /** After the question played at this position. */
+  afterQuestion: number;
+  rule: EliminationRule;
+  eliminated: number;
+  remaining: number;
+}
+
+export interface GameReportData {
+  questions: ReportQuestion[];
+  eliminations: ReportElimination[];
+  scores: {
+    players: number;
+    average: number;
+    median: number;
+    top: number;
+    /** How many players finished in each score range [from, to). */
+    buckets: { from: number; to: number; count: number }[];
+  };
+}
+
+/** A saved game in a list. */
+export interface ReportSummary {
+  id: string;
+  quizId: string | null;
+  quizTitle: string;
+  mode: QuizMode;
+  playedAt: string;
+  playerCount: number;
+  questionCount: number;
+  /** You hosted it (otherwise someone else hosted your quiz). */
+  hostedByYou: boolean;
+  /** Share of right answers across its questions (voided ones left out), 0–1; null when none. */
+  correctRate: number | null;
+}
+
+export interface GameReport extends ReportSummary {
+  data: GameReportData;
+  /** When it is deleted automatically. */
+  expiresAt: string;
+}
+
+/** A quiz's reports, and its hardest questions across them. */
+export interface QuizReports {
+  reports: ReportSummary[];
+  /** Lowest share of right answers first; `players` = everyone who could answer it, across games. */
+  hardest: { text: string; games: number; players: number; correct: number }[];
+}

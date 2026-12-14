@@ -4,6 +4,7 @@ import { prisma, quizInclude, toQuizFull, keyMatches } from "./db";
 import { userFromCookie, liveGameLimitOf } from "./auth";
 import { config } from "./config";
 import { connectionLimiter, joinLimiter, socketIp } from "./limits";
+import { saveReport } from "./routes/reports";
 import { isClean } from "./wordFilter";
 import { canHost, cleanQuiz, quizInputSchema, type MediaKinds } from "./routes/quizzes";
 import { RoomRegistry, type Room } from "./rooms";
@@ -22,6 +23,11 @@ function cleanName(name: unknown): { name: string } | { error: string } {
   if (!isClean(clean)) return { error: "Please choose a different name" };
   return { name: clean };
 }
+
+/** The saved report of a finished game (its id), or null when it isn't saved (see openRoom). */
+const roomReports = new WeakMap<Room, Promise<string | null>>();
+/** Device-only quizzes hosted while signed in: the report can be printed at the end, never saved. */
+const printOnly = new WeakSet<Room>();
 
 /** Who runs each live game, for the limit on games at once: "user:<id>" or "ip:<address>". */
 const roomRunners = new WeakMap<Room, string>();
@@ -99,7 +105,7 @@ export function attachSocketHandlers(io: Server) {
       if (quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
       const live = liveGameLimitError(socket, user);
       if (live.error) return reply({ ok: false, error: live.error });
-      openRoom(toQuizFull(quiz), live.runner, reply);
+      openRoom(toQuizFull(quiz), live.runner, reply, user ? { hostId: user.id, quizId: quiz.id } : null);
     });
 
     // A quiz kept only on the host's device: the server keeps it in memory for this game only.
@@ -117,19 +123,48 @@ export function attachSocketHandlers(io: Server) {
       const cleaned = cleanQuiz(parsed.data, kinds);
       if (!cleaned.ok) return reply({ ok: false, error: cleaned.error });
       if (cleaned.quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
-      const live = liveGameLimitError(socket, await userFromCookie(socket.handshake.headers.cookie));
+      const user = await userFromCookie(socket.handshake.headers.cookie);
+      const live = liveGameLimitError(socket, user);
       if (live.error) return reply({ ok: false, error: live.error });
       const now = new Date().toISOString();
-      openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, live.runner, reply);
+      // Not saved (it stays off the server), but a signed-in host may print its report at the end.
+      const room = openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, live.runner, reply, null);
+      if (user) printOnly.add(room);
     });
 
-    function openRoom(quiz: QuizFull, runner: string, reply: Reply) {
+    /** `save`: the signed-in host and the quiz, to save the report when the game finishes. */
+    function openRoom(quiz: QuizFull, runner: string, reply: Reply, save: { hostId: string; quizId: string } | null) {
       const room = rooms.create(quiz);
       roomRunners.set(room, runner);
+      if (save) {
+        room.onFinish = (r) => {
+          // Finished games only, with at least one question played; solo play isn't saved.
+          if (r.solo || r.played.size === 0) return roomReports.set(r, Promise.resolve(null));
+          roomReports.set(r, saveReport(r, save.hostId, save.quizId).catch((e) => {
+            console.error("[reports] could not save", e);
+            return null;
+          }));
+        };
+      }
       room.hostSocketId = socket.id;
       reply({ ok: true, data: { code: room.code, hostToken: room.hostToken } });
       room.broadcast();
+      return room;
     }
+
+    // The final screen asks for the game's report: a saved one (its id), or, for a device-only quiz
+    // hosted while signed in, the report itself to print (never stored).
+    on(socket, "host:report", async (_p, reply) => {
+      const room = hostRoomOf(socket);
+      if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (room.phase !== "final") return reply({ ok: false, error: "The game hasn't finished" });
+      const id = await (roomReports.get(room) ?? Promise.resolve(null));
+      if (id) return reply({ ok: true, data: { id } });
+      if (printOnly.has(room) && !room.solo) {
+        return reply({ ok: true, data: { print: { quizTitle: room.quiz.title, mode: room.quiz.mode, playedAt: new Date(room.startedAt ?? Date.now()).toISOString(), data: room.report() } } });
+      }
+      reply({ ok: true, data: {} });
+    });
 
     on(socket, "host:resume", ({ code, hostToken }, reply) => {
       const room = rooms.get(code);
