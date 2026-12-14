@@ -5,7 +5,7 @@ import { OPTION_LETTERS, OPTION_SHAPES, mediaSrc } from "../lib";
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * The question text, typed out letter by letter with a blinking terminal cursor at the end.
+ * The question text, typed out letter by letter with a blinking terminal cursor after the last letter.
  * `instant` skips the typing (the reveal screen shows the already-asked question right away).
  */
 function TypedText({ text, instant }: { text: string; instant?: boolean }) {
@@ -24,10 +24,14 @@ function TypedText({ text, instant }: { text: string; instant?: boolean }) {
     }, 16);
     return () => clearInterval(id);
   }, [text, instant]);
+  // The whole question is laid out from the start, the part not typed yet transparent: the box has
+  // its final height at once (the answers below don't move) and words don't jump between lines.
+  // The cursor hangs on a zero-width anchor so it doesn't push the text along.
   return (
     <>
       {text.slice(0, shown)}
-      <span className="aq-cursor" aria-hidden="true">█</span>
+      <span className="aq-cursor-anchor" aria-hidden="true"><span className="aq-cursor">█</span></span>
+      {shown < text.length && <span className="aq-untyped">{text.slice(shown)}</span>}
     </>
   );
 }
