@@ -736,3 +736,36 @@ textarea.question-text.stage-input { background: var(--aq-surface); padding: 20p
 .admin-table thead th { font-size: 0.85em; color: var(--muted); }
 .admin-avatar { width: 24px; height: 24px; border-radius: 50%; vertical-align: middle; }
 .admin-limit { width: 5.5em; }
+
+/* ---------- landing page (home) ---------- */
+.landing section { margin: 56px 0; }
+.landing h2 { font-size: 1.7rem; margin: 0 0 16px; }
+.landing h3 { margin: 6px 0 4px; font-size: 1.1rem; }
+.landing ul, .landing ol { list-style: none; margin: 0; padding: 0; }
+.landing-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px; align-items: center; margin-top: 24px !important; }
+.landing-hero h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); line-height: 1.1; margin: 0 0 16px; }
+.landing-lead { font-size: 1.15rem; color: var(--muted); margin: 0 0 24px; }
+.landing-join { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); margin-bottom: 16px; }
+.landing-join label { font-weight: 600; }
+.landing-join input { flex: 1; min-width: 5em; width: 0; font-size: 1.2rem; letter-spacing: 0.15em; text-transform: uppercase; }
+.landing-ctas { gap: 12px; }
+.landing-demo { position: relative; padding-bottom: 64px; padding-right: 88px; }
+.landing-projector .editor-frame { width: 100%; }
+.landing-phone { position: absolute; right: 0; bottom: 0; width: 128px; }
+.landing-phone .phone-frame { width: 320px; height: 620px; zoom: 0.4; border-width: 12px; }
+.landing-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.landing-steps li { position: relative; }
+.landing-step-number { position: absolute; top: 12px; right: 16px; font-size: 2rem; font-weight: 800; color: var(--border); }
+.landing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.landing-icon { font-size: 1.8rem; }
+.landing-grid p, .landing-steps p { margin: 0; }
+.landing-cta { text-align: center; display: flex; flex-direction: column; align-items: center; }
+.landing-cta .row { justify-content: center; }
+.landing-footer { display: flex; gap: 16px; justify-content: center; padding: 24px 0 8px; border-top: 1px solid var(--border); }
+.landing-footer a { color: inherit; }
+@media (max-width: 860px) {
+  .landing-hero { grid-template-columns: minmax(0, 1fr); }
+  .landing-demo { padding-right: 72px; padding-bottom: 56px; }
+  .landing-phone { width: 108px; }
+  .landing-phone .phone-frame { zoom: 0.34; }
+}

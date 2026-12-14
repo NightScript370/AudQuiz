@@ -722,7 +722,7 @@ function TeamReveal({ state }: { state: HostState }) {
   );
 }
 
-function Leaderboard({ state }: { state: HostState }) {
+export function Leaderboard({ state }: { state: HostState }) {
   return (
     <>
       <h1 className="stage-title">Leaderboard</h1>
