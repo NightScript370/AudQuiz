@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { prisma, quizInclude, toQuizFull } from "./db";
 import { badWords } from "./wordFilter";
 import type { QuizFull, QuizReview, ReviewStatus } from "../../shared/types";
+import { log } from "./log";
 
 /** Keys left out of the content hash: ids are new on every save, and timestamps change anyway. */
 const VOLATILE = new Set(["id", "createdAt", "updatedAt", "isPublic"]);
@@ -67,5 +68,5 @@ export async function backfillContentHashes() {
       data: { contentHash: hash, ...(row.reviewStatus !== "pending" && !row.reviewedHash ? { reviewedHash: hash } : {}) },
     });
   }
-  if (ids.length) console.log(`[review] stored content hashes for ${ids.length} quizzes`);
+  if (ids.length) log.info("review.hashes_stored", { quizzes: ids.length });
 }

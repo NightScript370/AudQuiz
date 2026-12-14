@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { useEffect, useMemo, useState } from "react";
-import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, SiteConfig, MediaRemovalInfo, ReportSummary, QuizReports, GameReport } from "../../shared/types";
+import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, AdminStatus, SiteConfig, MediaRemovalInfo, ReportSummary, QuizReports, GameReport } from "../../shared/types";
 import { themeToCssVars } from "../../shared/types";
 import { serverText, tNow } from "./i18n";
 
@@ -158,6 +158,7 @@ export const api = {
     quiz: (id: string) => request<AdminQuizPayload>("GET", `/api/admin/quizzes/${id}`),
     review: (id: string, approve: boolean, note = "") => request<{ ok: true }>("POST", `/api/admin/quizzes/${id}/review`, { body: { approve, note } }),
     users: () => request<AdminUsersResponse>("GET", "/api/admin/users"),
+    status: () => request<AdminStatus>("GET", "/api/admin/status"),
     setUser: (id: string, patch: AdminUserPatch) => request<{ ok: true }>("PATCH", `/api/admin/users/${id}`, { body: patch }),
     media: (mediaId: string) => request<AdminMediaLookup>("GET", `/api/admin/media/${encodeURIComponent(mediaId)}`),
     removeMedia: (mediaId: string, reason: string) => request<void>("DELETE", `/api/admin/media/${encodeURIComponent(mediaId)}`, { body: { reason } }),

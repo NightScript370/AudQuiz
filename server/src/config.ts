@@ -44,6 +44,12 @@ export const config = {
   /** Shown on the Terms, Privacy and Copyright pages: who runs the site, and where to write. Kept out of the repo. */
   legalName: (process.env.LEGAL_NAME ?? "").trim(),
   contactEmail: (process.env.CONTACT_EMAIL ?? "").trim(),
+  /** Redis, where live games are saved so they survive a restart (e.g. redis://127.0.0.1:6379). Empty: memory only. */
+  redisUrl: (process.env.REDIS_URL ?? "").trim(),
+  /** Sentry error reports (server and browser). Empty: off. */
+  sentryDsn: (process.env.SENTRY_DSN ?? "").trim(),
+  /** Which version is running (deploy.sh sets it to the git commit), for error reports and the Status panel. */
+  release: (process.env.AUDQUIZ_RELEASE ?? "").trim() || "dev",
   /** Development only: /api/auth/dev signs in a made-up account without GitHub. Never set this on a real server. */
   devLogin: process.env.DEV_LOGIN === "1",
 };
@@ -59,6 +65,10 @@ if (!config.githubClientId || !config.githubClientSecret) {
 
 if (!config.legalName || !config.contactEmail) {
   console.warn("[audquiz] LEGAL_NAME / CONTACT_EMAIL are not set: the Terms, Privacy and Copyright pages show placeholders.");
+}
+
+if (!config.redisUrl) {
+  console.warn("[audquiz] REDIS_URL is not set: live games are kept in memory only and end if the server restarts.");
 }
 
 if (!process.env.DATABASE_URL) {

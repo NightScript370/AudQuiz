@@ -13,6 +13,9 @@ import HostTeamsWindow from "./pages/HostTeamsWindow";
 import { Terms, Privacy, Copyright, Accessibility } from "./pages/Legal";
 import RightsDialog from "./components/RightsDialog";
 import { ReportsList, ReportPage } from "./pages/Reports";
+import { startMonitoring } from "./monitoring";
+
+void startMonitoring();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

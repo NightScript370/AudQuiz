@@ -3,6 +3,7 @@ import { TeamsDialog } from "../components/Teams";
 import { emit, getSocket } from "../lib";
 import type { HostState } from "../../../shared/types";
 import { useT } from "../i18n";
+import ConnectionNotice from "../components/ConnectionNotice";
 
 /**
  * The separate Teams window, opened from the host screen. It can be dragged to another
@@ -47,6 +48,7 @@ export default function HostTeamsWindow() {
 
   return (
     <>
+      <ConnectionNotice />
       {state.phase === "final" ? (
         <div className="page"><p className="muted">{t.teamsWindow.finished}</p></div>
       ) : (

@@ -676,6 +676,8 @@ export interface SiteConfig {
   publicUrl: string;
   /** For the legal pages; empty when not set on the server. */
   legal: { name: string; email: string };
+  /** Browser error reports (Sentry), when the server has them on. */
+  sentry?: { dsn: string; release: string } | null;
 }
 
 export interface MeResponse {
@@ -1099,4 +1101,30 @@ export interface QuizReports {
   reports: ReportSummary[];
   /** Lowest share of right answers first; `players` = everyone who could answer it, across games. */
   hardest: { text: string; games: number; players: number; correct: number }[];
+}
+
+/** The admin Status panel (GET /api/admin/status). */
+export interface AdminStatus {
+  release: string;
+  uptimeSec: number;
+  node: string;
+  memory: { rssMb: number; heapMb: number; systemFreeMb: number; systemTotalMb: number };
+  /** process: share of one core since the last look; load1: the machine's 1-minute load average. */
+  cpu: { process: number; load1: number; cores: number };
+  database: { ok: boolean; ms: number | null };
+  redis: { on: boolean; ok: boolean; ms: number | null; lastSaveAt: string | null };
+  sentry: boolean;
+  games: {
+    code: string;
+    quizTitle: string;
+    phase: Phase;
+    solo: boolean;
+    players: number;
+    connected: number;
+    hostConnected: boolean;
+    signedIn: boolean;
+    startedAt: string | null;
+  }[];
+  players: number;
+  errors: { at: string; event: string; message: string }[];
 }

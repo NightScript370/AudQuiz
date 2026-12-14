@@ -9,6 +9,7 @@ const q = (s: string) => `« ${s} »`;
 export const fr: Messages = {
   common: {
     language: "Langue",
+    reconnecting: "Reconnexion…",
     close: "Fermer",
     cancel: "Annuler",
     save: "Enregistrer",

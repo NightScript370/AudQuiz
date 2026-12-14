@@ -2,16 +2,17 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { TopBar, megabytes } from "./Home";
 import { api, useMe, type AdminQuizPayload, type AdminUserPatch, type AdminMediaLookup } from "../lib";
-import type { AdminQuizRow, AdminUsersResponse, AdminUserRow, ReviewStatus } from "../../../shared/types";
+import type { AdminQuizRow, AdminUsersResponse, AdminUserRow, AdminStatus, ReviewStatus } from "../../../shared/types";
 import Field from "../components/Field";
 
-type Tab = ReviewStatus | "files" | "accounts";
+type Tab = ReviewStatus | "files" | "accounts" | "status";
 const TABS: { id: Tab; label: string }[] = [
   { id: "pending", label: "Waiting for approval" },
   { id: "approved", label: "Listed" },
   { id: "rejected", label: "Not approved" },
   { id: "files", label: "Files" },
   { id: "accounts", label: "Accounts" },
+  { id: "status", label: "Status" },
 ];
 
 /** Admins only: approve public quizzes, and set each account's limits. */
@@ -39,7 +40,7 @@ export default function Admin() {
           </button>
         ))}
       </nav>
-      {tab === "accounts" ? <Accounts /> : tab === "files" ? <Files /> : <ReviewList key={tab} status={tab} />}
+      {tab === "status" ? <Status /> : tab === "accounts" ? <Accounts /> : tab === "files" ? <Files /> : <ReviewList key={tab} status={tab} />}
     </div>
   );
 }
@@ -297,6 +298,77 @@ function Files() {
 }
 
 // ---------- accounts ----------
+
+/** How long ago, roughly ("3 h 5 min"). */
+function duration(sec: number): string {
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
+const since = (iso: string) => duration(Math.max(0, (Date.now() - Date.parse(iso)) / 1000));
+
+/** The server's health and live games, refreshed every few seconds while open. */
+function Status() {
+  const [s, setS] = useState<AdminStatus | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let on = true;
+    const load = () => api.admin.status().then((d) => { if (on) { setS(d); setError(""); } }, (e) => on && setError(e.message));
+    load();
+    const t = setInterval(load, 5000);
+    return () => { on = false; clearInterval(t); };
+  }, []);
+  if (!s) return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>;
+  const ok = (good: boolean, text: string) => <span className={`status-pill ${good ? "good" : "bad"}`}>{text}</span>;
+  return (
+    <div className="stack">
+      {error && <p className="error" role="alert">Can't reach the server: {error}</p>}
+      <div className="status-grid">
+        <div className="card"><h3>Server</h3><p>Up {duration(s.uptimeSec)}</p><p className="muted">Version {s.release} · Node {s.node}</p></div>
+        <div className="card"><h3>Memory</h3><p>{s.memory.rssMb} MB used ({s.memory.heapMb} MB heap)</p><p className="muted">Machine: {s.memory.systemFreeMb} of {s.memory.systemTotalMb} MB free</p></div>
+        <div className="card"><h3>CPU</h3><p>{Math.round(s.cpu.process * 100)}% of one core</p><p className="muted">Load {s.cpu.load1} on {s.cpu.cores} cores</p></div>
+        <div className="card"><h3>Database</h3><p>{ok(s.database.ok, s.database.ok ? "OK" : "Down")}</p><p className="muted">{s.database.ms !== null && `${s.database.ms} ms`}</p></div>
+        <div className="card">
+          <h3>Redis</h3>
+          <p>{s.redis.on ? ok(s.redis.ok, s.redis.ok ? "OK" : "Down") : <span className="status-pill">Off</span>}</p>
+          <p className="muted">{!s.redis.on ? "Games end if the server restarts" : s.redis.lastSaveAt ? `Last save ${since(s.redis.lastSaveAt)} ago` : "Nothing saved yet"}</p>
+        </div>
+        <div className="card"><h3>Error reports</h3><p>{s.sentry ? ok(true, "Sentry on") : <span className="status-pill">Off</span>}</p></div>
+      </div>
+
+      <h2>Live games ({s.games.length}) · {s.players} players</h2>
+      {s.games.length === 0 ? <p className="muted">No games right now.</p> : (
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr><th scope="col">Code</th><th scope="col">Quiz</th><th scope="col">Stage</th><th scope="col">Players</th><th scope="col">Host</th><th scope="col">Running</th></tr>
+            </thead>
+            <tbody>
+              {s.games.map((g) => (
+                <tr key={g.code}>
+                  <td><code>{g.code}</code></td>
+                  <td><bdi>{g.quizTitle}</bdi>{g.solo && " (solo)"}</td>
+                  <td>{g.phase}</td>
+                  <td>{g.connected} of {g.players} connected</td>
+                  <td>{ok(g.hostConnected, g.hostConnected ? "Connected" : "Away")} {g.signedIn ? "signed in" : "guest"}</td>
+                  <td>{g.startedAt ? since(g.startedAt) : "In the lobby"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2>Recent errors</h2>
+      {s.errors.length === 0 ? <p className="muted">None since the server started.</p> : (
+        <ul className="status-errors">
+          {s.errors.map((e, i) => (
+            <li key={i}><span className="muted">{since(e.at)} ago</span> <code>{e.event}</code> {e.message}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function Accounts() {
   const [data, setData] = useState<AdminUsersResponse | null>(null);

@@ -7,6 +7,7 @@ const pl = (n: number, one: string, other: string) => (n === 1 ? one : `${n} ${o
 export const he: Messages = {
   common: {
     language: "שפה",
+    reconnecting: "מתחבר מחדש…",
     close: "סגירה",
     cancel: "ביטול",
     save: "שמירה",

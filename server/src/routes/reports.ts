@@ -6,6 +6,7 @@ import { prisma } from "../db";
 import { currentUser } from "../auth";
 import { msg } from "../../../shared/messages";
 import type { Room } from "../rooms";
+import { log } from "../log";
 import {
   REPORT_RETENTION_DAYS,
   type GameReport,
@@ -46,7 +47,7 @@ export async function saveReport(room: Room, hostId: string, quizId: string): Pr
 /** Deletes reports older than the retention period. */
 export async function deleteOldReports() {
   const gone = await prisma.gameReport.deleteMany({ where: { playedAt: { lt: new Date(Date.now() - REPORT_RETENTION_DAYS * DAY) } } });
-  if (gone.count) console.log(`[reports] deleted ${gone.count} reports older than ${REPORT_RETENTION_DAYS} days`);
+  if (gone.count) log.info("reports.deleted_old", { count: gone.count, olderThanDays: REPORT_RETENTION_DAYS });
 }
 
 /** Reports this account may see: games it hosted, and games played with its quizzes. */

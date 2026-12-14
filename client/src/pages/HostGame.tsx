@@ -17,6 +17,7 @@ import LiveRegion from "../components/LiveRegion";
 import Marquee from "../components/Marquee";
 import { ruleText, teamLabel, useT } from "../i18n";
 import { type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
+import ConnectionNotice from "../components/ConnectionNotice";
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
@@ -243,6 +244,7 @@ function HostStage({
   return (
     <div className={`stage reveal-${theme.reveal?.kind ?? "outline"} ${idle && !dialogOpen ? "idle" : ""}`} style={themeStyle(theme)}>
       <Backdrop backdrop={theme.backdrop} />
+      <ConnectionNotice />
       {state.phase === "final" && <Celebration config={state.quizTheme.celebration} />}
       <div className="stage-bar">
         <LiveRegion message={spoken} />

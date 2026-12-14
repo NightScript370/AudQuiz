@@ -7,6 +7,7 @@ const plural = (n: number, one: string, other: string) => `${n} ${n === 1 ? one 
 export const en = {
   common: {
     language: "Language",
+    reconnecting: "Reconnecting…",
     close: "Close",
     cancel: "Cancel",
     save: "Save",

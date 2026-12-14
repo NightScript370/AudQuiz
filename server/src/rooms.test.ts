@@ -863,5 +863,65 @@ mr.close();
   rr.close();
 }
 
+// ---------- surviving a restart: snapshot and restore ----------
+{
+  const changed: string[] = [];
+  const removed: string[] = [];
+  const out: { id: string; event: string }[] = [];
+  const store = { changed: (r: { code: string }) => changed.push(r.code), removed: (c: string) => removed.push(c) };
+  const before = new RoomRegistry({ toSocket: (id, event) => out.push({ id, event }) }, store);
+  const live = before.create(quiz);
+  live.hostSocketId = "h";
+  live.meta = { runner: "user:u1", save: { hostId: "u1", quizId: "q" }, printOnly: false, reportId: null };
+  const p1 = live.addPlayer("Pat", "p1");
+  const p2 = live.addPlayer("Sam", "p2");
+  live.next(); // -> Q1
+  assert.ok(changed.includes(live.code), "a change is handed to the store");
+  assert.equal(live.answer(p1, 1), null);
+  const snap = live.snapshot();
+  assert.ok(!snap.includes('"questions"'), "the quiz is saved apart, not in every snapshot");
+  live.close();
+  assert.deepEqual(removed, [live.code], "a closed game is removed from the store");
+
+  const after = new RoomRegistry({ toSocket: (id, event) => out.push({ id, event }) }, store);
+  const back = after.restore(snap, live.quiz)!;
+  assert.ok(back, "the snapshot loads");
+  assert.equal(after.get(live.code), back);
+  assert.equal(back.phase, "question");
+  assert.equal(back.hostToken, live.hostToken, "the host can resume with the same token");
+  assert.equal(back.hostSocketId, null, "nobody is connected until their screen reconnects");
+  assert.ok(back.hostLeftAt, "an absent host gets the usual time to come back");
+  assert.deepEqual(back.meta, live.meta);
+  const pat = back.findPlayerByToken(p1.token)!;
+  assert.equal(pat.name, "Pat");
+  assert.equal(pat.socketId, null);
+  assert.ok(back.answers.has(pat.id), "answers given before the restart count");
+  assert.ok(back.answers instanceof Map && back.played instanceof Set);
+  assert.equal(back.endsAt, live.endsAt, "the question keeps its deadline");
+  // The screens reconnect and the game carries on.
+  pat.socketId = "p1b";
+  back.findPlayerByToken(p2.token)!.socketId = "p2b";
+  back.hostSocketId = "h2";
+  assert.equal(back.answer(back.findPlayerByToken(p2.token)!, 0), null);
+  assert.equal(back.phase, "reveal", "everyone answered after the restart: the reveal follows");
+  assert.ok(pat.score > 0);
+  assert.equal(after.restore('{"v":0,"state":{}}', quiz), null, "a snapshot from incompatible code is refused");
+
+  // A restored question whose deadline passed during the restart ends at once.
+  const reg3 = new RoomRegistry({ toSocket: () => {} });
+  const r3 = reg3.create(quiz);
+  r3.hostSocketId = "h";
+  r3.addPlayer("Lee", "l1");
+  r3.next();
+  r3.endsAt = Date.now() - 2000;
+  const snap3 = r3.snapshot();
+  r3.close();
+  const b3 = new RoomRegistry({ toSocket: () => {} }).restore(snap3, r3.quiz)!;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(b3.phase, "reveal", "time ran out during the restart");
+  b3.close();
+  back.close();
+}
+
 console.log("rooms engine: all assertions passed; events sent:", sent.length);
 process.exit(0);

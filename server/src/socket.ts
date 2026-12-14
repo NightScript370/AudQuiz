@@ -8,7 +8,9 @@ import { saveReport } from "./routes/reports";
 import { msg, type ServerMessage } from "../../shared/messages";
 import { isClean } from "./wordFilter";
 import { canHost, cleanQuiz, quizInputSchema, type MediaKinds } from "./routes/quizzes";
-import { RoomRegistry, type Room } from "./rooms";
+import { RoomRegistry, type Room, type RoomStore } from "./rooms";
+import { log } from "./log";
+import type { SavedGame } from "./store";
 import { MAX_NAME_LENGTH, mediaKindOf, type Ack, type QuizFull } from "../../shared/types";
 
 /** Ids of media kept on the host's device (device-only quizzes): "local-" and a random id. */
@@ -25,20 +27,21 @@ function cleanName(name: unknown): { name: string } | { error: ServerMessage } {
   return { name: clean };
 }
 
-/** The saved report of a finished game (its id), or null when it isn't saved (see openRoom). */
-const roomReports = new WeakMap<Room, Promise<string | null>>();
-/** Device-only quizzes hosted while signed in: the report can be printed at the end, never saved. */
-const printOnly = new WeakSet<Room>();
+/** A report being saved right now (its id when done); once saved, the id is in room.meta.reportId. */
+const savingReports = new WeakMap<Room, Promise<string | null>>();
 
-/** Who runs each live game, for the limit on games at once: "user:<id>" or "ip:<address>". */
-const roomRunners = new WeakMap<Room, string>();
 let registry: RoomRegistry | null = null;
+
+/** The live games (for the Status panel and the restart). */
+export function liveRooms(): Room[] {
+  return [...(registry?.all() ?? [])];
+}
 
 /** Live games of each account (for the admin page). */
 export function liveGamesByUser(): Map<string, number> {
   const out = new Map<string, number>();
   for (const room of registry?.all() ?? []) {
-    const who = roomRunners.get(room);
+    const who = room.meta.runner;
     if (who?.startsWith("user:")) out.set(who.slice(5), (out.get(who.slice(5)) ?? 0) + 1);
   }
   return out;
@@ -51,14 +54,32 @@ function on(socket: Socket, event: string, fn: (payload: any, reply: Reply) => P
     try {
       await fn(payload ?? {}, reply);
     } catch (e) {
-      console.error(`[socket] ${event} failed`, e);
+      log.error("socket.handler_failed", e, { handler: event });
       reply({ ok: false, ...msg("serverError") });
     }
   });
 }
 
-export function attachSocketHandlers(io: Server) {
-  const rooms = new RoomRegistry({ toSocket: (id, event, payload) => io.to(id).emit(event, payload) });
+/** Saves the report of a game when it finishes (games of signed-in hosts with a saved quiz). */
+function saveReportOnFinish(room: Room) {
+  room.onFinish = (r) => {
+    const save = r.meta.save;
+    // Finished games only, with at least one question played; solo play isn't saved.
+    if (!save || r.solo || r.played.size === 0 || r.meta.reportId) return;
+    savingReports.set(r, saveReport(r, save.hostId, save.quizId).then((id) => {
+      r.meta.reportId = id;
+      r.onChange?.(r);
+      log.info("game.report_saved", { code: r.code });
+      return id;
+    }).catch((e) => {
+      log.error("reports.save_failed", e, { code: r.code });
+      return null;
+    }));
+  };
+}
+
+export function attachSocketHandlers(io: Server, store: RoomStore | null = null) {
+  const rooms = new RoomRegistry({ toSocket: (id, event, payload) => io.to(id).emit(event, payload) }, store);
   registry = rooms;
 
   // Many new connections from one address in a short time: a script, not a crowd.
@@ -73,7 +94,7 @@ export function attachSocketHandlers(io: Server) {
     const max = user ? liveGameLimitOf(user) : config.anonLiveGamesPerIp;
     if (max === null) return { runner };
     let running = 0;
-    for (const room of rooms.all()) if (roomRunners.get(room) === runner) running++;
+    for (const room of rooms.all()) if (room.meta.runner === runner) running++;
     if (running < max) return { runner };
     return { runner, error: msg("liveGameLimit", { signedIn: !!user, running }) };
   }
@@ -128,24 +149,15 @@ export function attachSocketHandlers(io: Server) {
       if (live.error) return reply({ ok: false, ...live.error });
       const now = new Date().toISOString();
       // Not saved (it stays off the server), but a signed-in host may print its report at the end.
-      const room = openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, live.runner, reply, null);
-      if (user) printOnly.add(room);
+      openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, live.runner, reply, null, !!user);
     });
 
     /** `save`: the signed-in host and the quiz, to save the report when the game finishes. */
-    function openRoom(quiz: QuizFull, runner: string, reply: Reply, save: { hostId: string; quizId: string } | null) {
+    function openRoom(quiz: QuizFull, runner: string, reply: Reply, save: { hostId: string; quizId: string } | null, printOnly = false) {
       const room = rooms.create(quiz);
-      roomRunners.set(room, runner);
-      if (save) {
-        room.onFinish = (r) => {
-          // Finished games only, with at least one question played; solo play isn't saved.
-          if (r.solo || r.played.size === 0) return roomReports.set(r, Promise.resolve(null));
-          roomReports.set(r, saveReport(r, save.hostId, save.quizId).catch((e) => {
-            console.error("[reports] could not save", e);
-            return null;
-          }));
-        };
-      }
+      room.meta = { runner, save, printOnly, reportId: null };
+      saveReportOnFinish(room);
+      log.info("game.created", { code: room.code, signedIn: runner.startsWith("user:"), local: quiz.id === "local", questions: quiz.questions.length });
       room.hostSocketId = socket.id;
       reply({ ok: true, data: { code: room.code, hostToken: room.hostToken } });
       room.broadcast();
@@ -158,9 +170,9 @@ export function attachSocketHandlers(io: Server) {
       const room = hostRoomOf(socket);
       if (!room) return reply({ ok: false, ...msg("notHosting") });
       if (room.phase !== "final") return reply({ ok: false, ...msg("notFinished") });
-      const id = await (roomReports.get(room) ?? Promise.resolve(null));
+      const id = room.meta.reportId ?? (await (savingReports.get(room) ?? Promise.resolve(null)));
       if (id) return reply({ ok: true, data: { id } });
-      if (printOnly.has(room) && !room.solo) {
+      if (room.meta.printOnly && !room.solo) {
         return reply({ ok: true, data: { print: { quizTitle: room.quiz.title, mode: room.quiz.mode, playedAt: new Date(room.startedAt ?? Date.now()).toISOString(), data: room.report() } } });
       }
       reply({ ok: true, data: {} });
@@ -393,4 +405,30 @@ export function attachSocketHandlers(io: Server) {
       }
     });
   });
+}
+
+/**
+ * Brings back games saved before a restart. Their screens reconnect by themselves (host:resume and
+ * player:resume); a game whose host doesn't come back closes after the usual wait.
+ */
+export function restoreGames(games: SavedGame[], discard: (code: string) => void): number {
+  if (!registry) throw new Error("attachSocketHandlers first");
+  let restored = 0;
+  for (const g of games) {
+    try {
+      const room = registry.restore(g.state, g.quiz);
+      if (!room) {
+        discard(g.code);
+        continue;
+      }
+      saveReportOnFinish(room);
+      // Finished just before the restart, its report not saved yet: save it now.
+      if (room.phase === "final" && !room.meta.reportId) room.onFinish?.(room);
+      restored++;
+    } catch (e) {
+      log.error("game.restore_failed", e, { code: g.code });
+      discard(g.code);
+    }
+  }
+  return restored;
 }

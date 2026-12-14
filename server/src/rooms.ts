@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { shuffleForGame } from "./shuffle";
 import { mediaUrl } from "./db";
 import { msg, type ServerMessage } from "../../shared/messages";
+import { log } from "./log";
 import {
   mergeTheme,
   answerTextColor,
@@ -86,6 +87,23 @@ export interface Emitter {
   toSocket(socketId: string, event: string, payload: unknown): void;
 }
 
+/** Who runs a game and what happens to its report: kept with the game so a restart doesn't lose it. */
+export interface RoomMeta {
+  /** For the limit on games at once: "user:<id>" or "ip:<address>". */
+  runner: string;
+  /** Signed-in host of a saved quiz: the report is saved when the game finishes. */
+  save: { hostId: string; quizId: string } | null;
+  /** A device-only quiz hosted while signed in: its report can be printed, never saved. */
+  printOnly: boolean;
+  /** The saved report's id, once it is saved. */
+  reportId: string | null;
+}
+
+/** Bumped when a saved game from older code can no longer be loaded. */
+export const SNAPSHOT_VERSION = 1;
+/** Fields that belong to this server process, not to the game: never saved. */
+const UNSAVED = new Set(["quiz", "emitter", "onClose", "timer", "onFinish", "onChange", "hostSocketId", "controllerSockets"]);
+
 export class Room {
   readonly code: string;
   readonly hostToken = crypto.randomBytes(18).toString("base64url");
@@ -127,6 +145,9 @@ export class Room {
   private eliminationLog: ReportElimination[] = [];
   /** Called once when the game reaches the final results (see broadcast). */
   onFinish: ((room: Room) => void) | null = null;
+  /** Called whenever the game changes (every broadcast), so it can be saved. */
+  onChange: ((room: Room) => void) | null = null;
+  meta: RoomMeta = { runner: "", save: null, printOnly: false, reportId: null };
   private finished = false;
   /** Player standings from before the current question was scored, so a fix can score it again. */
   private beforeScoring: { players: Map<string, { score: number; correctTimeMs: number; streak: number }>; streakIds: Set<string> } | null = null;
@@ -624,7 +645,10 @@ export class Room {
     this.phase = "question";
     this.questionIndex = index;
     this.asked += 1;
-    this.startedAt ??= Date.now();
+    if (this.startedAt === null) {
+      this.startedAt = Date.now();
+      log.info("game.started", { code: this.code, players: this.players.size, solo: !!this.solo, mode: this.quiz.mode });
+    }
     // A replayed question moves to its new place in the order of play (its stats are redone when scored).
     this.playOrder = this.playOrder.filter((i) => i !== index);
     this.playOrder.push(index);
@@ -805,8 +829,45 @@ export class Room {
   }
 
   close() {
+    log.info("game.closed", { code: this.code, phase: this.phase });
     this.clearTimer();
     this.onClose(this);
+  }
+
+  // ---------- saving and restoring (to survive a server restart) ----------
+
+  /** The game's state as JSON, without the quiz (saved once, separately) or this process's sockets and timers. */
+  snapshot(): string {
+    const room = this;
+    return JSON.stringify({ v: SNAPSHOT_VERSION, state: this }, function (this: unknown, key, value) {
+      if (this === room && UNSAVED.has(key)) return undefined;
+      if (value instanceof Map) return { __map: [...value] };
+      if (value instanceof Set) return { __set: [...value] };
+      return value;
+    });
+  }
+
+  /**
+   * A game rebuilt from a snapshot after a restart: nobody is connected until their screens
+   * reconnect, and a running question keeps its original deadline. Null if the snapshot is
+   * from incompatible code.
+   */
+  static restore(json: string, quiz: QuizFull, emitter: Emitter, onClose: (r: Room) => void): Room | null {
+    const data = JSON.parse(json, (_key, value) => {
+      if (value && typeof value === "object" && "__map" in value) return new Map(value.__map);
+      if (value && typeof value === "object" && "__set" in value) return new Set(value.__set);
+      return value;
+    });
+    if (data?.v !== SNAPSHOT_VERSION || typeof data.state?.code !== "string") return null;
+    const room = new Room(data.state.code, quiz, emitter, onClose);
+    Object.assign(room, data.state);
+    room.hostSocketId = null;
+    room.hostLeftAt = Date.now(); // the host has the usual time to come back
+    for (const p of room.players.values()) p.socketId = null;
+    if (room.phase === "question" && !room.awaitingMedia && room.endsAt !== null) {
+      room.timer = setTimeout(() => room.endQuestion(), Math.max(0, room.endsAt + ANSWER_GRACE_MS - Date.now()));
+    }
+    return room;
   }
 
   // ---------- state ----------
@@ -1062,10 +1123,11 @@ export class Room {
   broadcast() {
     if (this.phase === "final" && !this.finished) {
       this.finished = true;
+      log.info("game.finished", { code: this.code, players: this.players.size, solo: !!this.solo, played: this.played.size, minutes: this.startedAt ? Math.round((Date.now() - this.startedAt) / 60000) : 0 });
       try {
         this.onFinish?.(this);
       } catch (e) {
-        console.error("[rooms] onFinish failed", e);
+        log.error("rooms.onFinish_failed", e, { code: this.code });
       }
     }
     if (this.hostSocketId || this.controllerSockets.size) {
@@ -1079,6 +1141,7 @@ export class Room {
     for (const p of this.players.values()) {
       if (p.socketId) this.emitter.toSocket(p.socketId, "player:state", this.playerState(p, board, royale, teams));
     }
+    this.onChange?.(this);
   }
 }
 
@@ -1117,10 +1180,16 @@ export function standingOf(playerId: string, board: LeaderboardEntry[]): PlayerS
   };
 }
 
+/** Where live games are saved as they change (Redis), so a restart can bring them back. */
+export interface RoomStore {
+  changed(room: Room): void;
+  removed(code: string): void;
+}
+
 export class RoomRegistry {
   private rooms = new Map<string, Room>();
 
-  constructor(private emitter: Emitter) {
+  constructor(private emitter: Emitter, private store: RoomStore | null = null) {
     // Close rooms whose host left long ago.
     setInterval(() => {
       const now = Date.now();
@@ -1130,17 +1199,33 @@ export class RoomRegistry {
     }, 10 * 1000).unref();
   }
 
+  private onClose = (r: Room) => {
+    for (const p of r.players.values()) if (p.socketId) this.emitter.toSocket(p.socketId, "room:closed", {});
+    for (const id of r.controllerSockets) this.emitter.toSocket(id, "room:closed", {});
+    this.rooms.delete(r.code);
+    this.store?.removed(r.code);
+  };
+
+  private adopt(room: Room) {
+    room.onChange = (r) => this.store?.changed(r);
+    this.rooms.set(room.code, room);
+  }
+
   create(quiz: QuizFull): Room {
     let code: string;
     do {
       code = Array.from(crypto.randomBytes(ROOM_CODE_LENGTH), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
     } while (this.rooms.has(code));
-    const room = new Room(code, shuffleForGame(quiz), this.emitter, (r) => {
-      for (const p of r.players.values()) if (p.socketId) this.emitter.toSocket(p.socketId, "room:closed", {});
-      for (const id of r.controllerSockets) this.emitter.toSocket(id, "room:closed", {});
-      this.rooms.delete(r.code);
-    });
-    this.rooms.set(code, room);
+    const room = new Room(code, shuffleForGame(quiz), this.emitter, this.onClose);
+    this.adopt(room);
+    return room;
+  }
+
+  /** Brings back a saved game after a restart (null if it can't be loaded). */
+  restore(snapshot: string, quiz: QuizFull): Room | null {
+    const room = Room.restore(snapshot, quiz, this.emitter, this.onClose);
+    if (!room || this.rooms.has(room.code)) return null;
+    this.adopt(room);
     return room;
   }
 

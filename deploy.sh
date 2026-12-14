@@ -135,6 +135,13 @@ check_requirements() {
     sudo systemctl enable --now postgresql
   fi
 
+  require_pkg redis-server redis-server "Redis (keeps live games through restarts)"
+  if ! systemctl is-active --quiet redis-server; then
+    warn "Redis is installed but not running."
+    ask "Start it now?" Y || die "Redis must be running."
+    sudo systemctl enable --now redis-server
+  fi
+
   require_pkg nginx nginx "nginx"
   require_pkg certbot "certbot python3-certbot-nginx" "certbot (HTTPS certificates)"
   if ! dpkg -s python3-certbot-nginx >/dev/null 2>&1; then
@@ -211,14 +218,18 @@ setup_service() {
   cat > "$tmp" <<EOF
 [Unit]
 Description=AudQuiz live quiz server
-After=network.target postgresql.service
+After=network.target postgresql.service redis-server.service
 Requires=postgresql.service
+Wants=redis-server.service
 
 [Service]
 Type=simple
 User=$(id -un)
 WorkingDirectory=$PWD
 Environment=NODE_ENV=production
+Environment=AUDQUIZ_RELEASE=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+# On stop it saves every live game to Redis before exiting.
+TimeoutStopSec=15
 ExecStart=$node_bin server/dist/index.js
 Restart=always
 RestartSec=3
@@ -345,6 +356,33 @@ github_config() {
   info "✓ Added GitHub sign-in to .env"
 }
 
+# Redis: live games are saved there so a deploy or crash doesn't end them.
+redis_config() {
+  [[ -n $(env_get REDIS_URL) ]] && { info "✓ Live games are saved to Redis"; return; }
+  {
+    echo ""
+    echo "# Live games are saved here so they survive restarts (added by deploy.sh on $(date -u +%Y-%m-%d))"
+    echo "REDIS_URL=redis://127.0.0.1:6379"
+  } >> .env
+  info "✓ Added REDIS_URL to .env"
+}
+
+# Sentry error reports: asks for a DSN once. Leaving it empty keeps them off (and isn't asked again).
+sentry_config() {
+  grep -qE '^SENTRY_DSN=' .env && { [[ -n $(env_get SENTRY_DSN) ]] && info "✓ Error reports go to Sentry" || info "✓ Error reports are off (set SENTRY_DSN in .env to turn them on)"; return; }
+  bold "Error reports (optional)"
+  info "AudQuiz can send error reports to Sentry (https://sentry.io), from the server and from browsers."
+  info "Create a project there (platform: Node.js) and copy its DSN. Leave it empty to keep reports off."
+  local dsn
+  read -r -p "  Sentry DSN: " dsn
+  {
+    echo ""
+    echo "# Sentry error reports; empty = off (added by deploy.sh on $(date -u +%Y-%m-%d))"
+    echo "SENTRY_DSN=$dsn"
+  } >> .env
+  [[ -n $dsn ]] && info "✓ Added Sentry to .env" || info "✓ Error reports stay off"
+}
+
 legal_config() {
   [[ -n $(env_get LEGAL_NAME) && -n $(env_get CONTACT_EMAIL) ]] && { info "✓ Legal pages are set up"; return; }
   bold "Legal pages"
@@ -390,6 +428,8 @@ main() {
   fi
   github_config
   legal_config
+  redis_config
+  sentry_config
 
   build_app
   setup_service
@@ -397,7 +437,8 @@ main() {
 
   bold "Done"
   info "AudQuiz: $(env_get PUBLIC_URL)"
-  info "Logs:    sudo journalctl -u $APP -f"
+  info "Logs:    sudo journalctl -u $APP -f    (errors only: sudo journalctl -u $APP -p err)"
+  info "Health:  $(env_get PUBLIC_URL)/api/health  (point an uptime monitor here)"
   info "Update:  ./deploy.sh"
 }
 

@@ -1,7 +1,7 @@
 # Deploying AudQuiz to a VPS
 
 `deploy.sh` sets up and updates AudQuiz on an Ubuntu server with nginx in front. It checks for Node (through nvm),
-PostgreSQL, nginx and certbot, and offers to install anything that is missing. It was written for Ubuntu 26.04.
+PostgreSQL, Redis, nginx and certbot, and offers to install anything that is missing. It was written for Ubuntu 26.04.
 
 ## Before the first run
 
@@ -18,7 +18,7 @@ cd ~/AudQuiz
 
 The script:
 
-1. Checks for curl, nvm/Node (20 or newer), PostgreSQL, nginx and certbot, and **asks before installing** anything missing.
+1. Checks for curl, nvm/Node (20 or newer), PostgreSQL, Redis, nginx and certbot, and **asks before installing** anything missing.
 2. **Asks for the domain.** Picks port 3000 for AudQuiz (asks for another if it's taken).
 3. Creates the `audquiz` database and database user with a **random password**, and writes `.env` (readable only by you).
 4. Installs, builds and applies the database changes.
@@ -37,13 +37,17 @@ cd ~/AudQuiz && ./deploy.sh
 ```
 
 It pulls, installs, applies new database changes, rebuilds and restarts. Your `.env`, nginx site and HTTPS
-certificate are kept. Players in a running game are disconnected by the restart, so update between games.
+certificate are kept. Live games carry on: before stopping, the server saves every game to Redis, and when it
+starts again it loads them back. Everyone's screen shows "Reconnecting…" for a few seconds and then continues
+where it was; a running question keeps its deadline.
 
 ## Everyday commands
 
 | What | Command |
 | --- | --- |
 | Live log | `sudo journalctl -u audquiz -f` |
+| Errors only | `sudo journalctl -u audquiz -p err --since today` |
+| One kind of event | `sudo journalctl -u audquiz -o cat \| grep '"event":"game.started"'` |
 | Restart | `sudo systemctl restart audquiz` |
 | Status | `systemctl status audquiz` |
 
@@ -90,6 +94,24 @@ menu (or `/admin`) to approve public quizzes and change limits. Never set `DEV_L
 Public quizzes now wait for your approval before they're listed; those that were public before this stay listed.
 The free limits (`FREE_QUIZ_LIMIT`, `FREE_STORAGE_MB`, `FREE_LIVE_GAMES`, `ANON_LIVE_GAMES_PER_IP`) have
 defaults and can be set in `.env` (restart AudQuiz afterwards).
+
+## Monitoring
+
+**Logs.** In production the server writes one JSON line per event to the systemd log: games created, started,
+finished and closed, slow requests (`http.slow`, 1.5 s or more), Redis outages and every error, with its stack.
+
+**Status panel.** Admins see the server's health on `/admin` → Status: uptime, memory and CPU, the database and
+Redis, live games and their players, and the latest errors.
+
+**Uptime alerts.** `/api/health` answers 200 when the database and Redis respond, and 503 when either doesn't (or
+nothing at all when AudQuiz is down). Point a free outside monitor at it, e.g. UptimeRobot
+(https://uptimerobot.com): New monitor → HTTP(s) → `https://<your domain>/api/health`, every 5 minutes, alert
+by email. Turn on keyword checking for `"ok":true` if you want a 503 to count as down even through a proxy.
+
+**Error reports.** `./deploy.sh` asks once for a Sentry DSN (`SENTRY_DSN` in `.env`; empty keeps them off).
+Create a free account at https://sentry.io and a **Node.js** project; the same DSN is used for browser errors.
+In the project's settings → Security & Privacy, turn on **Prevent Storing of IP Addresses**, as the Privacy page
+promises. Restart AudQuiz after changing the DSN.
 
 ## Legal pages
 

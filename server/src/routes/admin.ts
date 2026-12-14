@@ -7,6 +7,8 @@ import { currentUser } from "../auth";
 import { contentHash, quizFlags, reviewOf, asStatus } from "../review";
 import { liveGamesByUser } from "../socket";
 import { deleteMedia } from "./quizzes";
+import { adminStatus } from "../status";
+import { log } from "../log";
 import type { AdminQuizRow, AdminUserRow, AdminUsersResponse } from "../../../shared/types";
 
 export const adminRouter = Router();
@@ -20,6 +22,14 @@ adminRouter.use(
     const user = await currentUser(req);
     if (!user?.isAdmin) return res.status(403).json({ error: "Only admins can open this page." });
     next();
+  }),
+);
+
+/** The Status panel: live games and the server's health. */
+adminRouter.get(
+  "/status",
+  wrap(async (_req, res) => {
+    res.json(await adminStatus());
   }),
 );
 
@@ -179,7 +189,7 @@ adminRouter.delete(
     if (!m) return res.status(404).json({ error: "No file with that address" });
     await deleteMedia(m.quiz, m);
     await prisma.mediaRemoval.create({ data: { quizId: m.quizId, originalName: m.originalName, reason: parsed.data.reason } });
-    console.log(`[admin] removed file ${m.originalName} (${m.id}) from quiz ${m.quizId}: ${parsed.data.reason}`);
+    log.info("admin.file_removed", { mediaId: m.id, quizId: m.quizId, reason: parsed.data.reason });
     res.status(204).end();
   }),
 );

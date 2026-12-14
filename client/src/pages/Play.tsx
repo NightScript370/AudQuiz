@@ -6,6 +6,7 @@ import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH, type PlayerState } from "../../../sh
 import { LanguageMenu, ruleText, teamLabel, useT } from "../i18n";
 import { DisplayButton, displayClass, usePlayerDisplay } from "../components/PlayerDisplay";
 import LiveRegion from "../components/LiveRegion";
+import ConnectionNotice from "../components/ConnectionNotice";
 
 const SESSION = "audquiz.player";
 
@@ -108,7 +109,7 @@ export default function Play() {
     setStep("code");
   }
 
-  if (step === "game" && state) return <PlayerGame state={state} onLeave={leave} />;
+  if (step === "game" && state) return <><ConnectionNotice /><PlayerGame state={state} onLeave={leave} /></>;
 
   return (
     <main className={`phone ${displayClass(display)}`}>

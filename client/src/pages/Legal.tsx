@@ -141,8 +141,10 @@ export function Privacy() {
 
       <h2>Players</h2>
       <p>
-        Players don't need an account. To join a game you type a name. Your name, answers and score are kept only in
-        the server's memory while the game runs, and are gone when the game closes; they are not saved to a database.
+        Players don't need an account. To join a game you type a name. Your name, answers and score are kept only
+        while the game runs: in the server's memory, with a temporary copy on the same server so the game can carry on
+        if the server restarts. Both are deleted when the game closes (the copy at the latest a day after the game's
+        last change); they are never saved to the database.
         Your phone keeps a small token for that game in its browser so you can reconnect if the page reloads. We
         suggest using a first name or nickname rather than your full name.
       </p>
@@ -173,8 +175,8 @@ export function Privacy() {
       <h2>Quizzes kept on your device</h2>
       <p>
         If you make a quiz without signing in, it is stored only in your browser, with its files. When you host it, its
-        questions are sent to the server for that game only and kept in memory until the game closes. Its files stay
-        on your device.
+        questions are sent to the server for that game only and kept, like the game itself, until the game closes. Its
+        files stay on your device.
       </p>
 
       <h2>Cookies and browser storage</h2>
@@ -193,11 +195,18 @@ export function Privacy() {
         requests in a minute), and our web server's logs record it with the pages requested; those logs are deleted
         after a few weeks. We use them only to keep AudQuiz running and secure.
       </p>
+      <p>
+        When something breaks, an error report may be sent to Sentry, our error-tracking service: what went wrong,
+        the page's address (without any secret link keys), and your browser and system type. It doesn't include your
+        name, answers, quizzes, cookies or IP address. Sentry keeps them for a limited time, and we use them only to fix
+        bugs.
+      </p>
 
       <h2>Who else is involved</h2>
       <ul>
         <li><strong>GitHub</strong>, for signing in. Its own privacy statement applies to your GitHub account.</li>
         <li>Our <strong>hosting provider</strong>, whose servers store AudQuiz's data.</li>
+        <li><strong>Sentry</strong> (Functional Software, Inc.), which receives the error reports described above.</li>
       </ul>
       <p>
         We don't sell your information or share it for advertising. We may disclose information if the law requires it,

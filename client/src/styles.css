@@ -976,3 +976,28 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 @media (prefers-reduced-motion: reduce) {
   .modal-backdrop, .modal-backdrop > .modal, .aq-pop, :is(.error[role="alert"], .inspector-warn, .contrast-warn, .undo-row, .rename-notice) { animation: none; }
 }
+
+/* ---------- admin Status panel ---------- */
+.status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.status-grid .card { padding: 14px 16px; }
+.status-grid h3 { margin: 0 0 6px; font-size: 0.95rem; color: var(--muted); }
+.status-grid p { margin: 2px 0; }
+.status-pill { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 0.85rem; font-weight: 700; background: #334155; color: #e2e8f0; }
+.status-pill.good { background: #14532d; color: #bbf7d0; }
+.status-pill.bad { background: #7f1d1d; color: #fecaca; }
+.status-errors { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; }
+.status-errors code { color: #fca5a5; }
+
+/* ---------- "Reconnecting…" notice while the server is away ---------- */
+.connection-notice-slot { position: fixed; top: 12px; inset-inline: 0; display: flex; justify-content: center; pointer-events: none; z-index: 200; }
+.connection-notice {
+  display: flex; align-items: center; gap: 10px; padding: 8px 18px; border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92); color: #f1f5f9; border: 1px solid #f59e0b; font-weight: 600;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); animation: aq-modal-in 0.25s ease-out;
+}
+.connection-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #f59e0b; border-top-color: transparent; animation: aq-spin 0.8s linear infinite; }
+@keyframes aq-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .connection-notice { animation: none; }
+  .connection-spinner { animation: none; border-top-color: #f59e0b; }
+}

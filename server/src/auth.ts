@@ -6,6 +6,7 @@ import { prisma } from "./db";
 import { config } from "./config";
 import type { AccountInfo, MeResponse } from "../../shared/types";
 import { msg } from "../../shared/messages";
+import { log } from "./log";
 
 const SESSION_COOKIE = "aq_session";
 const STATE_COOKIE = "aq_oauth";
@@ -141,7 +142,7 @@ async function signIn(profile: { githubId: string; login: string; name: string; 
   if (isAdmin) {
     // Both links start off, as for any quiz that joins an account.
     const moved = await prisma.quiz.updateMany({ where: { ownerId: null }, data: { ownerId: user.id, editLinkOn: false, hostLinkOn: false } });
-    if (moved.count) console.log(`[auth] moved ${moved.count} unclaimed quizzes to ${user.login}`);
+    if (moved.count) log.info("auth.claimed_quizzes", { count: moved.count, userId: user.id });
   }
   return user;
 }
