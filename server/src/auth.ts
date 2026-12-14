@@ -89,6 +89,22 @@ export function capMessage(user: User) {
   return `Your account can keep up to ${quizLimitOf(user)} quizzes. Delete one first, or keep this one on this device only.`;
 }
 
+/** Most bytes of uploaded media this account may keep; null = no cap. */
+export function storageLimitOf(user: User): number | null {
+  return user.unlimited ? null : (user.storageLimitMb ?? config.freeStorageMb) * 1024 * 1024;
+}
+
+/** Bytes of media uploaded to this account's quizzes. */
+export async function storageUsedBy(userId: string): Promise<number> {
+  const sum = await prisma.mediaFile.aggregate({ where: { quiz: { ownerId: userId } }, _sum: { size: true } });
+  return sum._sum.size ?? 0;
+}
+
+/** Games this account may run at once; null = no cap. */
+export function liveGameLimitOf(user: User): number | null {
+  return user.unlimited ? null : user.liveGameLimit ?? config.freeLiveGames;
+}
+
 async function accountInfo(user: User): Promise<AccountInfo> {
   return {
     login: user.login,
@@ -96,6 +112,9 @@ async function accountInfo(user: User): Promise<AccountInfo> {
     avatarUrl: user.avatarUrl,
     quizCount: await prisma.quiz.count({ where: { ownerId: user.id } }),
     quizLimit: quizLimitOf(user),
+    storageUsed: await storageUsedBy(user.id),
+    storageLimit: storageLimitOf(user),
+    isAdmin: user.isAdmin,
   };
 }
 
@@ -111,14 +130,14 @@ const originOf = (req: Request) => `${req.protocol}://${req.get("host")}`;
 
 /**
  * Creates or updates the account after GitHub (or the development sign-in) confirmed who this is.
- * The site owner's account (ADMIN_EMAIL) has no cap and takes over every quiz nobody claimed.
+ * The site owner's account (ADMIN_EMAIL) is an admin, has no caps, and takes over every quiz nobody claimed.
  */
 async function signIn(profile: { githubId: string; login: string; name: string; avatarUrl: string }, verifiedEmails: string[]) {
   const isAdmin = !!config.adminEmail && verifiedEmails.some((e) => e.toLowerCase() === config.adminEmail);
   const user = await prisma.user.upsert({
     where: { githubId: profile.githubId },
-    create: { ...profile, unlimited: isAdmin },
-    update: { login: profile.login, name: profile.name, avatarUrl: profile.avatarUrl, lastLoginAt: new Date(), ...(isAdmin ? { unlimited: true } : {}) },
+    create: { ...profile, unlimited: isAdmin, isAdmin },
+    update: { login: profile.login, name: profile.name, avatarUrl: profile.avatarUrl, lastLoginAt: new Date(), ...(isAdmin ? { unlimited: true, isAdmin: true } : {}) },
   });
   if (isAdmin) {
     // Both links start off, as for any quiz that joins an account.

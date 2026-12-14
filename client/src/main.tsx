@@ -7,6 +7,7 @@ import Create from "./pages/Create";
 import Editor from "./pages/Editor";
 import HostSelect from "./pages/HostSelect";
 import HostGame from "./pages/HostGame";
+import Admin from "./pages/Admin";
 import Play from "./pages/Play";
 import HostTeamsWindow from "./pages/HostTeamsWindow";
 
@@ -21,6 +22,7 @@ createRoot(document.getElementById("root")!).render(
         <Route path="/host/:id" element={<HostGame />} />
         <Route path="/host-teams" element={<HostTeamsWindow />} />
         <Route path="/play" element={<Play />} />
+        <Route path="/admin" element={<Admin />} />
         <Route path="*" element={<Home />} />
       </Routes>
     </BrowserRouter>

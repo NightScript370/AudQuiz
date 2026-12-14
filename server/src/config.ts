@@ -35,6 +35,12 @@ export const config = {
   adminEmail: (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase(),
   /** How many quizzes a free account can keep on the server. */
   freeQuizLimit: numberOr(process.env.FREE_QUIZ_LIMIT, 10),
+  /** Uploaded media (MB) a free account can keep across its quizzes. */
+  freeStorageMb: numberOr(process.env.FREE_STORAGE_MB, 100),
+  /** Games a free account can run at the same time. */
+  freeLiveGames: numberOr(process.env.FREE_LIVE_GAMES, 3),
+  /** Games people who aren't signed in can run at the same time, per IP address. */
+  anonLiveGamesPerIp: numberOr(process.env.ANON_LIVE_GAMES_PER_IP, 10),
   /** Development only: /api/auth/dev signs in a made-up account without GitHub. Never set this on a real server. */
   devLogin: process.env.DEV_LOGIN === "1",
 };

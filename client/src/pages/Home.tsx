@@ -47,8 +47,11 @@ function AccountChip() {
         <div className="account-menu">
           <div className="muted">
             {user.quizLimit === null ? `${user.quizCount} quizzes` : `${user.quizCount} of ${user.quizLimit} quizzes`}
+            <br />
+            {user.storageLimit === null ? `${megabytes(user.storageUsed)} of files` : `${megabytes(user.storageUsed)} of ${megabytes(user.storageLimit)} of files`}
           </div>
           <Link to="/create" onClick={() => setOpen(false)}>My quizzes</Link>
+          {user.isAdmin && <Link to="/admin" onClick={() => setOpen(false)}>Admin</Link>}
           <button
             onClick={async () => {
               setOpen(false);
@@ -62,6 +65,12 @@ function AccountChip() {
       )}
     </div>
   );
+}
+
+/** Bytes as "12.3 MB". */
+export function megabytes(bytes: number) {
+  const mb = bytes / 1024 / 1024;
+  return `${mb < 10 && mb > 0 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
 
 export default function Home() {

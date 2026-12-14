@@ -1,6 +1,10 @@
 import type { Server, Socket } from "socket.io";
+import type { User } from "@prisma/client";
 import { prisma, quizInclude, toQuizFull, keyMatches } from "./db";
-import { userFromCookie } from "./auth";
+import { userFromCookie, liveGameLimitOf } from "./auth";
+import { config } from "./config";
+import { connectionLimiter, joinLimiter, socketIp } from "./limits";
+import { isClean } from "./wordFilter";
 import { canHost, cleanQuiz, quizInputSchema, type MediaKinds } from "./routes/quizzes";
 import { RoomRegistry, type Room } from "./rooms";
 import { MAX_NAME_LENGTH, mediaKindOf, type Ack, type QuizFull } from "../../shared/types";
@@ -10,12 +14,27 @@ const LOCAL_MEDIA_ID = /^local-[A-Za-z0-9_-]{1,58}$/;
 
 type Reply = (ack: Ack<any>) => void;
 
-/** Collapses spaces and checks length; returns the clean name or an error. */
+/** Collapses spaces and checks length and words; returns the clean name or an error. */
 function cleanName(name: unknown): { name: string } | { error: string } {
   const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
   if (!clean) return { error: "Please enter a name" };
   if (clean.length > MAX_NAME_LENGTH) return { error: `Name must be at most ${MAX_NAME_LENGTH} characters` };
+  if (!isClean(clean)) return { error: "Please choose a different name" };
   return { name: clean };
+}
+
+/** Who runs each live game, for the limit on games at once: "user:<id>" or "ip:<address>". */
+const roomRunners = new WeakMap<Room, string>();
+let registry: RoomRegistry | null = null;
+
+/** Live games of each account (for the admin page). */
+export function liveGamesByUser(): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const room of registry?.all() ?? []) {
+    const who = roomRunners.get(room);
+    if (who?.startsWith("user:")) out.set(who.slice(5), (out.get(who.slice(5)) ?? 0) + 1);
+  }
+  return out;
 }
 
 /** Wraps a handler so a missing callback or a thrown error never crashes the server. */
@@ -33,6 +52,25 @@ function on(socket: Socket, event: string, fn: (payload: any, reply: Reply) => P
 
 export function attachSocketHandlers(io: Server) {
   const rooms = new RoomRegistry({ toSocket: (id, event, payload) => io.to(id).emit(event, payload) });
+  registry = rooms;
+
+  // Many new connections from one address in a short time: a script, not a crowd.
+  io.use((socket, next) => {
+    if (connectionLimiter.hit(socketIp(socket))) return next();
+    next(new Error("Too many connections from your network. Please wait a minute and try again."));
+  });
+
+  /** Refuses a new game when this account (or, signed out, this address) already runs as many as it may. */
+  function liveGameLimitError(socket: Socket, user: User | null): { runner: string; error?: string } {
+    const runner = user ? `user:${user.id}` : `ip:${socketIp(socket)}`;
+    const max = user ? liveGameLimitOf(user) : config.anonLiveGamesPerIp;
+    if (max === null) return { runner };
+    let running = 0;
+    for (const room of rooms.all()) if (roomRunners.get(room) === runner) running++;
+    if (running < max) return { runner };
+    const who = user ? "Your account" : "Your network";
+    return { runner, error: `${who} already has ${running} ${running === 1 ? "game" : "games"} running, the most at once. End one first (a game also ends a few minutes after its host screen is closed).` };
+  }
 
   function hostRoomOf(socket: Socket): Room | undefined {
     for (const r of rooms.all()) if (r.hostSocketId === socket.id) return r;
@@ -54,11 +92,14 @@ export function attachSocketHandlers(io: Server) {
     on(socket, "host:create", async ({ quizId, key }, reply) => {
       if (typeof quizId !== "string") return reply({ ok: false, error: "Missing quiz" });
       const quiz = await prisma.quiz.findUnique({ where: { id: quizId }, include: quizInclude });
-      if (!quiz || !canHost(quiz, await userFromCookie(socket.handshake.headers.cookie), key)) {
+      const user = await userFromCookie(socket.handshake.headers.cookie);
+      if (!quiz || !canHost(quiz, user, key)) {
         return reply({ ok: false, error: "Quiz not found or you don't have access to it" });
       }
       if (quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
-      openRoom(toQuizFull(quiz), reply);
+      const live = liveGameLimitError(socket, user);
+      if (live.error) return reply({ ok: false, error: live.error });
+      openRoom(toQuizFull(quiz), live.runner, reply);
     });
 
     // A quiz kept only on the host's device: the server keeps it in memory for this game only.
@@ -76,12 +117,15 @@ export function attachSocketHandlers(io: Server) {
       const cleaned = cleanQuiz(parsed.data, kinds);
       if (!cleaned.ok) return reply({ ok: false, error: cleaned.error });
       if (cleaned.quiz.questions.length === 0) return reply({ ok: false, error: "This quiz has no questions yet" });
+      const live = liveGameLimitError(socket, await userFromCookie(socket.handshake.headers.cookie));
+      if (live.error) return reply({ ok: false, error: live.error });
       const now = new Date().toISOString();
-      openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, reply);
+      openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, live.runner, reply);
     });
 
-    function openRoom(quiz: QuizFull, reply: Reply) {
+    function openRoom(quiz: QuizFull, runner: string, reply: Reply) {
       const room = rooms.create(quiz);
+      roomRunners.set(room, runner);
       room.hostSocketId = socket.id;
       reply({ ok: true, data: { code: room.code, hostToken: room.hostToken } });
       room.broadcast();
@@ -223,19 +267,25 @@ export function attachSocketHandlers(io: Server) {
     on(socket, "host:teams:rename", ({ teamId, name }, reply) => {
       const room = teamControllerRoomOf(socket);
       if (!room) return reply({ ok: false, error: "Not hosting a room" });
+      if (typeof name === "string" && !isClean(name)) return reply({ ok: false, error: "Please choose a different team name" });
       const err = room.renameTeam(teamId, name);
       reply(err ? { ok: false, error: err } : { ok: true });
     });
 
     // ---------------- attendee ----------------
 
+    const tooManyTries = () => !joinLimiter.hit(socket.id);
+    const TRY_LATER = "Too many tries. Please wait a minute and try again.";
+
     on(socket, "player:check", ({ code }, reply) => {
+      if (tooManyTries()) return reply({ ok: false, error: TRY_LATER });
       const room = rooms.get(code);
       if (!room) return reply({ ok: false, error: "No game with that code" });
       reply({ ok: true, data: { code: room.code, quizTitle: room.quiz.title } });
     });
 
     on(socket, "player:join", ({ code, name }, reply) => {
+      if (tooManyTries()) return reply({ ok: false, error: TRY_LATER });
       const room = rooms.get(code);
       if (!room) return reply({ ok: false, error: "No game with that code" });
       if (room.phase === "final") return reply({ ok: false, error: "This game has finished" });

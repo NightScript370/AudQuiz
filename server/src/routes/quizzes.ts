@@ -7,7 +7,9 @@ import multer from "multer";
 import { Prisma } from "@prisma/client";
 import { prisma, quizInclude, toQuizFull, toSummary, newSecret, keyMatches, mediaUrl, cleanMusic, cleanThemeMedia, QUIZ_MUSIC_KEYS } from "../db";
 import { config } from "../config";
-import { currentUser, hasRoomFor, capMessage } from "../auth";
+import { currentUser, hasRoomFor, capMessage, storageLimitOf, storageUsedBy } from "../auth";
+import { limit, quizSaveLimiter, uploadLimiter } from "../limits";
+import { afterSave, reviewOf } from "../review";
 import type { User, Quiz } from "@prisma/client";
 import {
   DEFAULT_THEME,
@@ -203,9 +205,12 @@ export function roleFor(quiz: Pick<Quiz, "ownerId" | "editKey" | "editLinkOn">, 
   return quiz.editLinkOn ? "editor" : null;
 }
 
-/** Whether this request may host the quiz: public, its owner or editor, or someone with a shared host link. */
-export function canHost(quiz: Pick<Quiz, "ownerId" | "editKey" | "editLinkOn" | "hostKey" | "hostLinkOn" | "isPublic">, user: User | null, key: unknown): boolean {
-  if (quiz.isPublic || roleFor(quiz, user, key)) return true;
+/** Listed for everyone: marked public and approved by an admin. */
+export const isListed = (q: Pick<Quiz, "isPublic" | "reviewStatus">) => q.isPublic && q.reviewStatus === "approved";
+
+/** Whether this request may host the quiz: listed publicly, its owner or editor, or someone with a shared host link. */
+export function canHost(quiz: Pick<Quiz, "ownerId" | "editKey" | "editLinkOn" | "hostKey" | "hostLinkOn" | "isPublic" | "reviewStatus">, user: User | null, key: unknown): boolean {
+  if (isListed(quiz) || roleFor(quiz, user, key)) return true;
   return keyMatches(key, quiz.hostKey) && (quiz.ownerId === null || quiz.hostLinkOn);
 }
 
@@ -269,12 +274,12 @@ function toMediaInfo(m: { id: string; originalName: string; mimeType: string; si
 
 // ---------- routes ----------
 
-/** Public quizzes anyone can host. */
+/** Public quizzes anyone can host (approved by an admin). */
 quizzesRouter.get(
   "/public",
   wrap(async (_req, res) => {
     const quizzes = await prisma.quiz.findMany({
-      where: { isPublic: true },
+      where: { isPublic: true, reviewStatus: "approved" },
       orderBy: { updatedAt: "desc" },
       take: 200,
       select: { id: true, title: true, description: true, isPublic: true, updatedAt: true, _count: { select: { questions: true } } },
@@ -292,15 +297,16 @@ quizzesRouter.get(
     const quizzes = await prisma.quiz.findMany({
       where: { ownerId: user.id },
       orderBy: { updatedAt: "desc" },
-      select: { id: true, title: true, description: true, isPublic: true, updatedAt: true, _count: { select: { questions: true } } },
+      select: { id: true, title: true, description: true, isPublic: true, reviewStatus: true, reviewNote: true, updatedAt: true, _count: { select: { questions: true } } },
     });
-    res.json(quizzes.map(toSummary));
+    res.json(quizzes.map((q) => ({ ...toSummary(q), ...(q.isPublic ? { review: reviewOf(q) } : {}) })));
   }),
 );
 
 /** Create a new, empty quiz in the signed-in account. */
 quizzesRouter.post(
   "/",
+  limit(quizSaveLimiter, "new quizzes"),
   wrap(async (req, res) => {
     const user = await currentUser(req);
     if (!user) return res.status(401).json({ error: "Please sign in to keep quizzes online" });
@@ -319,6 +325,7 @@ quizzesRouter.post(
  */
 quizzesRouter.post(
   "/:id/claim",
+  limit(quizSaveLimiter, "requests"),
   wrap(async (req, res) => {
     const user = await currentUser(req);
     if (!user) return res.status(401).json({ error: "Please sign in" });
@@ -369,7 +376,7 @@ quizzesRouter.get(
     const quiz = await prisma.quiz.findUnique({
       where: { id: String(req.params.id) },
       select: {
-        id: true, title: true, description: true, isPublic: true, updatedAt: true, ownerId: true,
+        id: true, title: true, description: true, isPublic: true, reviewStatus: true, updatedAt: true, ownerId: true,
         hostKey: true, editKey: true, editLinkOn: true, hostLinkOn: true,
         _count: { select: { questions: true } },
       },
@@ -395,6 +402,7 @@ quizzesRouter.get(
       role: base.role,
       // The owner manages the links; a quiz from before accounts still shows its old links.
       sharing: base.role === "editor" ? null : sharingOf(base),
+      review: reviewOf(base),
     });
   }),
 );
@@ -480,6 +488,7 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
 /** Replace the quiz content. Someone with the shared edit link can't change whether it's public. */
 quizzesRouter.put(
   "/:id",
+  limit(quizSaveLimiter, "saves"),
   wrap(async (req, res) => {
     const base = await requireEditable(req, res);
     if (!base) return;
@@ -559,8 +568,9 @@ quizzesRouter.put(
       }
     });
 
-    const quiz = await prisma.quiz.findUniqueOrThrow({ where: { id: base.id }, include: quizInclude });
-    res.json({ quiz: toQuizFull(quiz) });
+    const quiz = await afterSave(base.id);
+    const after = await prisma.quiz.findUniqueOrThrow({ where: { id: base.id }, select: { reviewStatus: true, reviewNote: true } });
+    res.json({ quiz, review: reviewOf(after) });
   }),
 );
 
@@ -596,11 +606,33 @@ const upload = multer({
   fileFilter: (_req, file, cb) => cb(null, mediaKindOf(uploadMime(file)) !== null),
 });
 
+/**
+ * Room left for media: the owner's account limit across all its quizzes, or for a quiz from before
+ * accounts, the free limit for that quiz alone. null = no cap.
+ */
+async function storageRoom(quiz: Pick<Quiz, "id" | "ownerId">): Promise<{ left: number; limitMb: number } | null> {
+  const owner = quiz.ownerId ? await prisma.user.findUnique({ where: { id: quiz.ownerId } }) : null;
+  const limitBytes = owner ? storageLimitOf(owner) : config.freeStorageMb * 1024 * 1024;
+  if (limitBytes === null) return null;
+  const used = owner
+    ? await storageUsedBy(owner.id)
+    : (await prisma.mediaFile.aggregate({ where: { quizId: quiz.id }, _sum: { size: true } }))._sum.size ?? 0;
+  return { left: limitBytes - used, limitMb: Math.round(limitBytes / 1024 / 1024) };
+}
+
+const storageFull = (limitMb: number, editor: boolean) =>
+  editor
+    ? `The quiz owner's account is full (${limitMb} MB of pictures, music and fonts). Ask them to delete some files.`
+    : `Your account is full (${limitMb} MB of pictures, music and fonts). Delete files you no longer use, in this quiz or another.`;
+
 quizzesRouter.post(
   "/:id/media",
+  limit(uploadLimiter, "uploads"),
   wrap(async (req, res, next) => {
     const base = await requireEditable(req, res);
     if (!base) return;
+    const room = await storageRoom(base);
+    if (room && room.left <= 0) return res.status(409).json({ error: storageFull(room.limitMb, base.role === "editor") });
     upload.single("file")(req, res, async (err: unknown) => {
       try {
         if (err) {
@@ -611,6 +643,12 @@ quizzesRouter.post(
         }
         const file = req.file;
         if (!file) return res.status(400).json({ error: "Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg), an audio file or a font (WOFF2, WOFF, TTF, OTF)" });
+        // Checked again now that the size is known (another upload may also have finished meanwhile).
+        const now = await storageRoom(base);
+        if (now && now.left < file.size) {
+          await fs.rm(file.path, { force: true });
+          return res.status(409).json({ error: storageFull(now.limitMb, base.role === "editor") });
+        }
         const media = await prisma.mediaFile.create({
           data: {
             quizId: base.id,

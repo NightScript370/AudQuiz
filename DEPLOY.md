@@ -84,7 +84,12 @@ Accounts use a GitHub OAuth App. Create one at https://github.com/settings/devel
 
 `./deploy.sh` asks for its Client ID and a client secret (and your GitHub email, for `ADMIN_EMAIL`) when `.env`
 doesn't have them yet. Sign in once with your own GitHub account afterwards: every quiz made before accounts that
-nobody has added to an account moves to yours. Never set `DEV_LOGIN` on the server.
+nobody has added to an account moves to yours, and your account becomes an admin: open **Admin** from the account
+menu (or `/admin`) to approve public quizzes and change limits. Never set `DEV_LOGIN` on the server.
+
+Public quizzes now wait for your approval before they're listed; those that were public before this stay listed.
+The free limits (`FREE_QUIZ_LIMIT`, `FREE_STORAGE_MB`, `FREE_LIVE_GAMES`, `ANON_LIVE_GAMES_PER_IP`) have
+defaults and can be set in `.env` (restart AudQuiz afterwards).
 
 ## Changing settings later
 

@@ -19,6 +19,12 @@ model User {
   unlimited   Boolean   @default(false)
   /// Quiz cap for this account; null = FREE_QUIZ_LIMIT
   quizLimit   Int?
+  /// Uploaded media cap in MB across the account's quizzes; null = FREE_STORAGE_MB
+  storageLimitMb Int?
+  /// Games this account may run at once; null = FREE_LIVE_GAMES
+  liveGameLimit Int?
+  /// May open the admin page (review public quizzes, set account limits)
+  isAdmin     Boolean   @default(false)
   quizzes     Quiz[]
   sessions    Session[]
   createdAt   DateTime  @default(now())
@@ -47,7 +53,17 @@ model Quiz {
   hostLinkOn  Boolean    @default(false)
   title       String
   description String     @default("")
+  /// The owner asked for it to be listed; it is listed only once reviewStatus is "approved"
   isPublic    Boolean    @default(false)
+  /// "pending", "approved" or "rejected" (see shared/types.ts ReviewStatus)
+  reviewStatus String    @default("pending")
+  /// The admin's reason when rejected, shown to the owner
+  reviewNote  String     @default("")
+  /// SHA-256 of the content as last saved (ids and timestamps left out)
+  contentHash String?
+  /// contentHash when last approved or rejected; a save that changes the content goes back to "pending"
+  reviewedHash String?
+  reviewedAt  DateTime?
   /// Secret that allows editing (and hosting) the quiz
   editKey     String     @unique
   /// Secret that allows hosting a private quiz
@@ -72,6 +88,7 @@ model Quiz {
   updatedAt   DateTime   @updatedAt
 
   @@index([isPublic, updatedAt])
+  @@index([isPublic, reviewStatus])
   @@index([ownerId])
 }
 

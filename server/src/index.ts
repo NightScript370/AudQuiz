@@ -8,6 +8,8 @@ import { quizzesRouter } from "./routes/quizzes";
 import { mediaRouter } from "./routes/media";
 import { attachSocketHandlers } from "./socket";
 import { authRouter } from "./auth";
+import { adminRouter } from "./routes/admin";
+import { backfillContentHashes } from "./review";
 
 const app = express();
 app.disable("x-powered-by");
@@ -32,6 +34,7 @@ app.use("/api", (req, res, next) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/quizzes", quizzesRouter);
+app.use("/api/admin", adminRouter);
 app.use("/media", mediaRouter);
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/config", (_req, res) => res.json({ publicUrl: config.publicUrl }));
@@ -57,3 +60,5 @@ attachSocketHandlers(io);
 server.listen(config.port, () => {
   console.log(`[audquiz] listening on http://localhost:${config.port}`);
 });
+
+backfillContentHashes().catch((e) => console.error("[review] could not store content hashes", e));

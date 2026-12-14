@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { useEffect, useMemo, useState } from "react";
-import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing } from "../../shared/types";
+import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse } from "../../shared/types";
 import { themeToCssVars } from "../../shared/types";
 
 // ---------- secret keys travel in the URL fragment (#key=...), never sent to the server in URLs ----------
@@ -84,7 +84,20 @@ export interface EditPayload {
   role: QuizRole;
   /** Owner (or a quiz from before accounts): the links; null for someone with the shared edit link. */
   sharing: QuizSharing | null;
+  /** Review for the public list (matters only while the quiz is marked public). */
+  review: QuizReview;
 }
+
+/** A quiz as the admin reads it before approving. */
+export interface AdminQuizPayload {
+  quiz: QuizFull;
+  media: MediaInfo[];
+  review: QuizReview;
+  owner: string | null;
+  flags: AdminQuizRow["flags"];
+}
+
+export type AdminUserPatch = Partial<Pick<AdminUserRow, "isAdmin" | "unlimited" | "quizLimit" | "storageLimitMb" | "liveGameLimit">>;
 
 export const api = {
   me: () => request<MeResponse>("GET", "/api/auth/me"),
@@ -99,7 +112,7 @@ export const api = {
     request<QuizSummary>("GET", `/api/quizzes/${id}/summary`, { headers: key ? { "x-host-key": key } : {} }),
   loadForEdit: (id: string, editKey: string) => request<EditPayload>("GET", `/api/quizzes/${id}/edit`, { headers: keyHeader(editKey) }),
   saveQuiz: (id: string, editKey: string, quiz: QuizInput) =>
-    request<{ quiz: QuizFull }>("PUT", `/api/quizzes/${id}`, { body: quiz, headers: keyHeader(editKey) }),
+    request<{ quiz: QuizFull; review: QuizReview }>("PUT", `/api/quizzes/${id}`, { body: quiz, headers: keyHeader(editKey) }),
   deleteQuiz: (id: string, editKey: string) => request<void>("DELETE", `/api/quizzes/${id}`, { headers: keyHeader(editKey) }),
   uploadMedia: (id: string, editKey: string, file: File) => {
     const form = new FormData();
@@ -108,6 +121,13 @@ export const api = {
   },
   deleteMedia: (id: string, editKey: string, mediaId: string) =>
     request<void>("DELETE", `/api/quizzes/${id}/media/${mediaId}`, { headers: keyHeader(editKey) }),
+  admin: {
+    quizzes: (status: ReviewStatus) => request<AdminQuizRow[]>("GET", `/api/admin/quizzes?status=${status}`),
+    quiz: (id: string) => request<AdminQuizPayload>("GET", `/api/admin/quizzes/${id}`),
+    review: (id: string, approve: boolean, note = "") => request<{ ok: true }>("POST", `/api/admin/quizzes/${id}/review`, { body: { approve, note } }),
+    users: () => request<AdminUsersResponse>("GET", "/api/admin/users"),
+    setUser: (id: string, patch: AdminUserPatch) => request<{ ok: true }>("PATCH", `/api/admin/users/${id}`, { body: patch }),
+  },
 };
 
 // ---------- the signed-in account ----------

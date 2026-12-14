@@ -714,3 +714,25 @@ textarea.question-text.stage-input { background: var(--aq-surface); padding: 20p
 .quiz-list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .quiz-list-row .meta { font-size: 0.85em; }
 .import-list { display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- public quiz review ---------- */
+.review-notice { margin: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); }
+.review-notice.rejected { border-color: var(--danger); }
+
+/* ---------- admin page ---------- */
+.admin-page h1 { margin: 8px 0; }
+.admin-page .tabs { margin-bottom: 12px; flex-wrap: wrap; }
+.admin-flags { border: 1px solid #b45309; background: rgba(180, 83, 9, 0.15); border-radius: 8px; padding: 8px 12px; }
+.admin-flags ul { margin: 4px 0 0; padding-left: 20px; }
+.admin-reader { border-top: 1px solid var(--border); padding-top: 12px; }
+.admin-questions { padding-left: 24px; display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.admin-questions ul { margin: 4px 0 0; padding-left: 18px; }
+.admin-questions li.correct { font-weight: 700; }
+.admin-segment { font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.admin-thumb { display: block; max-width: 220px; max-height: 140px; border-radius: 6px; margin: 4px 0; }
+.admin-table-wrap { overflow-x: auto; }
+.admin-table { border-collapse: collapse; width: 100%; }
+.admin-table th, .admin-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+.admin-table thead th { font-size: 0.85em; color: var(--muted); }
+.admin-avatar { width: 24px; height: 24px; border-radius: 50%; vertical-align: middle; }
+.admin-limit { width: 5.5em; }

@@ -100,7 +100,7 @@ export default function Create() {
             {mine?.map((q) => (
               <div key={q.id} className="quiz-list-row">
                 <span>
-                  <strong>{q.title}</strong> <span className="muted meta">{plural(q.questionCount, "question")}{q.isPublic ? " · public" : ""}</span>
+                  <strong>{q.title}</strong> <span className="muted meta">{plural(q.questionCount, "question")}{q.isPublic ? ` · ${publicLabel(q)}` : ""}</span>
                 </span>
                 <div className="row">
                   <Link className="btn" to={`/edit/${q.id}`}>Edit</Link>
@@ -145,6 +145,12 @@ export default function Create() {
       </div>
     </div>
   );
+}
+
+/** "public", with where it stands in the review. */
+function publicLabel(q: QuizSummary) {
+  const status = q.review?.status;
+  return status === "approved" ? "public" : status === "rejected" ? "public: not approved" : "public: waiting for approval";
 }
 
 function LocalRow({ q, canMove, onChange }: { q: LocalQuizMeta; canMove: boolean; onChange: () => void }) {

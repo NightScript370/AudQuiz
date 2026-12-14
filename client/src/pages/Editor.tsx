@@ -70,6 +70,7 @@ import {
   type QuizFull,
   type QuizRole,
   type QuizSharing,
+  type QuizReview,
   type Theme,
   type Transition,
 } from "../../../shared/types";
@@ -105,8 +106,8 @@ type Upload = (file: File) => Promise<MediaInfo>;
 
 /** Where the quiz lives: on the server (account, shared edit link, or from before accounts) or on this device. */
 interface Backend {
-  load(): Promise<{ quiz: QuizFull; media: MediaInfo[]; role: QuizRole; sharing: QuizSharing | null }>;
-  save(input: QuizInput): Promise<QuizFull>;
+  load(): Promise<{ quiz: QuizFull; media: MediaInfo[]; role: QuizRole; sharing: QuizSharing | null; review: QuizReview | null }>;
+  save(input: QuizInput): Promise<{ quiz: QuizFull; review: QuizReview | null }>;
   remove(): Promise<void>;
   upload: Upload;
   deleteMedia(mediaId: string): Promise<void>;
@@ -115,7 +116,7 @@ interface Backend {
 function serverBackend(id: string, editKey: string): Backend {
   return {
     load: () => api.loadForEdit(id, editKey),
-    save: async (input) => (await api.saveQuiz(id, editKey, input)).quiz,
+    save: (input) => api.saveQuiz(id, editKey, input),
     remove: () => api.deleteQuiz(id, editKey),
     upload: (file) => api.uploadMedia(id, editKey, file),
     deleteMedia: (mediaId) => api.deleteMedia(id, editKey, mediaId),
@@ -124,14 +125,14 @@ function serverBackend(id: string, editKey: string): Backend {
 
 function localBackend(id: string): Backend {
   return {
-    load: async () => ({ ...(await loadLocalQuiz(id)), role: "owner", sharing: null }),
+    load: async () => ({ ...(await loadLocalQuiz(id)), role: "owner", sharing: null, review: null }),
     save: async (input) => {
       // The same checks the server makes when saving.
       const segBad = input.segments.findIndex((sg) => segmentProblem(sg));
       if (segBad >= 0) throw new Error(`Segment ${segBad + 1}: ${segmentProblem(input.segments[segBad])}`);
       const bad = input.questions.findIndex((q) => questionProblem(q));
       if (bad >= 0) throw new Error(`Question ${bad + 1}: ${questionProblem(input.questions[bad])}`);
-      return saveLocalQuiz(id, input);
+      return { quiz: await saveLocalQuiz(id, input), review: null };
     },
     remove: () => deleteLocalQuiz(id),
     upload: (file) => addLocalMedia(id, file),
@@ -148,6 +149,7 @@ export default function Editor() {
   const [draft, setDraft] = useState<QuizInput | null>(null);
   const [role, setRole] = useState<QuizRole>("owner");
   const [sharing, setSharing] = useState<QuizSharing | null>(null);
+  const [review, setReview] = useState<QuizReview | null>(null);
   const [media, setMedia] = useState<MediaInfo[]>([]);
   const [tab, setTab] = useState<Tab>("questions");
   const [selected, setSelected] = useState(0);
@@ -161,12 +163,13 @@ export default function Editor() {
   useEffect(() => {
     backend
       .load()
-      .then(({ quiz, media, role, sharing }) => {
+      .then(({ quiz, media, role, sharing, review }) => {
         const { id: _id, createdAt: _c, updatedAt: _u, ...input } = quiz;
         // A new quiz starts with one empty question, so there is always something on the stage.
         setDraft(input.questions.length ? input : { ...input, questions: [newQuestion()] });
         setRole(role);
         setSharing(sharing);
+        setReview(review);
         setMedia(media);
         // A quiz from before accounts: remember it, so signing in can add it to the account.
         if (role === "legacy" && sharing) saveMyQuiz({ id, title: quiz.title, editKey, hostKey: sharing.hostKey });
@@ -229,7 +232,8 @@ export default function Editor() {
     try {
       // Questions nobody started on are left out (segments shrink to match).
       const kept = keepQuestions(draft.questions, draft.segments, (q) => !isBlankQuestion(q));
-      const quiz = await backend.save({ ...draft, ...kept });
+      const { quiz, review } = await backend.save({ ...draft, ...kept });
+      setReview(review);
       const { id: _id, createdAt: _c, updatedAt: _u, ...input } = quiz;
       setDraft(input.questions.length ? input : { ...input, questions: [newQuestion()] });
       setDirty(false);
@@ -444,6 +448,7 @@ export default function Editor() {
           local={local}
           sharing={sharing}
           onSharing={setSharing}
+          review={review}
           backend={backend}
           onMedia={onMedia}
           onDelete={remove}
@@ -1250,6 +1255,22 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
 
 // ======================= settings =======================
 
+/** Where a public quiz stands with the admin's review. */
+function ReviewNotice({ review, dirty }: { review: QuizReview | null; dirty: boolean }) {
+  const status = review?.status ?? "pending";
+  return (
+    <p className={`review-notice ${status}`} role="status">
+      {status === "approved" && (dirty ? "✅ Listed publicly. Saving changes sends it back for review until it's approved again." : "✅ Approved and listed publicly.")}
+      {status === "pending" && (dirty ? "⏳ Once saved, it waits for approval before it's listed publicly." : "⏳ Waiting for approval before it's listed publicly. You can still host it yourself.")}
+      {status === "rejected" && (
+        <>
+          ❌ Not approved for the public list{review?.note ? <>: <em>{review.note}</em></> : "."} Change the quiz and save to send it for review again.
+        </>
+      )}
+    </p>
+  );
+}
+
 function SettingsTab(props: {
   draft: QuizInput;
   update: (p: Partial<QuizInput>) => void;
@@ -1260,6 +1281,7 @@ function SettingsTab(props: {
   local: boolean;
   sharing: QuizSharing | null;
   onSharing: (s: QuizSharing) => void;
+  review: QuizReview | null;
   backend: Backend;
   onMedia: (m: MediaInfo[]) => void;
   onDelete: () => void;
@@ -1293,10 +1315,11 @@ function SettingsTab(props: {
                 ? "— only quizzes kept in an account can be public."
                 : role === "editor"
                   ? "— listed for every hoster. Only the quiz's owner can change this."
-                  : "— listed for every hoster. Private quizzes can only be hosted by you, or with the host link below if you share it."}
+                  : "— listed for every hoster once approved. Private quizzes can only be hosted by you, or with the host link below if you share it."}
             </span>
           </span>
         </label>
+        {draft.isPublic && !local && <ReviewNotice review={props.review} dirty={props.dirty} />}
       </div>
 
       <div className="card stack">

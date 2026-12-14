@@ -565,6 +565,12 @@ export interface AccountInfo {
   quizCount: number;
   /** Most quizzes it may keep; null = no cap. */
   quizLimit: number | null;
+  /** Bytes of uploaded media across its quizzes. */
+  storageUsed: number;
+  /** Most bytes it may keep; null = no cap. */
+  storageLimit: number | null;
+  /** May open the admin page. */
+  isAdmin: boolean;
 }
 
 export interface MeResponse {
@@ -582,6 +588,16 @@ export interface MeResponse {
  */
 export type QuizRole = "owner" | "editor" | "legacy";
 
+/** Public listing: a quiz marked public is listed only once an admin approves it. */
+export type ReviewStatus = "pending" | "approved" | "rejected";
+
+/** What the owner sees about the review of their public quiz. */
+export interface QuizReview {
+  status: ReviewStatus;
+  /** The admin's reason, when rejected. */
+  note: string;
+}
+
 /** The owner's sharing settings. */
 export interface QuizSharing {
   editLinkOn: boolean;
@@ -595,8 +611,50 @@ export interface QuizSummary {
   title: string;
   description: string;
   isPublic: boolean;
+  /** Only in the owner's own lists: the review of a public quiz. */
+  review?: QuizReview;
   questionCount: number;
   updatedAt: string;
+}
+
+// ---------- admin page ----------
+
+/** A public quiz in the admin's review list. */
+export interface AdminQuizRow {
+  id: string;
+  title: string;
+  description: string;
+  status: ReviewStatus;
+  note: string;
+  owner: string | null;
+  questionCount: number;
+  updatedAt: string;
+  /** Bad words found in its text (see the server's word filter), with where. */
+  flags: { where: string; words: string[] }[];
+}
+
+/** An account in the admin's list. */
+export interface AdminUserRow {
+  id: string;
+  login: string;
+  name: string;
+  avatarUrl: string;
+  isAdmin: boolean;
+  unlimited: boolean;
+  /** Personal limits; null = the free default (shown in `defaults`). */
+  quizLimit: number | null;
+  storageLimitMb: number | null;
+  liveGameLimit: number | null;
+  quizCount: number;
+  storageUsed: number;
+  liveGames: number;
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+export interface AdminUsersResponse {
+  users: AdminUserRow[];
+  defaults: { quizLimit: number; storageLimitMb: number; liveGameLimit: number };
 }
 
 export interface MediaInfo {
