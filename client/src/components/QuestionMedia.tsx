@@ -32,7 +32,10 @@ export default function QuestionMedia({
   };
 
   useEffect(() => {
-    if (autoPlay && media.kind !== "image") play();
+    if (media.kind === "image") return;
+    if (autoPlay) play();
+    // The question screen stays on into the answer reveal: a clip still playing stops there.
+    else el.current?.pause();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [media.url, autoPlay]);
 

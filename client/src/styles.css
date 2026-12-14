@@ -180,8 +180,20 @@ label.field.float:has(> :disabled) > .field-label { opacity: 0.5; }
 }
 .answer .shape { font-size: 1.4em; }
 .answer-letter { opacity: 0.8; }
-.answer.dim { opacity: 0.28; }
-.answer.correct { outline: 6px solid white; transform: scale(1.02); }
+.answer.dim { opacity: 0.28; transform: scale(0.97); }
+/* The reveal happens on the question screen itself: the wrong answers dim first, then the right one steps forward. */
+.answer.correct { outline: 6px solid white; transform: scale(1.02); transition: opacity 0.4s, transform 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) 0.15s, outline-color 0.3s 0.15s; }
+.answer .count-in { animation: aq-count-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both; }
+@keyframes aq-count-in { from { opacity: 0; transform: translateX(14px) scale(0.85); } }
+[dir="rtl"] .answer .count-in { animation-name: aq-count-in-rtl; }
+@keyframes aq-count-in-rtl { from { opacity: 0; transform: translateX(-14px) scale(0.85); } }
+.timer-out { opacity: 0; transform: scale(0.85); transition: opacity 0.35s, transform 0.35s; }
+.timer-bar.timer-out { transform: none; }
+.question-side > * { animation: aq-fade-in 0.3s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .answer, .answer.correct, .timer-out { transition: none; }
+  .answer .count-in, .question-side > * { animation: none; }
+}
 .answer .count { margin-inline-start: auto; background: color-mix(in srgb, currentColor 22%, transparent); padding: 4px 14px; border-radius: 999px; }
 /* Solo play: the presenter clicks the answers on the projector. */
 button.answer { border: none; font-family: inherit; text-align: start; }

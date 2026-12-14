@@ -152,6 +152,16 @@ function HostStage({
   const seg = state.segment;
   const royale = state.royale;
   const transition = state.question?.transition ?? "fade";
+  // A question and its answer reveal are one screen: the reveal changes it in place (answers dim, the
+  // right one stands out, counts come in) instead of fading in a new copy. Each time a question is
+  // asked (a replay too) it's a new screen, with the question's transition.
+  const asked = useRef({ phase: "", n: 0 });
+  if (asked.current.phase !== state.phase) {
+    if (state.phase === "question") asked.current.n++;
+    asked.current.phase = state.phase;
+  }
+  const onQuestion = state.phase === "question" || state.phase === "reveal";
+  const screenKey = onQuestion ? `q-${asked.current.n}-${state.questionIndex}` : `${state.phase}-${state.questionIndex}`;
   const origin = usePublicOrigin();
   const joinUrl = `${origin.replace(/^https?:\/\//, "")}/play`;
   const qrUrl = `${origin}/play?code=${state.code}`;
@@ -275,7 +285,7 @@ function HostStage({
         </div>
       </div>
 
-      <div key={`${state.phase}-${state.questionIndex}`} className={`stage-body aq-enter-${state.phase === "question" ? transition : "fade"} ${!solo && state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
+      <div key={screenKey} className={`stage-body aq-enter-${onQuestion ? transition : "fade"} ${!solo && state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
         {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} onPlayer={setActionsFor} />}
         {state.phase === "teams" && <TeamReveal state={state} />}
         {state.phase === "intro" && seg && <SegmentIntro segment={seg} />}

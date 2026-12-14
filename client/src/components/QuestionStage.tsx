@@ -101,6 +101,26 @@ function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { v
   return <textarea ref={ref} rows={1} {...props} />;
 }
 
+/** Counts up from 0 to `to` (at once when reduced motion is on). */
+function CountUp({ to }: { to: number }) {
+  const [n, setN] = useState(() => (to === 0 || prefersReducedMotion() ? to : 0));
+  useEffect(() => {
+    if (to === 0 || prefersReducedMotion()) return setN(to);
+    const start = performance.now() + COUNT_DELAY_MS;
+    let raf = 0;
+    const step = (now: number) => {
+      const k = Math.min(1, Math.max(0, (now - start) / COUNT_MS));
+      setN(Math.round(to * (1 - (1 - k) ** 3)));
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [to]);
+  return <>{n}</>;
+}
+const COUNT_DELAY_MS = 350;
+const COUNT_MS = 700;
+
 /** The projector view of a question. Colors come from the --aq-* CSS variables. */
 export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked }: Props) {
   // The number is rounded up, so the time really left is between N-1 and N: the bar
@@ -108,10 +128,15 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
   const t = useT().stage;
   const fraction =
     secondsLeft !== null && totalSeconds ? Math.min(1, Math.max(0, (secondsLeft - 1) / totalSeconds)) : null;
+  // At the reveal the timer and its bar fade out where they were, so nothing jumps.
+  const lastSeconds = useRef<number | null>(null);
+  if (secondsLeft !== null) lastSeconds.current = secondsLeft;
+  const fading = !!reveal && lastSeconds.current !== null;
+  const shownSeconds = secondsLeft ?? (fading ? lastSeconds.current : null);
   return (
     <>
       <div className="question-head">
-        {secondsLeft !== null && <div className="timer">{secondsLeft}</div>}
+        {shownSeconds !== null && <div className={`timer ${fading ? "timer-out" : ""}`} aria-hidden={fading || undefined}>{shownSeconds}</div>}
         {edit ? (
           <AutoText
             className="question-text stage-input"
@@ -129,11 +154,11 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
           <div className="question-side">{sideInfo}</div>
         ) : (
           // Nothing beside the question: an invisible twin of the timer keeps it centered.
-          secondsLeft !== null && <div className="timer timer-twin" aria-hidden="true">{secondsLeft}</div>
+          shownSeconds !== null && <div className="timer timer-twin" aria-hidden="true">{shownSeconds}</div>
         )}
-        {fraction !== null && (
-          <div className="timer-bar" aria-hidden>
-            <div style={{ width: `${fraction * 100}%` }} />
+        {(fraction !== null || fading) && (
+          <div className={`timer-bar ${fading ? "timer-out" : ""}`} aria-hidden>
+            <div style={{ width: `${(fraction ?? 0) * 100}%` }} />
           </div>
         )}
       </div>
@@ -170,8 +195,8 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                   {reveal && o.isCorrect && <span className="sr-only"> — {t.correct}</span>}
                 </span>
               )}
-              {reveal?.counts && <span className="count">{reveal.counts[i] ?? 0}</span>}
-              {picked === i && <span className="count">{t.yourAnswer}</span>}
+              {reveal?.counts && <span className="count count-in"><CountUp to={reveal.counts[i] ?? 0} /></span>}
+              {picked === i && <span className="count count-in">{t.yourAnswer}</span>}
               {edit && (
                 <span className="answer-tools">
                   {edit.optionPictureAdd(i)}
