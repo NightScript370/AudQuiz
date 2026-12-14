@@ -115,6 +115,7 @@ async function accountInfo(user: User): Promise<AccountInfo> {
     storageUsed: await storageUsedBy(user.id),
     storageLimit: storageLimitOf(user),
     isAdmin: user.isAdmin,
+    rightsConfirmed: !!user.rightsConfirmedAt,
   };
 }
 

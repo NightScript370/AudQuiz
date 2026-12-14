@@ -769,3 +769,17 @@ textarea.question-text.stage-input { background: var(--aq-surface); padding: 20p
   .landing-phone { width: 108px; }
   .landing-phone .phone-frame { zoom: 0.34; }
 }
+
+/* ---------- legal pages and sign-in note ---------- */
+.sign-in-terms { font-size: 0.85em; margin: 0; flex-basis: 100%; }
+.account-signin-menu { width: 260px; }
+.account-signin-menu .btn { justify-content: center; }
+.legal-body { max-width: 760px; margin: 0 auto; line-height: 1.6; }
+.legal-body h1 { margin-bottom: 0; }
+.legal-body h2 { margin-top: 32px; font-size: 1.3rem; }
+.legal-body li { margin: 4px 0; }
+.legal-links { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border); }
+.legal-links a, .legal-body a { color: inherit; }
+.removal-notice { border-color: var(--danger); }
+.removal-notice ul { margin: 0; padding-left: 20px; }
+.admin-file { margin: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }

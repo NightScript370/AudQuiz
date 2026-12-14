@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { TopBar, megabytes } from "./Home";
-import { api, useMe, type AdminQuizPayload, type AdminUserPatch } from "../lib";
+import { api, useMe, type AdminQuizPayload, type AdminUserPatch, type AdminMediaLookup } from "../lib";
 import type { AdminQuizRow, AdminUsersResponse, AdminUserRow, ReviewStatus } from "../../../shared/types";
 
-type Tab = ReviewStatus | "accounts";
+type Tab = ReviewStatus | "files" | "accounts";
 const TABS: { id: Tab; label: string }[] = [
   { id: "pending", label: "Waiting for approval" },
   { id: "approved", label: "Listed" },
   { id: "rejected", label: "Not approved" },
+  { id: "files", label: "Files" },
   { id: "accounts", label: "Accounts" },
 ];
 
@@ -37,7 +38,7 @@ export default function Admin() {
           </button>
         ))}
       </nav>
-      {tab === "accounts" ? <Accounts /> : <ReviewList key={tab} status={tab} />}
+      {tab === "accounts" ? <Accounts /> : tab === "files" ? <Files /> : <ReviewList key={tab} status={tab} />}
     </div>
   );
 }
@@ -129,6 +130,18 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
     }
   };
 
+  /** Takes a file out of the quiz (e.g. after a copyright notice); the owner sees the reason. */
+  const removeFile = async (mediaId: string, name: string) => {
+    const reason = prompt(`Remove "${name}" from this quiz? The owner will see this reason:`, "Removed after a copyright notice.");
+    if (!reason?.trim()) return;
+    try {
+      await api.admin.removeMedia(mediaId, reason.trim());
+      setData(await api.admin.quiz(id));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
   if (error && !data) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const { quiz } = data;
@@ -161,7 +174,12 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
         <details>
           <summary>All pictures ({data.media.filter((m) => m.mimeType.startsWith("image/")).length})</summary>
           <div className="row">
-            {data.media.filter((m) => m.mimeType.startsWith("image/")).map((m) => <img key={m.id} className="admin-thumb" src={m.url} alt={m.originalName} />)}
+            {data.media.filter((m) => m.mimeType.startsWith("image/")).map((m) => (
+              <figure key={m.id} className="admin-file">
+                <img className="admin-thumb" src={m.url} alt={m.originalName} />
+                <button className="danger" onClick={() => removeFile(m.id, m.originalName)}>Remove</button>
+              </figure>
+            ))}
           </div>
         </details>
       )}
@@ -171,7 +189,8 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
           <ul>
             {files.map((m) => (
               <li key={m.id}>
-                <a href={m.url} target="_blank" rel="noreferrer">{m.originalName}</a> <span className="muted">({m.mimeType}, {megabytes(m.size)})</span>
+                <a href={m.url} target="_blank" rel="noreferrer">{m.originalName}</a> <span className="muted">({m.mimeType}, {megabytes(m.size)})</span>{" "}
+                <button className="danger" onClick={() => removeFile(m.id, m.originalName)}>Remove</button>
               </li>
             ))}
           </ul>
@@ -196,6 +215,84 @@ function MediaPreview({ id, kind }: { id: string; kind: string | null }) {
   if (kind === "video") return <video className="admin-thumb" src={url} controls preload="none" />;
   if (kind === "audio") return <audio src={url} controls preload="none" />;
   return null;
+}
+
+// ---------- files (copyright notices) ----------
+
+/** The file id from a /media/… address (or the id itself). */
+function mediaIdFrom(text: string): string {
+  const t = text.trim();
+  const m = t.match(/\/media\/([A-Za-z0-9_-]+)/);
+  return m ? m[1] : t.replace(/[^A-Za-z0-9_-]/g, "");
+}
+
+function Files() {
+  const [address, setAddress] = useState("");
+  const [found, setFound] = useState<AdminMediaLookup | null>(null);
+  const [reason, setReason] = useState("Removed after a copyright notice.");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const look = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setMessage("");
+    setFound(null);
+    const id = mediaIdFrom(address);
+    if (!id) return setError("Paste a file address (it contains /media/) or its id.");
+    try {
+      setFound(await api.admin.media(id));
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+  const remove = async () => {
+    if (!found) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.admin.removeMedia(found.media.id, reason.trim());
+      setMessage(`Removed "${found.media.originalName}" from "${found.quiz.title}". Its owner sees the reason in the editor.`);
+      setFound(null);
+      setAddress("");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <p className="muted">For a copyright notice or another complaint about a file: paste its address (for example https://…/media/abc123) to see where it's used, then remove it with a reason the quiz's owner will see.</p>
+      <form className="row" onSubmit={look}>
+        <input aria-label="File address or id" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://…/media/…" style={{ flex: 1, minWidth: "16em" }} />
+        <button type="submit">Find</button>
+      </form>
+      {error && <p className="error">{error}</p>}
+      {message && <p role="status">{message}</p>}
+      {found && (
+        <div className="card stack">
+          <div>
+            <strong>{found.media.originalName}</strong>{" "}
+            <span className="muted">({found.media.mimeType}, {megabytes(found.media.size)}, uploaded {new Date(found.media.createdAt).toLocaleDateString()})</span>
+          </div>
+          <MediaPreview id={found.media.id} kind={found.media.mimeType.split("/")[0]} />
+          <div className="muted">
+            In "{found.quiz.title}" by {found.quiz.owner ?? "nobody (made before accounts)"}{found.quiz.isPublic ? ", marked public" : ""}.
+          </div>
+          <label className="field">
+            Reason shown to the owner
+            <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <div className="row">
+            <button className="danger" disabled={busy || !reason.trim()} onClick={remove}>Remove this file</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ---------- accounts ----------

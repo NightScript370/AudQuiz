@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { TopBar } from "./Home";
+import { TopBar, SignInTerms } from "./Home";
 import { Lobby, Final, SegmentIntro, SegmentPill } from "./HostGame";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
@@ -71,6 +71,7 @@ import {
   type QuizRole,
   type QuizSharing,
   type QuizReview,
+  type MediaRemovalInfo,
   type Theme,
   type Transition,
 } from "../../../shared/types";
@@ -106,7 +107,7 @@ type Upload = (file: File) => Promise<MediaInfo>;
 
 /** Where the quiz lives: on the server (account, shared edit link, or from before accounts) or on this device. */
 interface Backend {
-  load(): Promise<{ quiz: QuizFull; media: MediaInfo[]; role: QuizRole; sharing: QuizSharing | null; review: QuizReview | null }>;
+  load(): Promise<{ quiz: QuizFull; media: MediaInfo[]; role: QuizRole; sharing: QuizSharing | null; review: QuizReview | null; removals: MediaRemovalInfo[] }>;
   save(input: QuizInput): Promise<{ quiz: QuizFull; review: QuizReview | null }>;
   remove(): Promise<void>;
   upload: Upload;
@@ -125,7 +126,7 @@ function serverBackend(id: string, editKey: string): Backend {
 
 function localBackend(id: string): Backend {
   return {
-    load: async () => ({ ...(await loadLocalQuiz(id)), role: "owner", sharing: null, review: null }),
+    load: async () => ({ ...(await loadLocalQuiz(id)), role: "owner", sharing: null, review: null, removals: [] }),
     save: async (input) => {
       // The same checks the server makes when saving.
       const segBad = input.segments.findIndex((sg) => segmentProblem(sg));
@@ -150,6 +151,7 @@ export default function Editor() {
   const [role, setRole] = useState<QuizRole>("owner");
   const [sharing, setSharing] = useState<QuizSharing | null>(null);
   const [review, setReview] = useState<QuizReview | null>(null);
+  const [removals, setRemovals] = useState<MediaRemovalInfo[]>([]);
   const [media, setMedia] = useState<MediaInfo[]>([]);
   const [tab, setTab] = useState<Tab>("questions");
   const [selected, setSelected] = useState(0);
@@ -163,13 +165,14 @@ export default function Editor() {
   useEffect(() => {
     backend
       .load()
-      .then(({ quiz, media, role, sharing, review }) => {
+      .then(({ quiz, media, role, sharing, review, removals }) => {
         const { id: _id, createdAt: _c, updatedAt: _u, ...input } = quiz;
         // A new quiz starts with one empty question, so there is always something on the stage.
         setDraft(input.questions.length ? input : { ...input, questions: [newQuestion()] });
         setRole(role);
         setSharing(sharing);
         setReview(review);
+        setRemovals(removals);
         setMedia(media);
         // A quiz from before accounts: remember it, so signing in can add it to the account.
         if (role === "legacy" && sharing) saveMyQuiz({ id, title: quiz.title, editKey, hostKey: sharing.hostKey });
@@ -449,6 +452,7 @@ export default function Editor() {
           sharing={sharing}
           onSharing={setSharing}
           review={review}
+          removals={removals}
           backend={backend}
           onMedia={onMedia}
           onDelete={remove}
@@ -1282,6 +1286,7 @@ function SettingsTab(props: {
   sharing: QuizSharing | null;
   onSharing: (s: QuizSharing) => void;
   review: QuizReview | null;
+  removals: MediaRemovalInfo[];
   backend: Backend;
   onMedia: (m: MediaInfo[]) => void;
   onDelete: () => void;
@@ -1375,6 +1380,19 @@ function SettingsTab(props: {
         />
       </div>
 
+      {props.removals.length > 0 && (
+        <div className="card stack removal-notice" role="note">
+          <h2>Files removed by AudQuiz</h2>
+          <ul>
+            {props.removals.map((r, i) => (
+              <li key={i}>
+                <strong>{r.originalName}</strong> ({new Date(r.createdAt).toLocaleDateString()}): {r.reason}
+              </li>
+            ))}
+          </ul>
+          <p className="muted flush">See the <Link to="/copyright">Copyright policy</Link> if you think this was a mistake.</p>
+        </div>
+      )}
       <MediaManager media={media} onMedia={props.onMedia} upload={props.backend.upload} deleteMedia={props.backend.deleteMedia} />
 
       {local && <DeviceOnlyCard quizId={props.quizId} dirty={props.dirty} />}
@@ -1477,6 +1495,7 @@ function DeviceOnlyCard({ quizId, dirty }: { quizId: string; dirty: boolean }) {
         <div className="row spread">
           <span className="muted">Sign in to keep it in your account, open it anywhere and share it.</span>
           <a className="btn" href={signInUrl()}>Sign in with GitHub</a>
+          <SignInTerms />
         </div>
       ) : atCap ? (
         <p className="muted flush">Your account already keeps {user.quizLimit} quizzes, the most it can. Delete one there to move this one in.</p>
@@ -1531,6 +1550,7 @@ function LegacyCard({ quizId, editKey, sharing, dirty }: { quizId: string; editK
           <div className="row spread">
             <span className="muted">Sign in to keep it in your account.</span>
             <a className="btn" href={signInUrl(`/edit/${quizId}#key=${encodeURIComponent(editKey)}`)}>Sign in with GitHub</a>
+            <SignInTerms />
           </div>
         )
       )}

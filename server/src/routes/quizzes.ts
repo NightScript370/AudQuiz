@@ -10,7 +10,7 @@ import { config } from "../config";
 import { currentUser, hasRoomFor, capMessage, storageLimitOf, storageUsedBy } from "../auth";
 import { limit, quizSaveLimiter, uploadLimiter } from "../limits";
 import { afterSave, reviewOf } from "../review";
-import type { User, Quiz } from "@prisma/client";
+import type { User, Quiz, MediaFile } from "@prisma/client";
 import {
   DEFAULT_THEME,
   MAX_OPTIONS,
@@ -403,6 +403,10 @@ quizzesRouter.get(
       // The owner manages the links; a quiz from before accounts still shows its old links.
       sharing: base.role === "editor" ? null : sharingOf(base),
       review: reviewOf(base),
+      // Files an admin removed (e.g. after a copyright notice), newest first.
+      removals: (await prisma.mediaRemoval.findMany({ where: { quizId: base.id }, orderBy: { createdAt: "desc" }, take: 20 })).map((r) => ({
+        originalName: r.originalName, reason: r.reason, createdAt: r.createdAt.toISOString(),
+      })),
     });
   }),
 );
@@ -643,6 +647,18 @@ quizzesRouter.post(
         }
         const file = req.file;
         if (!file) return res.status(400).json({ error: "Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg), an audio file or a font (WOFF2, WOFF, TTF, OTF)" });
+        // Music and videos: the uploader confirms (once per account) that they may use them.
+        const mime = uploadMime(file);
+        const kind = mediaKindOf(mime);
+        if (kind === "audio" || kind === "video") {
+          const user = await currentUser(req);
+          const confirmedNow = req.header("x-rights-confirmed") === "1";
+          if (!user?.rightsConfirmedAt && !confirmedNow) {
+            await fs.rm(file.path, { force: true });
+            return res.status(409).json({ error: "Please confirm you may use this music or video first.", needsRights: true });
+          }
+          if (user && !user.rightsConfirmedAt) await prisma.user.update({ where: { id: user.id }, data: { rightsConfirmedAt: new Date() } });
+        }
         // Checked again now that the size is known (another upload may also have finished meanwhile).
         const now = await storageRoom(base);
         if (now && now.left < file.size) {
@@ -654,7 +670,7 @@ quizzesRouter.post(
             quizId: base.id,
             originalName: file.originalname.slice(0, 200),
             storedName: file.filename,
-            mimeType: uploadMime(file),
+            mimeType: mime,
             size: file.size,
           },
         });
@@ -673,44 +689,51 @@ quizzesRouter.delete(
     if (!base) return;
     const media = await prisma.mediaFile.findFirst({ where: { id: String(req.params.mediaId), quizId: base.id } });
     if (!media) return res.status(404).json({ error: "Media not found" });
-    // Remove the track from every music slot that used it, then delete it
-    // (questions and answers using it lose their media through the database's ON DELETE SET NULL).
-    const rest = await prisma.mediaFile.findMany({ where: { quizId: base.id, NOT: { id: media.id } }, select: { id: true, mimeType: true } });
-    const remaining = new Set(rest.map((m) => m.id));
-    const images = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "image").map((m) => m.id));
-    const fonts = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "font").map((m) => m.id));
-    const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
-    const segments = await prisma.segment.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
-    await prisma.$transaction([
-      prisma.quiz.update({
-        where: { id: base.id },
-        data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, images, fonts) as any },
-      }),
-      ...questions
-        .filter((q) => q.music || q.theme)
-        .map((q) =>
-          prisma.question.update({
-            where: { id: q.id },
-            data: {
-              music: (questionMusic(q.music, remaining, !!q.eliminationType) ?? Prisma.DbNull) as any,
-              theme: (questionTheme(q.theme as any, images, fonts) ?? Prisma.DbNull) as any,
-            },
-          }),
-        ),
-      ...segments
-        .filter((sg) => sg.music || sg.theme)
-        .map((sg) =>
-          prisma.segment.update({
-            where: { id: sg.id },
-            data: {
-              music: (segmentMusic(sg.music, remaining, !!sg.eliminationType) ?? Prisma.DbNull) as any,
-              theme: (questionTheme(sg.theme as any, images, fonts) ?? Prisma.DbNull) as any,
-            },
-          }),
-        ),
-      prisma.mediaFile.delete({ where: { id: media.id } }),
-    ]);
-    await fs.rm(path.join(config.uploadDir, media.storedName), { force: true });
+    await deleteMedia(base, media);
     res.status(204).end();
   }),
 );
+
+/**
+ * Deletes one of a quiz's files: takes it out of every music slot and theme that used it, then removes it
+ * (questions and answers using it lose their media through the database's ON DELETE SET NULL).
+ * Also used by the admin page.
+ */
+export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, media: MediaFile) {
+  const rest = await prisma.mediaFile.findMany({ where: { quizId: base.id, NOT: { id: media.id } }, select: { id: true, mimeType: true } });
+  const remaining = new Set(rest.map((m) => m.id));
+  const images = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "image").map((m) => m.id));
+  const fonts = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "font").map((m) => m.id));
+  const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
+  const segments = await prisma.segment.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
+  await prisma.$transaction([
+    prisma.quiz.update({
+      where: { id: base.id },
+      data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, images, fonts) as any },
+    }),
+    ...questions
+      .filter((q) => q.music || q.theme)
+      .map((q) =>
+        prisma.question.update({
+          where: { id: q.id },
+          data: {
+            music: (questionMusic(q.music, remaining, !!q.eliminationType) ?? Prisma.DbNull) as any,
+            theme: (questionTheme(q.theme as any, images, fonts) ?? Prisma.DbNull) as any,
+          },
+        }),
+      ),
+    ...segments
+      .filter((sg) => sg.music || sg.theme)
+      .map((sg) =>
+        prisma.segment.update({
+          where: { id: sg.id },
+          data: {
+            music: (segmentMusic(sg.music, remaining, !!sg.eliminationType) ?? Prisma.DbNull) as any,
+            theme: (questionTheme(sg.theme as any, images, fonts) ?? Prisma.DbNull) as any,
+          },
+        }),
+      ),
+    prisma.mediaFile.delete({ where: { id: media.id } }),
+  ]);
+  await fs.rm(path.join(config.uploadDir, media.storedName), { force: true });
+}

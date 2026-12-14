@@ -6,6 +6,7 @@ import { config } from "../config";
 import { currentUser } from "../auth";
 import { contentHash, quizFlags, reviewOf, asStatus } from "../review";
 import { liveGamesByUser } from "../socket";
+import { deleteMedia } from "./quizzes";
 import type { AdminQuizRow, AdminUserRow, AdminUsersResponse } from "../../../shared/types";
 
 export const adminRouter = Router();
@@ -148,5 +149,37 @@ adminRouter.patch(
     if (!target) return res.status(404).json({ error: "Account not found" });
     await prisma.user.update({ where: { id: target.id }, data: parsed.data });
     res.json({ ok: true });
+  }),
+);
+
+/** Looks up an uploaded file by its id (the end of a /media/… address), e.g. from a copyright notice. */
+adminRouter.get(
+  "/media/:id",
+  wrap(async (req, res) => {
+    const m = await prisma.mediaFile.findUnique({
+      where: { id: String(req.params.id) },
+      include: { quiz: { select: { id: true, title: true, isPublic: true, owner: { select: { login: true } } } } },
+    });
+    if (!m) return res.status(404).json({ error: "No file with that address" });
+    res.json({
+      media: { id: m.id, originalName: m.originalName, mimeType: m.mimeType, size: m.size, url: mediaUrl(m.id)!, createdAt: m.createdAt.toISOString() },
+      quiz: { id: m.quiz.id, title: m.quiz.title, isPublic: m.quiz.isPublic, owner: m.quiz.owner?.login ?? null },
+    });
+  }),
+);
+
+/** Removes a file from its quiz; the owner sees the reason in the editor. */
+const removeSchema = z.object({ reason: z.string().trim().min(1, "Please give a reason for the owner").max(500) });
+adminRouter.delete(
+  "/media/:id",
+  wrap(async (req, res) => {
+    const parsed = removeSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid reason" });
+    const m = await prisma.mediaFile.findUnique({ where: { id: String(req.params.id) }, include: { quiz: true } });
+    if (!m) return res.status(404).json({ error: "No file with that address" });
+    await deleteMedia(m.quiz, m);
+    await prisma.mediaRemoval.create({ data: { quizId: m.quizId, originalName: m.originalName, reason: parsed.data.reason } });
+    console.log(`[admin] removed file ${m.originalName} (${m.id}) from quiz ${m.quizId}: ${parsed.data.reason}`);
+    res.status(204).end();
   }),
 );

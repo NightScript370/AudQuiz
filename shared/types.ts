@@ -571,6 +571,22 @@ export interface AccountInfo {
   storageLimit: number | null;
   /** May open the admin page. */
   isAdmin: boolean;
+  /** Already confirmed it may use the music and videos it uploads. */
+  rightsConfirmed: boolean;
+}
+
+/** A file an admin removed from a quiz, shown to its owner in the editor. */
+export interface MediaRemovalInfo {
+  originalName: string;
+  reason: string;
+  createdAt: string;
+}
+
+/** Site settings the client needs (GET /api/config). */
+export interface SiteConfig {
+  publicUrl: string;
+  /** For the legal pages; empty when not set on the server. */
+  legal: { name: string; email: string };
 }
 
 export interface MeResponse {

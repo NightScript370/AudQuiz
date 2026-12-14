@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { useEffect, useMemo, useState } from "react";
-import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse } from "../../shared/types";
+import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, SiteConfig, MediaRemovalInfo } from "../../shared/types";
 import { themeToCssVars } from "../../shared/types";
 
 // ---------- secret keys travel in the URL fragment (#key=...), never sent to the server in URLs ----------
@@ -71,7 +71,7 @@ async function request<T>(method: string, url: string, opts: { body?: unknown; h
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const issue = data.issues?.[0];
-    throw new Error(issue ? `${data.error}: ${issue.path?.join(".")} ${issue.message}` : data.error ?? `Request failed (${res.status})`);
+    throw Object.assign(new Error(issue ? `${data.error}: ${issue.path?.join(".")} ${issue.message}` : data.error ?? `Request failed (${res.status})`), { status: res.status, data });
   }
   return data as T;
 }
@@ -86,6 +86,8 @@ export interface EditPayload {
   sharing: QuizSharing | null;
   /** Review for the public list (matters only while the quiz is marked public). */
   review: QuizReview;
+  /** Files an admin removed from this quiz, newest first. */
+  removals: MediaRemovalInfo[];
 }
 
 /** A quiz as the admin reads it before approving. */
@@ -95,6 +97,11 @@ export interface AdminQuizPayload {
   review: QuizReview;
   owner: string | null;
   flags: AdminQuizRow["flags"];
+}
+
+export interface AdminMediaLookup {
+  media: MediaInfo & { createdAt: string };
+  quiz: { id: string; title: string; isPublic: boolean; owner: string | null };
 }
 
 export type AdminUserPatch = Partial<Pick<AdminUserRow, "isAdmin" | "unlimited" | "quizLimit" | "storageLimitMb" | "liveGameLimit">>;
@@ -114,10 +121,29 @@ export const api = {
   saveQuiz: (id: string, editKey: string, quiz: QuizInput) =>
     request<{ quiz: QuizFull; review: QuizReview }>("PUT", `/api/quizzes/${id}`, { body: quiz, headers: keyHeader(editKey) }),
   deleteQuiz: (id: string, editKey: string) => request<void>("DELETE", `/api/quizzes/${id}`, { headers: keyHeader(editKey) }),
-  uploadMedia: (id: string, editKey: string, file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return request<MediaInfo>("POST", `/api/quizzes/${id}/media`, { body: form, headers: keyHeader(editKey) });
+  /** Uploads a file; for the first music or video, asks the uploader to confirm their rights and tries again. */
+  uploadMedia: async (id: string, editKey: string, file: File): Promise<MediaInfo> => {
+    const send = (confirmed: boolean) => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<MediaInfo>("POST", `/api/quizzes/${id}/media`, { body: form, headers: { ...keyHeader(editKey), ...(confirmed ? { "x-rights-confirmed": "1" } : {}) } });
+    };
+    // Ask before sending a large file that the server would refuse.
+    if (/^(audio|video)\//.test(file.type) && !me?.user?.rightsConfirmed && !rightsConfirmedHere()) {
+      if (!(await askRights())) throw new Error("Upload cancelled: please confirm you may use this music or video.");
+      const m = await send(true);
+      refreshMe();
+      return m;
+    }
+    try {
+      return await send(rightsConfirmedHere());
+    } catch (e: any) {
+      if (!e?.data?.needsRights) throw e;
+      if (!(await askRights())) throw new Error("Upload cancelled: please confirm you may use this music or video.");
+      const m = await send(true);
+      refreshMe();
+      return m;
+    }
   },
   deleteMedia: (id: string, editKey: string, mediaId: string) =>
     request<void>("DELETE", `/api/quizzes/${id}/media/${mediaId}`, { headers: keyHeader(editKey) }),
@@ -127,6 +153,8 @@ export const api = {
     review: (id: string, approve: boolean, note = "") => request<{ ok: true }>("POST", `/api/admin/quizzes/${id}/review`, { body: { approve, note } }),
     users: () => request<AdminUsersResponse>("GET", "/api/admin/users"),
     setUser: (id: string, patch: AdminUserPatch) => request<{ ok: true }>("PATCH", `/api/admin/users/${id}`, { body: patch }),
+    media: (mediaId: string) => request<AdminMediaLookup>("GET", `/api/admin/media/${encodeURIComponent(mediaId)}`),
+    removeMedia: (mediaId: string, reason: string) => request<void>("DELETE", `/api/admin/media/${encodeURIComponent(mediaId)}`, { body: { reason } }),
   },
 };
 
@@ -166,6 +194,28 @@ export function useMe(): MeResponse | null {
 /** Address that signs in with GitHub and comes back to `returnTo` (default: this page). */
 export function signInUrl(returnTo = window.location.pathname + window.location.search) {
   return `/api/auth/github?return=${encodeURIComponent(returnTo)}`;
+}
+
+// ---------- confirming the right to use uploaded music and videos ----------
+// The server asks once per account (or, without an account, once per browser) before the first music
+// or video upload. RightsDialog (mounted in main.tsx) shows the question.
+
+const RIGHTS_KEY = "audquiz.rightsConfirmed";
+/** Without an account (a quiz from before accounts): this browser already confirmed. */
+const rightsConfirmedHere = () => !me?.user && localStorage.getItem(RIGHTS_KEY) === "1";
+
+let rightsAsker: ((answer: (ok: boolean) => void) => void) | null = null;
+export function setRightsAsker(fn: typeof rightsAsker) {
+  rightsAsker = fn;
+}
+function askRights(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!rightsAsker) return resolve(confirm("Do you have the right to use this music or video?"));
+    rightsAsker((ok) => {
+      if (ok && !me?.user) localStorage.setItem(RIGHTS_KEY, "1");
+      resolve(ok);
+    });
+  });
 }
 
 export async function signOut() {
@@ -308,17 +358,26 @@ export const OPTION_SHAPES = ["▲", "◆", "●", "■", "★", "⬟"];
 
 // ---------- join address (QR code) ----------
 
-let publicOrigin: Promise<string> | null = null;
+let siteConfig: Promise<SiteConfig> | null = null;
+
+/** The server's site settings (join address, legal details), fetched once. */
+export function loadSiteConfig(): Promise<SiteConfig> {
+  siteConfig ??= fetch("/api/config")
+    .then((r) => r.json())
+    .catch((): SiteConfig => ({ publicUrl: "", legal: { name: "", email: "" } }));
+  return siteConfig;
+}
+
+export function useSiteConfig(): SiteConfig | null {
+  const [config, setConfig] = useState<SiteConfig | null>(null);
+  useEffect(() => {
+    loadSiteConfig().then(setConfig);
+  }, []);
+  return config;
+}
 
 /** Origin players use to join: the server's PUBLIC_URL setting, else this browser's address. */
 export function usePublicOrigin(): string {
-  const [origin, setOrigin] = useState(window.location.origin);
-  useEffect(() => {
-    publicOrigin ??= fetch("/api/config")
-      .then((r) => r.json())
-      .then((c: { publicUrl?: string }) => c.publicUrl || window.location.origin)
-      .catch(() => window.location.origin);
-    publicOrigin.then(setOrigin);
-  }, []);
-  return origin;
+  const config = useSiteConfig();
+  return config?.publicUrl || window.location.origin;
 }

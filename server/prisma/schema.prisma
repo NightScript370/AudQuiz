@@ -25,6 +25,8 @@ model User {
   liveGameLimit Int?
   /// May open the admin page (review public quizzes, set account limits)
   isAdmin     Boolean   @default(false)
+  /// When the account confirmed it may use the music and videos it uploads (asked before the first one)
+  rightsConfirmedAt DateTime?
   quizzes     Quiz[]
   sessions    Session[]
   createdAt   DateTime  @default(now())
@@ -84,6 +86,7 @@ model Quiz {
   questions   Question[]
   segments    Segment[]
   media       MediaFile[] @relation("QuizMedia")
+  removals    MediaRemoval[]
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
 
@@ -166,6 +169,18 @@ model Option {
   media      MediaFile? @relation("OptionMedia", fields: [mediaId], references: [id], onDelete: SetNull)
 
   @@index([questionId, order])
+}
+
+/// A file an admin removed from a quiz (e.g. after a copyright notice); the owner sees why in the editor.
+model MediaRemoval {
+  id           String   @id @default(cuid())
+  quizId       String
+  quiz         Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  originalName String
+  reason       String
+  createdAt    DateTime @default(now())
+
+  @@index([quizId])
 }
 
 model MediaFile {

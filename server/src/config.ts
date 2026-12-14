@@ -41,6 +41,9 @@ export const config = {
   freeLiveGames: numberOr(process.env.FREE_LIVE_GAMES, 3),
   /** Games people who aren't signed in can run at the same time, per IP address. */
   anonLiveGamesPerIp: numberOr(process.env.ANON_LIVE_GAMES_PER_IP, 10),
+  /** Shown on the Terms, Privacy and Copyright pages: who runs the site, and where to write. Kept out of the repo. */
+  legalName: (process.env.LEGAL_NAME ?? "").trim(),
+  contactEmail: (process.env.CONTACT_EMAIL ?? "").trim(),
   /** Development only: /api/auth/dev signs in a made-up account without GitHub. Never set this on a real server. */
   devLogin: process.env.DEV_LOGIN === "1",
 };
@@ -52,6 +55,10 @@ if (config.devLogin) {
 }
 if (!config.githubClientId || !config.githubClientSecret) {
   console.warn("[audquiz] GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET are not set: signing in is off.");
+}
+
+if (!config.legalName || !config.contactEmail) {
+  console.warn("[audquiz] LEGAL_NAME / CONTACT_EMAIL are not set: the Terms, Privacy and Copyright pages show placeholders.");
 }
 
 if (!process.env.DATABASE_URL) {

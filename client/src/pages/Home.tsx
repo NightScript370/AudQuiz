@@ -33,9 +33,19 @@ function AccountChip() {
   if (!user) {
     if (!me.github && !me.devLogin) return null;
     return (
-      <a className="btn account-signin" href={me.github ? signInUrl() : `/api/auth/dev?return=${encodeURIComponent(window.location.pathname)}`}>
-        {me.github ? "Sign in with GitHub" : "Sign in (dev)"}
-      </a>
+      <div className="account" ref={box}>
+        <button className="account-signin" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {me.github ? "Sign in" : "Sign in (dev)"}
+        </button>
+        {open && (
+          <div className="account-menu account-signin-menu">
+            <a className="btn primary" href={me.github ? signInUrl() : `/api/auth/dev?return=${encodeURIComponent(window.location.pathname)}`}>
+              {me.github ? "Continue with GitHub" : "Sign in (dev)"}
+            </a>
+            <SignInTerms />
+          </div>
+        )}
+      </div>
     );
   }
   return (
@@ -65,6 +75,15 @@ function AccountChip() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Shown beside every way of signing in. */
+export function SignInTerms() {
+  return (
+    <p className="muted sign-in-terms">
+      By signing in, you agree to the <Link to="/terms">Terms of Service</Link> and <Link to="/privacy">Privacy Policy</Link>.
+    </p>
   );
 }
 
@@ -184,6 +203,9 @@ export default function Home() {
 
       <footer className="landing-footer muted">
         <span>Made by NightScript</span>
+        <Link to="/terms">Terms</Link>
+        <Link to="/privacy">Privacy</Link>
+        <Link to="/copyright">Copyright</Link>
         <a href="https://github.com/NightScript370/AudQuiz" target="_blank" rel="noreferrer">GitHub</a>
       </footer>
     </div>

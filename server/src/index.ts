@@ -37,7 +37,9 @@ app.use("/api/quizzes", quizzesRouter);
 app.use("/api/admin", adminRouter);
 app.use("/media", mediaRouter);
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
-app.get("/api/config", (_req, res) => res.json({ publicUrl: config.publicUrl }));
+app.get("/api/config", (_req, res) =>
+  res.json({ publicUrl: config.publicUrl, legal: { name: config.legalName, email: config.contactEmail } }),
+);
 
 // Serve the built client in production (single port for VPS deployment).
 if (fs.existsSync(config.clientDist)) {

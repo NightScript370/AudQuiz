@@ -91,6 +91,13 @@ Public quizzes now wait for your approval before they're listed; those that were
 The free limits (`FREE_QUIZ_LIMIT`, `FREE_STORAGE_MB`, `FREE_LIVE_GAMES`, `ANON_LIVE_GAMES_PER_IP`) have
 defaults and can be set in `.env` (restart AudQuiz afterwards).
 
+## Legal pages
+
+`./deploy.sh` asks for your name (or company) and a public contact email for the Terms, Privacy and Copyright
+pages (`LEGAL_NAME` and `CONTACT_EMAIL` in `.env`). Both are shown publicly. To get the US DMCA "safe harbor" for
+files people upload, register that contact as your designated agent with the US Copyright Office
+(https://dmca.copyright.gov, a small fee, renewed every 3 years).
+
 ## Changing settings later
 
 - `MAX_UPLOAD_MB` in `.env`: also change `client_max_body_size` in `/etc/nginx/sites-available/audquiz`

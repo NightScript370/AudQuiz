@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { TopBar } from "./Home";
+import { TopBar, SignInTerms } from "./Home";
 import { api, getMyQuizzes, forgetMyQuiz, parseQuizLink, refreshMe, signInUrl, useMe, type MyQuiz } from "../lib";
 import { createLocalQuiz, deleteLocalQuiz, listLocalQuizzes, saveLocalToAccount, type LocalQuizMeta } from "../localQuizzes";
 import type { QuizSummary } from "../../../shared/types";
@@ -76,6 +76,9 @@ export default function Create() {
               Without an account, a new quiz is kept on this device only.
               {me.github && <> <a href={signInUrl()}>Sign in with GitHub</a> to keep quizzes online, open them anywhere and share them.</>}
             </p>
+          )}
+          {me?.github && !user && (
+            <SignInTerms />
           )}
           {user && room === 0 && (
             <div className="row spread">

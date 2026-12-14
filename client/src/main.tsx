@@ -10,6 +10,8 @@ import HostGame from "./pages/HostGame";
 import Admin from "./pages/Admin";
 import Play from "./pages/Play";
 import HostTeamsWindow from "./pages/HostTeamsWindow";
+import { Terms, Privacy, Copyright } from "./pages/Legal";
+import RightsDialog from "./components/RightsDialog";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -23,8 +25,12 @@ createRoot(document.getElementById("root")!).render(
         <Route path="/host-teams" element={<HostTeamsWindow />} />
         <Route path="/play" element={<Play />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/terms" element={<Terms />} />
+        <Route path="/privacy" element={<Privacy />} />
+        <Route path="/copyright" element={<Copyright />} />
         <Route path="*" element={<Home />} />
       </Routes>
+      <RightsDialog />
     </BrowserRouter>
   </StrictMode>,
 );

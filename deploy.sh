@@ -345,6 +345,27 @@ github_config() {
   info "✓ Added GitHub sign-in to .env"
 }
 
+legal_config() {
+  [[ -n $(env_get LEGAL_NAME) && -n $(env_get CONTACT_EMAIL) ]] && { info "✓ Legal pages are set up"; return; }
+  bold "Legal pages"
+  info "The Terms, Privacy and Copyright pages name who runs the site and give a contact email (both shown publicly)."
+  if ! ask "Enter them now?" Y; then
+    warn "Skipped: the legal pages show placeholders. Run ./deploy.sh again to set them."
+    return
+  fi
+  local name email
+  read -r -p "  Your full name (or company): " name
+  read -r -p "  Public contact email (privacy, legal and copyright requests): " email
+  [[ -n $name && -n $email ]] || { warn "Name or email missing; skipped."; return; }
+  {
+    echo ""
+    echo "# Legal pages (added by deploy.sh on $(date -u +%Y-%m-%d))"
+    echo "LEGAL_NAME=\"$name\""
+    echo "CONTACT_EMAIL=$email"
+  } >> .env
+  info "✓ Added the legal pages' name and email to .env"
+}
+
 main() {
   cd "$(dirname "$(readlink -f "$0")")"
   [[ -f package.json && -d server ]] || die "Run this from the AudQuiz repository."
@@ -368,6 +389,7 @@ main() {
     first_time_config
   fi
   github_config
+  legal_config
 
   build_app
   setup_service
