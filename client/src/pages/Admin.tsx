@@ -3,7 +3,7 @@ import MascotModel from "../components/MascotModel";
 import { Link } from "react-router-dom";
 import { TopBar, megabytes } from "./Home";
 import { api, useMe, type AdminQuizPayload, type AdminUserPatch, type AdminMediaLookup } from "../lib";
-import type { AdminQuizRow, AdminUsersResponse, AdminUserRow, AdminStatus, ReviewStatus } from "../../../shared/types";
+import { mascotLines, type AdminQuizRow, type AdminUsersResponse, type AdminUserRow, type AdminStatus, type MascotMoment, type MascotOverride, type ReviewStatus } from "../../../shared/types";
 import Field from "../components/Field";
 
 type Tab = ReviewStatus | "files" | "accounts" | "status";
@@ -152,12 +152,14 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
   return (
     <div className="admin-reader stack">
       {quiz.theme.lobby?.message && <p><strong>Lobby message:</strong> {quiz.theme.lobby.message}</p>}
+      <MascotLines title="Mascot" mascot={quiz.theme.mascot} />
       <ol className="admin-questions">
         {quiz.questions.map((q, i) => {
           const seg = quiz.segments.find((s) => s.start === i && s.count > 0);
           return (
             <li key={q.id}>
               {seg && <div className="admin-segment">Segment: {seg.name}{seg.description ? ` — ${seg.description}` : ""}</div>}
+              {seg && <MascotLines title="Mascot in this segment" mascot={seg.theme?.mascot} />}
               <div>{q.text}</div>
               {q.mediaId && <MediaPreview id={q.mediaId} kind={q.mediaKind} />}
               <ul>
@@ -169,6 +171,7 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
                   </li>
                 ))}
               </ul>
+              <MascotLines title="Mascot on this question" mascot={q.theme?.mascot} />
             </li>
           );
         })}
@@ -208,6 +211,37 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
         {status !== "rejected" && <button className="danger" disabled={busy} onClick={() => decide(false)}>{status === "approved" ? "Remove from the list" : "Turn down"}</button>}
         {error && <span className="error">{error}</span>}
       </div>
+    </div>
+  );
+}
+
+const MOMENT_NAMES: Record<MascotMoment, string> = {
+  lobby: "Lobby",
+  teams: "Team reveal",
+  intro: "Segment title",
+  question: "Question",
+  right: "Right answer",
+  wrong: "Wrong answer",
+  noAnswer: "Nobody answered",
+  leaderboard: "Leaderboard",
+  elimination: "Elimination",
+  final: "Final results",
+};
+
+/** What the mascot says, in order; each version of a moment on its own row. */
+function MascotLines({ title, mascot }: { title: string; mascot: MascotOverride | null | undefined }) {
+  const versions = mascotLines(mascot);
+  if (!versions.length) return null;
+  return (
+    <div className="admin-mascot">
+      <strong>{title}:</strong>
+      <ul>
+        {versions.map((v, i) => (
+          <li key={i}>
+            <span className="muted">{MOMENT_NAMES[v.moment]}:</span> {v.lines.map((line, j) => <span key={j}>{j > 0 && " → "}<bdi>{line}</bdi></span>)}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

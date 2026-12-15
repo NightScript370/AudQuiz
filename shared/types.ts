@@ -179,6 +179,18 @@ export function mascotStepSeconds(step: MascotStep): number {
   return n ? Math.max(2.5, Math.round((1.5 + n * 0.07) * 10) / 10) : 2;
 }
 
+/**
+ * Everything a mascot (or an override of one) has been given to say, for reviewing a quiz: one entry
+ * per version. Includes a hidden mascot's lines, since a segment or question may show it again.
+ */
+export function mascotLines(mascot: MascotOverride | null | undefined): { moment: MascotMoment; lines: string[] }[] {
+  return MASCOT_MOMENTS.flatMap((moment) =>
+    (mascot?.moments?.[moment] ?? [])
+      .map((script) => ({ moment, lines: script.map((s) => s.text.trim()).filter(Boolean) }))
+      .filter((v) => v.lines.length),
+  );
+}
+
 /** Every picture a mascot uses (to load them ahead). */
 export function mascotMediaIds(mascot: Mascot | null | undefined): string[] {
   if (!mascot?.on) return [];

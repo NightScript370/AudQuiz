@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import { prisma, quizInclude, toQuizFull } from "./db";
 import { badWords } from "./wordFilter";
-import type { QuizFull, QuizReview, ReviewStatus, ThemeOverride } from "../../shared/types";
+import { mascotLines, type QuizFull, type QuizReview, type ReviewStatus, type ThemeOverride } from "../../shared/types";
 import { log } from "./log";
 
 /** Keys left out of the content hash: ids are new on every save, and timestamps change anyway. */
@@ -26,7 +26,7 @@ export function quizFlags(quiz: QuizFull): { where: string; words: string[] }[] 
   check("Description", quiz.description);
   check("Lobby message", quiz.theme.lobby?.message);
   const mascot = (where: string, theme: ThemeOverride | null) =>
-    check(`${where} mascot`, Object.values(theme?.mascot?.moments ?? {}).flatMap((scripts) => (scripts ?? []).flat().map((s) => s.text)).join("\n"));
+    check(`${where} mascot`, mascotLines(theme?.mascot).flatMap((v) => v.lines).join("\n"));
   mascot("Quiz", quiz.theme);
   quiz.segments.forEach((s, i) => {
     check(`Segment ${i + 1} name`, s.name);

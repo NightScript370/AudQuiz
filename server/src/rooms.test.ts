@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { RoomRegistry, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
-import { DEFAULT_MASCOT, DEFAULT_THEME, cleanThemeMedia, mascotScripts, mergeMascot, mergeTheme, pickAnimation, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { quizFlags } from "./review";
+import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -372,6 +373,23 @@ mr.close();
     const c = cleanQuiz(with3d.data!, new Map([["bot", kind]]));
     assert.ok(c.ok && c.quiz.theme.mascot!.modelId === kept, "only a 3D model file can be the model");
     assert.ok(c.ok && c.quiz.theme.mascot!.moments.right![0][0].animation === "Wave");
+  }
+
+  // Reviewing: every line is listed in playing order, also a hidden mascot's, and the word filter reads them all.
+  const says = (text: string): MascotStep => ({ text, mediaId: null, seconds: null });
+  const talker: Mascot = { ...base, on: false, moments: { right: [[says("Yes!"), says(" "), says("Well done")], [says("Wow")]], lobby: [[says("Hello")]], wrong: [[says("")]] } };
+  assert.deepEqual(mascotLines(talker), [
+    { moment: "lobby", lines: ["Hello"] },
+    { moment: "right", lines: ["Yes!", "Well done"] },
+    { moment: "right", lines: ["Wow"] },
+  ]);
+  assert.deepEqual(mascotLines({ size: 20 }), []);
+  assert.deepEqual(mascotLines(null), []);
+  for (const moment of MASCOT_MOMENTS) {
+    const mascot: MascotOverride = { moments: { [moment]: [[says("fine")], [says("ok"), says("shit")]] } };
+    assert.equal(mascotLines(mascot).length, 2, `${moment} is listed`);
+    const flags = quizFlags({ ...quiz, questions: [{ ...quiz.questions[0], theme: { mascot } }] });
+    assert.deepEqual(flags.map((f) => f.where), ["Question 1 mascot"], `${moment} is checked`);
   }
 
   // The reaction counts everyone who could answer, and follows host fixes.
