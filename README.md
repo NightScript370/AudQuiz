@@ -133,6 +133,7 @@ server restarts); on Windows use Memurai, or Redis in WSL (`sudo apt install red
 ## Run
 
 - Development: `npm run dev`. The client is at http://localhost:5173 (also reachable from phones on your LAN at your PC's IP), and the API/websocket is on `PORT` (default 3000).
+- Tests: `npm test` (no database needed) and `npm run typecheck`.
 - Production: `npm run build`, then `npm start`. One port serves everything at http://localhost:3000.
 
 ## Deploying to a VPS

@@ -8,7 +8,7 @@
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --target=node20 --outfile=dist/index.js",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx src/rooms.test.ts",
+    "test": "tsx src/rooms.test.ts && tsx src/upload.test.ts",
     "db:migrate": "dotenv -e ../.env -- prisma migrate dev",
     "db:deploy": "dotenv -e ../.env -- prisma migrate deploy",
     "db:generate": "prisma generate"

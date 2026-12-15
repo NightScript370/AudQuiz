@@ -12,6 +12,7 @@
     "build": "npm run build -w client && npm run build -w server",
     "start": "npm run start -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
+    "test": "npm run test -w server && npm run test -w client",
     "db:migrate": "npm run db:migrate -w server",
     "db:deploy": "npm run db:deploy -w server"
   },
