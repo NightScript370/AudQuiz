@@ -77,8 +77,12 @@ export type MascotReaction = "right" | "wrong" | "noAnswer";
 
 /** One picture + textbox, shown before the next one. */
 export interface MascotStep {
-  /** Picture for this step; null = the idle picture. */
+  /** Picture for this step; null = the 3D model, or else the idle picture. */
   mediaId: string | null;
+  /** Name of one of the 3D model's animations (without a picture on this step); missing/null = the idle one. */
+  animation?: string | null;
+  /** Plays the animation through once, then goes back to idle; missing = it loops. */
+  once?: boolean;
   /** Speech bubble; empty = no bubble. */
   text: string;
   /** How long it stays (automatic advance only); null = by the length of the text. */
@@ -98,8 +102,14 @@ export type MascotSide = (typeof MASCOT_SIDES)[number];
 
 export interface Mascot {
   on: boolean;
-  /** Shown while it has nothing to say. */
+  /** Shown while it has nothing to say, and in place of a 3D model that can't be shown. */
   idleMediaId: string | null;
+  /** The character as a 3D model (a .glb file); missing/null = pictures only. */
+  modelId?: string | null;
+  /** The model's animation while idle; missing/null = picked automatically (see `pickAnimation`). */
+  idleAnimation?: string | null;
+  /** How far the model is turned, in degrees; missing = 0 (facing the audience). */
+  turn?: number;
   side: MascotSide;
   /** Height in percent of the screen's height. */
   size: number;
@@ -118,6 +128,7 @@ export const MASCOT_LIMITS = {
   size: { min: 10, max: 60 },
   happyPercent: { min: 1, max: 100 },
   seconds: { min: 1, max: 60 },
+  turn: { min: -180, max: 180 },
   textLength: 300,
   /** Safety caps on one save, far above what a quiz needs. */
   steps: 50,
@@ -134,10 +145,25 @@ export function mergeMascot(base: Mascot | null | undefined, override: MascotOve
   return { ...from, ...set, moments: { ...from.moments, ...override.moments } };
 }
 
+/** Whether a step does anything: it has text, a picture, or an animation of the mascot's model. */
+export function mascotStepActs(mascot: Mascot, step: MascotStep): boolean {
+  return !!step.text.trim() || !!step.mediaId || (!!mascot.modelId && !!step.animation);
+}
+
+/**
+ * The animation to play out of a model's `names`: the wanted one, else the idle one (after switching
+ * to another model, a step's animation may not exist), else one called "idle…", else the first.
+ */
+export function pickAnimation(names: string[], wanted: string | null | undefined, idle: string | null | undefined): string | null {
+  if (wanted && names.includes(wanted)) return wanted;
+  if (idle && names.includes(idle)) return idle;
+  return names.find((n) => /idle/i.test(n)) ?? names[0] ?? null;
+}
+
 /** What the mascot can play at a moment: empty steps and scripts left out, nothing while it's hidden. */
 export function mascotScripts(mascot: Mascot | null | undefined, moment: MascotMoment): MascotScript[] {
   if (!mascot?.on) return [];
-  const scripts = (mascot.moments[moment] ?? []).map((s) => s.filter((st) => st.text.trim() || st.mediaId)).filter((s) => s.length);
+  const scripts = (mascot.moments[moment] ?? []).map((s) => s.filter((st) => mascotStepActs(mascot, st))).filter((s) => s.length);
   return !scripts.length && moment === "noAnswer" ? mascotScripts(mascot, "wrong") : scripts;
 }
 
@@ -160,11 +186,12 @@ export function mascotMediaIds(mascot: Mascot | null | undefined): string[] {
   return [...new Set(ids.filter((id): id is string => !!id))];
 }
 
-/** Clears mascot pictures that are not among `images`; its texts stay. */
-function cleanMascotMedia(m: MascotOverride, images: Set<string>): MascotOverride {
+/** Clears mascot pictures that are not among `images`, and a model not among `models`; its texts stay. */
+function cleanMascotMedia(m: MascotOverride, images: Set<string>, models?: Set<string>): MascotOverride {
   const keep = (id: string | null) => (id && images.has(id) ? id : null);
   const out: MascotOverride = { ...m };
   if (m.idleMediaId !== undefined) out.idleMediaId = keep(m.idleMediaId);
+  if (m.modelId && models && !models.has(m.modelId)) out.modelId = null;
   if (m.moments) {
     out.moments = Object.fromEntries(
       Object.entries(m.moments).map(([k, scripts]) => [k, (scripts ?? []).map((s) => s.map((st) => ({ ...st, mediaId: keep(st.mediaId) })))]),
@@ -304,7 +331,7 @@ export const BACKDROP_LIMITS = {
  * Drops background-effect pictures that are not (or no longer) among the quiz's own images.
  * A pattern left without its picture, or a falling layer left with none, is removed.
  */
-export function cleanThemeMedia<T extends ThemeOverride | null | undefined>(theme: T, images: Set<string>, fonts?: Set<string>): T {
+export function cleanThemeMedia<T extends ThemeOverride | null | undefined>(theme: T, images: Set<string>, fonts?: Set<string>, models?: Set<string>): T {
   if (!theme) return theme;
   const out: ThemeOverride = { ...theme };
   const b = theme.backdrop;
@@ -327,7 +354,7 @@ export function cleanThemeMedia<T extends ThemeOverride | null | undefined>(them
     const ids = theme.celebration.mediaIds.filter((id) => images.has(id));
     out.celebration = ids.length ? { ...theme.celebration, mediaIds: ids } : null;
   }
-  if (theme.mascot) out.mascot = cleanMascotMedia(theme.mascot, images);
+  if (theme.mascot) out.mascot = cleanMascotMedia(theme.mascot, images, models);
   if (theme.fontMediaId !== undefined && fonts) out.fontMediaId = theme.fontMediaId && fonts.has(theme.fontMediaId) ? theme.fontMediaId : null;
   return out as T;
 }
@@ -490,7 +517,7 @@ export interface OptionInput {
 
 // ---------- Question & answer media ----------
 
-export type MediaKind = "image" | "video" | "audio" | "font";
+export type MediaKind = "image" | "video" | "audio" | "font" | "model";
 
 /** Upload types accepted for each kind (SVG is excluded: it can carry scripts). */
 export const MEDIA_MIME: Record<MediaKind, readonly string[]> = {
@@ -498,17 +525,21 @@ export const MEDIA_MIME: Record<MediaKind, readonly string[]> = {
   video: ["video/mp4", "video/webm", "video/ogg"],
   audio: ["audio/"], // any audio type (prefix)
   font: ["font/woff2", "font/woff", "font/ttf", "font/otf"],
+  model: ["model/gltf-binary"],
 };
 
-/** Font files by extension (browsers often send no useful type for them). */
-export const FONT_EXTENSIONS: Record<string, string> = { ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf" };
+/** Font and 3D model files by extension (browsers often send no useful type for them). */
+export const EXTENSION_MIME: Record<string, string> = { ".glb": "model/gltf-binary", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf" };
 
 export function mediaKindOf(mime: string): MediaKind | null {
-  for (const kind of ["image", "video", "audio", "font"] as const) {
+  for (const kind of ["image", "video", "audio", "font", "model"] as const) {
     if (MEDIA_MIME[kind].some((m) => (m.endsWith("/") ? mime.startsWith(m) : mime === m))) return kind;
   }
   return null;
 }
+
+/** Kinds whose first upload asks the uploader to confirm they may use such files. */
+export const needsRights = (kind: MediaKind | null) => kind === "audio" || kind === "video" || kind === "model";
 
 /** When the answer timer of a question with a video/audio clip starts. */
 export const TIMER_STARTS = ["with_question", "after_media"] as const;
@@ -789,7 +820,7 @@ export interface AccountInfo {
   storageLimit: number | null;
   /** May open the admin page. */
   isAdmin: boolean;
-  /** Already confirmed it may use the music and videos it uploads. */
+  /** Already confirmed it may use the music, videos and 3D models it uploads. */
   rightsConfirmed: boolean;
 }
 

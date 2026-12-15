@@ -918,7 +918,7 @@ export class Room {
           isCorrect: (showResults || this.phase === "leaderboard") && !this.voidedAt(this.questionIndex) ? this.correctAt(this.questionIndex)[k] : false,
           mediaUrl: mediaUrl(o.mediaId),
         })),
-        media: q.mediaId && q.mediaKind && q.mediaKind !== "font" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
+        media: q.mediaId && q.mediaKind && q.mediaKind !== "font" && q.mediaKind !== "model" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
         awaitingMedia: this.awaitingMedia,
         mascotHolds: this.mascotHolds(),
         timeLimitSec: q.timeLimitSec,

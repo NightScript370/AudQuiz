@@ -27,8 +27,8 @@ export const SERVER_MESSAGES = {
   noHostAccess: () => "Quiz not found, or you don't have access to host it",
   answerNeedsContent: (p: { question: number }) => `Question ${p.question}: each answer needs text or a picture`,
   invalidQuiz: () => "Invalid quiz",
-  badFileType: () => "Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg), an audio file or a font (WOFF2, WOFF, TTF, OTF)",
-  confirmRights: () => "Please confirm you may use this music or video first.",
+  badFileType: () => "Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg), an audio file, a font (WOFF2, WOFF, TTF, OTF) or a 3D model (GLB)",
+  confirmRights: () => "Please confirm you may use this music, video or 3D model first.",
   mediaNotFound: () => "Media not found",
   storageFull: (p: { limitMb: number; editor: boolean }) =>
     p.editor

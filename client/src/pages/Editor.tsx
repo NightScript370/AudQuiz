@@ -304,16 +304,17 @@ export default function Editor() {
     const ids = new Set(m.map((x) => x.id));
     const images = new Set(m.filter((x) => mediaKindOf(x.mimeType) === "image").map((x) => x.id));
     const fonts = new Set(m.filter((x) => mediaKindOf(x.mimeType) === "font").map((x) => x.id));
+    const models = new Set(m.filter((x) => mediaKindOf(x.mimeType) === "model").map((x) => x.id));
     setDraft((d) => d && {
       ...d,
-      theme: cleanThemeMedia(d.theme, images, fonts),
+      theme: cleanThemeMedia(d.theme, images, fonts, models),
       music: scrubMusic(d.music, ids),
       segments: d.segments.map((sg) => {
         const sm = sg.music && scrubMusic(sg.music, ids);
         return {
           ...sg,
           music: sm && Object.keys(sm).length ? sm : null,
-          theme: cleanThemeMedia(sg.theme, images, fonts),
+          theme: cleanThemeMedia(sg.theme, images, fonts, models),
           mediaId: sg.mediaId && images.has(sg.mediaId) ? sg.mediaId : null,
         };
       }),
@@ -322,7 +323,7 @@ export default function Editor() {
         return {
           ...q,
           music: qm && Object.keys(qm).length ? qm : null,
-          theme: cleanThemeMedia(q.theme, images, fonts),
+          theme: cleanThemeMedia(q.theme, images, fonts, models),
           mediaId: q.mediaId && ids.has(q.mediaId) ? q.mediaId : null,
           options: q.options.map((o) => ({ ...o, mediaId: o.mediaId && ids.has(o.mediaId) ? o.mediaId : null })),
         };

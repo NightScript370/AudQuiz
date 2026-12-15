@@ -67,8 +67,8 @@ export function Terms() {
         replaced over time.
       </p>
       <p>
-        You must have the right to use everything you upload. That includes music, videos, pictures and fonts.
-        Before your first music or video upload we ask you to confirm this. Playing a song at a private event may be
+        You must have the right to use everything you upload. That includes music, videos, pictures, fonts and 3D models.
+        Before your first music, video or 3D model upload we ask you to confirm this. Playing a song at a private event may be
         fine where you are, while sharing it publicly may need permission from whoever owns it. If you aren't sure,
         use material you made yourself or that is licensed for this use. See our <Link to="/copyright">Copyright policy</Link>.
       </p>
@@ -167,9 +167,9 @@ export function Privacy() {
         act on your GitHub account.
       </p>
       <p>
-        We also keep what you create: your quizzes, the files you upload (pictures, music, videos, fonts), their
+        We also keep what you create: your quizzes, the files you upload (pictures, music, videos, fonts, 3D models), their
         sharing settings and review status, the anonymous reports of games you hosted (see above), and, if
-        applicable, the date you confirmed you may use the music and videos you upload.
+        applicable, the date you confirmed you may use the music, videos and 3D models you upload.
       </p>
 
       <h2>Quizzes kept on your device</h2>
@@ -247,7 +247,7 @@ export function Copyright() {
   return (
     <LegalPage title="Copyright policy">
       <p>
-        AudQuiz lets people upload music, videos, pictures and fonts to their quizzes. Uploaders must have the right to
+        AudQuiz lets people upload music, videos, pictures, fonts and 3D models to their quizzes. Uploaders must have the right to
         use them (see the <Link to="/terms">Terms of Service</Link>). We respect copyright and respond to notices of
         infringement under the US Digital Millennium Copyright Act (DMCA).
       </p>

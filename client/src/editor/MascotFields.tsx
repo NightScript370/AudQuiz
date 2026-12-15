@@ -3,12 +3,14 @@ import Field from "../components/Field";
 import { ACCEPT, MediaPicker, Slider } from "./fields";
 import { MediaMenu } from "./MediaMenu";
 import type { MascotPlay } from "./preview";
+import { useModelAnimations, type ModelAnimation } from "./glb";
 import { useT } from "../i18n";
 import {
   DEFAULT_MASCOT,
   MASCOT_ADVANCE,
   MASCOT_LIMITS,
   MASCOT_SIDES,
+  mascotStepActs,
   mascotStepSeconds,
   mergeMascot,
   type Mascot,
@@ -24,14 +26,13 @@ import {
 type Upload = (file: File) => Promise<MediaInfo>;
 const EMPTY_STEP: MascotStep = { mediaId: null, text: "", seconds: null };
 const L = MASCOT_LIMITS;
-const says = (s: MascotStep) => !!s.text.trim() || !!s.mediaId;
 
 /** Steps being tried out on the stage, with functions to (re)start and stop them. */
 export function useMascotPlay(): [MascotPlay | null, (steps: MascotScript) => void, () => void] {
   const [play, setPlay] = useState<MascotPlay | null>(null);
   return [
     play,
-    (steps) => setPlay((p) => ({ n: (p?.n ?? 0) + 1, steps: steps.filter(says) })),
+    (steps) => setPlay((p) => ({ n: (p?.n ?? 0) + 1, steps })),
     () => setPlay((p) => p && { n: p.n + 1, steps: [] }),
   ];
 }
@@ -49,6 +50,9 @@ export function ScriptsEditor({ scripts, mascot, media, onUpload, onChange, onPl
   const m = useT().editor.mascot;
   const urlOf = (id: string | null) => media.find((x) => x.id === id)?.url;
   const idle = urlOf(mascot.idleMediaId);
+  const model = urlOf(mascot.modelId ?? null);
+  const animations = useModelAnimations(model);
+  const acts = (s: MascotStep) => mascotStepActs(mascot, s);
   const setScript = (v: number, script: MascotScript) => onChange(scripts.map((s, i) => (i === v ? script : s)));
   return (
     <div className="stack">
@@ -64,7 +68,7 @@ export function ScriptsEditor({ scripts, mascot, media, onUpload, onChange, onPl
             <div className="mascot-script-head">
               <strong>{m.version(v + 1)}</strong>
               <div className="spacer" />
-              <button type="button" disabled={!script.some(says)} onClick={() => onPlay(script)}>{m.play}</button>
+              <button type="button" disabled={!script.some(acts)} onClick={() => onPlay(script.filter(acts))}>{m.play}</button>
               <button type="button" className="danger" aria-label={m.removeVersion(v + 1)} title={m.removeVersion(v + 1)} onClick={() => onChange(scripts.filter((_, i) => i !== v))}>✕</button>
             </div>
             <ol className="mascot-steps">
@@ -82,11 +86,24 @@ export function ScriptsEditor({ scripts, mascot, media, onUpload, onChange, onPl
                       onChange={(mediaId) => setStep(i, { mediaId })}
                       onUpload={onUpload}
                     >
-                      {own ? <img src={own} alt="" /> : idle ? <img className="inherited" src={idle} alt="" /> : "🖼"}
+                      {own ? <img src={own} alt="" /> : model ? "🧍" : idle ? <img className="inherited" src={idle} alt="" /> : "🖼"}
                     </MediaMenu>
                     <Field label={m.says}>
                       <textarea rows={2} maxLength={L.textLength} value={step.text} dir="auto" onChange={(e) => setStep(i, { text: e.target.value })} />
                     </Field>
+                    {model && !step.mediaId && (
+                      <div className="mascot-step-tools">
+                        <AnimationSelect label={m.animation} value={step.animation} emptyLabel={m.idleAnimation} animations={animations} onChange={(animation) => setStep(i, animation ? { animation } : { animation: null, once: false })} />
+                        {step.animation && (
+                          <Field label={m.plays}>
+                            <select value={step.once ? "once" : "loop"} onChange={(e) => setStep(i, { once: e.target.value === "once" })}>
+                              <option value="loop">{m.loop}</option>
+                              <option value="once">{m.once}</option>
+                            </select>
+                          </Field>
+                        )}
+                      </div>
+                    )}
                     <div className="mascot-step-tools">
                       {mascot.advance === "auto" && (
                         <Field label={step.seconds === null ? m.secondsAuto(mascotStepSeconds(step)) : m.seconds}>
@@ -120,6 +137,27 @@ export function ScriptsEditor({ scripts, mascot, media, onUpload, onChange, onPl
   );
 }
 
+/** One of a model's animations, with its length. A chosen one the model doesn't have stays listed, marked. */
+function AnimationSelect({ label, value, emptyLabel, animations, onChange }: {
+  label: string;
+  value: string | null | undefined;
+  emptyLabel: string;
+  animations: ModelAnimation[] | "broken" | null;
+  onChange: (name: string | null) => void;
+}) {
+  const m = useT().editor.mascot;
+  const list = animations === "broken" ? [] : animations;
+  return (
+    <Field label={label}>
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">{emptyLabel}</option>
+        {value && !list?.some((a) => a.name === value) && <option value={value}>{list ? `⚠ ${m.notInModel(value)}` : value}</option>}
+        {list?.map((a) => <option key={a.name} value={a.name}>{m.animationOption(a.name, Math.round(a.seconds * 10) / 10)}</option>)}
+      </select>
+    </Field>
+  );
+}
+
 /**
  * The character's settings (picture, corner, size, how steps move on, when it's happy). With `base`
  * it edits overrides: each setting has a switch, and without it the inherited one stays.
@@ -135,8 +173,9 @@ export function MascotCharacter({ value, base, media, onUpload, onChange }: {
   const m = t.editor.mascot;
   const now = mergeMascot(base ?? DEFAULT_MASCOT, value)!;
   const set = (patch: MascotOverride) => onChange({ ...value, ...patch });
+  const animations = useModelAnimations(media.find((x) => x.id === now.modelId)?.url);
   // One setting: as is for the quiz-wide mascot, behind a "change it here" switch for overrides.
-  const item = (key: "idleMediaId" | "side" | "size" | "advance" | "happyPercent", name: string, control: ReactNode) => {
+  const item = (key: "modelId" | "idleAnimation" | "turn" | "idleMediaId" | "side" | "size" | "advance" | "happyPercent", name: string, control: ReactNode) => {
     if (!base) return <div>{control}</div>;
     const changed = value[key] !== undefined;
     return (
@@ -146,7 +185,7 @@ export function MascotCharacter({ value, base, media, onUpload, onChange }: {
             type="checkbox"
             checked={changed}
             onChange={(e) => {
-              if (e.target.checked) return set({ [key]: now[key] });
+              if (e.target.checked) return set({ [key]: now[key] ?? (key === "turn" ? 0 : null) });
               const { [key]: _, ...rest } = value;
               onChange(rest);
             }}
@@ -159,8 +198,21 @@ export function MascotCharacter({ value, base, media, onUpload, onChange }: {
   };
   return (
     <div className="stack">
+      {item("modelId", m.model,
+        <>
+          <MediaPicker floatLabel={m.model} value={now.modelId ?? null} media={media} kinds={["model"]} accept={ACCEPT.model} emptyLabel={m.noModel} onChange={(modelId) => set({ modelId })} onUpload={onUpload} />
+          {now.modelId && animations === "broken" && <p className="error" role="alert">{m.brokenModel}</p>}
+          {now.modelId && animations?.length === 0 && <p className="muted hint">{m.noAnimations}</p>}
+        </>)}
+      {now.modelId && item("idleAnimation", m.idleAnimation,
+        <AnimationSelect label={m.idleAnimation} value={now.idleAnimation} emptyLabel={m.automatic} animations={animations} onChange={(idleAnimation) => set({ idleAnimation })} />)}
+      {now.modelId && item("turn", m.turn,
+        <Slider label={m.turn} value={now.turn ?? 0} min={L.turn.min} max={L.turn.max} step={5} unit="°" onChange={(turn) => set({ turn })} />)}
       {item("idleMediaId", m.idlePicture,
-        <MediaPicker floatLabel={m.idlePicture} value={now.idleMediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel={t.editor.noPicture} onChange={(idleMediaId) => set({ idleMediaId })} onUpload={onUpload} />)}
+        <>
+          <MediaPicker floatLabel={m.idlePicture} value={now.idleMediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel={t.editor.noPicture} onChange={(idleMediaId) => set({ idleMediaId })} onUpload={onUpload} />
+          {now.modelId && <p className="muted hint">{m.fallbackHint}</p>}
+        </>)}
       {item("side", m.side,
         <Field label={m.side}>
           <select value={now.side} onChange={(e) => set({ side: e.target.value as MascotSide })}>

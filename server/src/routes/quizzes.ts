@@ -44,7 +44,8 @@ import {
   REVEAL_KINDS,
   VIGNETTE_KINDS,
   NEW_QUIZ_THEME,
-  FONT_EXTENSIONS,
+  EXTENSION_MIME,
+  needsRights,
   mediaKindOf,
   QUIZ_ONLY_THEME_KEYS,
   type MediaInfo,
@@ -101,12 +102,17 @@ const celebrationSchema = z.object({
 const ML = MASCOT_LIMITS;
 const mascotStepSchema = z.object({
   mediaId: z.string().max(64).nullable(),
+  animation: z.string().max(200).nullable().optional(),
+  once: z.boolean().optional(),
   text: z.string().max(ML.textLength),
   seconds: z.number().min(ML.seconds.min).max(ML.seconds.max).nullable(),
 });
 const mascotSchema = z.object({
   on: z.boolean(),
   idleMediaId: z.string().max(64).nullable(),
+  modelId: z.string().max(64).nullable().optional(),
+  idleAnimation: z.string().max(200).nullable().optional(),
+  turn: z.number().min(ML.turn.min).max(ML.turn.max).optional(),
   side: z.enum(MASCOT_SIDES),
   size: z.number().min(ML.size.min).max(ML.size.max),
   advance: z.enum(MASCOT_ADVANCE),
@@ -289,10 +295,10 @@ function segmentMusic(raw: unknown, ownMedia: Set<string>, hasElimination: boole
 }
 
 /** A question's theme override: quiz-only fields dropped, media checked; null when nothing is left. */
-function questionTheme(theme: Record<string, unknown> | null | undefined, images: Set<string>, fonts: Set<string>) {
+function questionTheme(theme: Record<string, unknown> | null | undefined, images: Set<string>, fonts: Set<string>, models: Set<string>) {
   if (!theme) return null;
   const rest = Object.fromEntries(Object.entries(theme).filter(([k]) => !(QUIZ_ONLY_THEME_KEYS as readonly string[]).includes(k)));
-  const cleaned = cleanThemeMedia(rest as any, images, fonts);
+  const cleaned = cleanThemeMedia(rest as any, images, fonts, models);
   return cleaned && Object.keys(cleaned).length ? cleaned : null;
 }
 
@@ -451,6 +457,7 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
   const ownMedia = ofKind("audio"); // music = audio only
   const ownImages = ofKind("image");
   const ownFonts = ofKind("font");
+  const ownModels = ofKind("model");
   const questionMedia = (id: string | null | undefined) => {
     const k = id ? kinds.get(id) : undefined;
     return k === "image" || k === "video" || k === "audio" ? id! : null;
@@ -471,7 +478,7 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
       showIntro: seg.showIntro,
       start: seg.start,
       count: seg.count,
-      theme: questionTheme(seg.theme, ownImages, ownFonts),
+      theme: questionTheme(seg.theme, ownImages, ownFonts, ownModels),
       music: segmentMusic(seg.music, ownMedia, !!rule) ?? null,
       transition: seg.transition,
       defaultTimeLimitSec: seg.defaultTimeLimitSec,
@@ -489,7 +496,7 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
       text: q.text,
       timeLimitSec: q.timeLimitSec,
       transition: q.transition,
-      theme: questionTheme(q.theme, ownImages, ownFonts),
+      theme: questionTheme(q.theme, ownImages, ownFonts, ownModels),
       music: questionMusic(q.music, ownMedia) ?? null,
       mediaId,
       mediaKind: mediaId ? kinds.get(mediaId) ?? null : null,
@@ -505,7 +512,7 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
       description: input.description,
       isPublic: input.isPublic,
       mode: input.mode,
-      theme: { ...DEFAULT_THEME, ...cleanThemeMedia(input.theme, ownImages, ownFonts) },
+      theme: { ...DEFAULT_THEME, ...cleanThemeMedia(input.theme, ownImages, ownFonts, ownModels) },
       transition: input.transition,
       music: cleanMusic(input.music, QUIZ_MUSIC_KEYS, ownMedia),
       shuffleQuestions: input.shuffleQuestions ?? false,
@@ -620,10 +627,20 @@ quizzesRouter.delete(
 
 // ---------- media (music, question and answer media) ----------
 
-/** The file's type; font files are recognized by extension, since browsers often send none for them. */
+/** The file's type; fonts and 3D models are recognized by extension, since browsers often send none for them. */
 function uploadMime(file: { mimetype: string; originalname: string }) {
-  const font = FONT_EXTENSIONS[path.extname(file.originalname).toLowerCase()];
-  return font ?? file.mimetype;
+  return EXTENSION_MIME[path.extname(file.originalname).toLowerCase()] ?? file.mimetype;
+}
+
+/** A .glb file starts with "glTF". */
+async function isGlb(file: string): Promise<boolean> {
+  const f = await fs.open(file);
+  try {
+    const { buffer, bytesRead } = await f.read(Buffer.alloc(4), 0, 4, 0);
+    return bytesRead === 4 && buffer.toString("latin1") === "glTF";
+  } finally {
+    await f.close();
+  }
 }
 
 const upload = multer({
@@ -671,10 +688,14 @@ quizzesRouter.post(
         }
         const file = req.file;
         if (!file) return res.status(400).json(msg("badFileType"));
-        // Music and videos: the uploader confirms (once per account) that they may use them.
+        // Music, videos and 3D models: the uploader confirms (once per account) that they may use them.
         const mime = uploadMime(file);
         const kind = mediaKindOf(mime);
-        if (kind === "audio" || kind === "video") {
+        if (kind === "model" && !(await isGlb(file.path))) {
+          await fs.rm(file.path, { force: true });
+          return res.status(400).json(msg("badFileType"));
+        }
+        if (needsRights(kind)) {
           const user = await currentUser(req);
           const confirmedNow = req.header("x-rights-confirmed") === "1";
           if (!user?.rightsConfirmedAt && !confirmedNow) {
@@ -728,12 +749,13 @@ export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, me
   const remaining = new Set(rest.map((m) => m.id));
   const images = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "image").map((m) => m.id));
   const fonts = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "font").map((m) => m.id));
+  const models = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "model").map((m) => m.id));
   const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
   const segments = await prisma.segment.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
   await prisma.$transaction([
     prisma.quiz.update({
       where: { id: base.id },
-      data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, images, fonts) as any },
+      data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, images, fonts, models) as any },
     }),
     ...questions
       .filter((q) => q.music || q.theme)
@@ -742,7 +764,7 @@ export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, me
           where: { id: q.id },
           data: {
             music: (questionMusic(q.music, remaining, !!q.eliminationType) ?? Prisma.DbNull) as any,
-            theme: (questionTheme(q.theme as any, images, fonts) ?? Prisma.DbNull) as any,
+            theme: (questionTheme(q.theme as any, images, fonts, models) ?? Prisma.DbNull) as any,
           },
         }),
       ),
@@ -753,7 +775,7 @@ export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, me
           where: { id: sg.id },
           data: {
             music: (segmentMusic(sg.music, remaining, !!sg.eliminationType) ?? Prisma.DbNull) as any,
-            theme: (questionTheme(sg.theme as any, images, fonts) ?? Prisma.DbNull) as any,
+            theme: (questionTheme(sg.theme as any, images, fonts, models) ?? Prisma.DbNull) as any,
           },
         }),
       ),

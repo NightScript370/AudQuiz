@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import LiveRegion from "./LiveRegion";
+import MascotModel from "./MascotModel";
 import { mediaSrc } from "../lib";
 import {
   mascotMediaIds,
@@ -18,6 +19,7 @@ const TYPE_MS = 24;
 export interface MascotPlayer {
   mascot: Mascot | null;
   steps: MascotScript;
+  runKey: string;
   /** Number of the step showing (counts past the last one when done). */
   index: number;
   /** The step on screen; null = idle. */
@@ -61,7 +63,7 @@ export function useMascotPlayer(mascot: Mascot | null | undefined, steps: Mascot
     if (step.text.trim() && !typed.current && !full) setPos({ key: runKey, index, full: true });
     else setPos({ key: runKey, index: index + 1, full: false });
   };
-  return { mascot: on ? mascot! : null, steps, index, step, full, typed, press };
+  return { mascot: on ? mascot! : null, steps, runKey, index, step, full, typed, press };
 }
 
 /** Picks one of the moment's scripts for each run, not the same one twice in a row. */
@@ -81,15 +83,18 @@ export function useMascotScript(mascot: Mascot | null | undefined, moment: Masco
 
 /** Class and style for the stage body, so its content leaves room for the mascot's picture. */
 export function mascotRoom({ mascot, steps }: MascotPlayer): { className: string; style?: CSSProperties } {
-  if (!mascot || !(mascot.idleMediaId || steps.some((s) => s.mediaId))) return { className: "" };
+  if (!mascot || !(mascot.idleMediaId || mascot.modelId || steps.some((s) => s.mediaId))) return { className: "" };
   return { className: `mascot-${mascot.side}`, style: { "--aq-mascot": mascot.size } as CSSProperties };
 }
 
 /** The mascot's picture and speech bubble, in its corner of the stage (above the QR code when there is one). */
 export function MascotView({ player, qr }: { player: MascotPlayer; qr: boolean }) {
-  const { mascot, step, steps, index, full, typed, press } = player;
+  const { mascot, step, steps, runKey, index, full, typed, press } = player;
+  /** A model that couldn't be shown: the idle picture takes its place. */
+  const [failed, setFailed] = useState<string | null>(null);
   if (!mascot) return null;
-  const picture = step?.mediaId ?? mascot.idleMediaId;
+  const model = mascot.modelId && mascot.modelId !== failed ? mascot.modelId : null;
+  const picture = step?.mediaId ?? (model ? null : mascot.idleMediaId);
   const byKey = mascot.advance === "key";
   const text = step?.text.trim() ?? "";
   return (
@@ -99,9 +104,24 @@ export function MascotView({ player, qr }: { player: MascotPlayer; qr: boolean }
       onClick={byKey && step ? press : undefined}
     >
       <LiveRegion message={text} />
+      {model && (
+        // Stays loaded behind a step's picture, ready for the next step.
+        <div className={`aq-mascot-model ${picture ? "behind" : ""}`}>
+          <MascotModel
+            url={mediaSrc(`/media/${model}`)}
+            animation={step?.animation}
+            idle={mascot.idleAnimation}
+            once={!!step?.animation && !!step.once}
+            turn={mascot.turn}
+            playKey={`${runKey}-${index}`}
+            hidden={!!picture}
+            onFail={() => setFailed(model)}
+          />
+        </div>
+      )}
       {picture && <img key={`${picture}-${step ? index : "idle"}`} className={step ? "hop" : ""} src={mediaSrc(`/media/${picture}`)} alt="" />}
       {text && (
-        <div className={`aq-mascot-bubble ${picture ? "" : "alone"}`} dir="auto" aria-hidden="true">
+        <div className={`aq-mascot-bubble ${picture || model ? "" : "alone"}`} dir="auto" aria-hidden="true">
           <Typing key={`${index}-${text}-${steps.length}`} text={text} full={full} typed={typed} maxMs={byKey ? Infinity : mascotStepSeconds(step!) * 600} />
           {byKey && <span className="aq-mascot-more">▼</span>}
         </div>

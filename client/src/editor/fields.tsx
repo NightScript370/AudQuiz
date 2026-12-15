@@ -1,4 +1,5 @@
 import Field from "../components/Field";
+import MascotModel from "../components/MascotModel";
 import { useRef, useState } from "react";
 import { useUploadedFont } from "../components/ThemeExtras";
 import AnswerTextPicker from "./AnswerTextPicker";
@@ -124,13 +125,14 @@ export function MediaManager({ media, onMedia, upload: send, deleteMedia }: {
   );
 }
 
-export const KIND_ICON: Record<MediaKind, string> = { image: "🖼️", video: "🎬", audio: "🎵", font: "🔤" };
+export const KIND_ICON: Record<MediaKind, string> = { image: "🖼️", video: "🎬", audio: "🎵", font: "🔤", model: "🧍" };
 export const FONT_ACCEPT = ".woff2,.woff,.ttf,.otf";
 
 export const ACCEPT = {
-  all: [...MEDIA_MIME.image, ...MEDIA_MIME.video, "audio/*", FONT_ACCEPT].join(","),
+  all: [...MEDIA_MIME.image, ...MEDIA_MIME.video, "audio/*", FONT_ACCEPT, ".glb"].join(","),
   question: [...MEDIA_MIME.image, ...MEDIA_MIME.video, "audio/*"].join(","),
   image: MEDIA_MIME.image.join(","),
+  model: ".glb",
 };
 
 export function MediaThumb({ m }: { m: MediaInfo }) {
@@ -138,6 +140,7 @@ export function MediaThumb({ m }: { m: MediaInfo }) {
   if (kind === "image") return <img src={m.url} alt="" className="media-thumb" />;
   if (kind === "video") return <video src={m.url} controls preload="metadata" className="media-thumb" />;
   if (kind === "font") return <FontSample m={m} />;
+  if (kind === "model") return <span className="media-thumb model-thumb"><MascotModel url={m.url} /></span>;
   return <audio src={m.url} controls preload="none" style={{ height: 32 }} />;
 }
 

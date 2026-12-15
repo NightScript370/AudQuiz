@@ -123,7 +123,7 @@ export const api = {
   saveQuiz: (id: string, editKey: string, quiz: QuizInput) =>
     request<{ quiz: QuizFull; review: QuizReview }>("PUT", `/api/quizzes/${id}`, { body: quiz, headers: keyHeader(editKey) }),
   deleteQuiz: (id: string, editKey: string) => request<void>("DELETE", `/api/quizzes/${id}`, { headers: keyHeader(editKey) }),
-  /** Uploads a file; for the first music or video, asks the uploader to confirm their rights and tries again. */
+  /** Uploads a file; for the first music, video or 3D model, asks the uploader to confirm their rights and tries again. */
   uploadMedia: async (id: string, editKey: string, file: File): Promise<MediaInfo> => {
     const send = (confirmed: boolean) => {
       const form = new FormData();
@@ -131,7 +131,7 @@ export const api = {
       return request<MediaInfo>("POST", `/api/quizzes/${id}/media`, { body: form, headers: { ...keyHeader(editKey), ...(confirmed ? { "x-rights-confirmed": "1" } : {}) } });
     };
     // Ask before sending a large file that the server would refuse.
-    if (/^(audio|video)\//.test(file.type) && !me?.user?.rightsConfirmed && !rightsConfirmedHere()) {
+    if ((/^(audio|video)\//.test(file.type) || /\.glb$/i.test(file.name)) && !me?.user?.rightsConfirmed && !rightsConfirmedHere()) {
       if (!(await askRights())) throw new Error(tNow().rights.cancelled);
       const m = await send(true);
       refreshMe();

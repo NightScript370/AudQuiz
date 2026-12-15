@@ -3,7 +3,7 @@
 import {
   DEFAULT_THEME,
   NEW_QUIZ_THEME,
-  FONT_EXTENSIONS,
+  EXTENSION_MIME,
   cleanThemeMedia,
   mediaKindOf,
   type MediaInfo,
@@ -183,15 +183,15 @@ export async function deleteLocalQuiz(id: string) {
 
 // ---------- media ----------
 
-/** The file's type; fonts are recognized by extension, since browsers often give none for them. */
+/** The file's type; fonts and 3D models are recognized by extension, since browsers often give none for them. */
 function fileMime(file: File) {
   const ext = file.name.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] ?? "";
-  return FONT_EXTENSIONS[ext] ?? file.type;
+  return EXTENSION_MIME[ext] ?? file.type;
 }
 
 export async function addLocalMedia(quizId: string, file: File): Promise<MediaInfo> {
   const mimeType = fileMime(file);
-  if (!mediaKindOf(mimeType)) throw new Error("Please choose a picture (PNG, JPEG, GIF, WebP, AVIF), a video (MP4, WebM, Ogg), an audio file or a font (WOFF2, WOFF, TTF, OTF)");
+  if (!mediaKindOf(mimeType)) throw new Error(tNow().server.badFileType());
   if (file.size > LOCAL_MAX_UPLOAD_MB * 1024 * 1024) throw new Error(tNow().server.fileTooBig({ maxMb: LOCAL_MAX_UPLOAD_MB }));
   const rec: MediaRecord = {
     id: newLocalId(),
@@ -230,7 +230,7 @@ export function scrubMissingMedia(input: QuizInput, ids: Set<string>): QuizInput
     if (typeof o.mediaId === "string" && "loop" in o && !ids.has(o.mediaId)) return undefined; // a music slot
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(o)) {
-      if ((k === "mediaId" || k === "fontMediaId" || k === "idleMediaId") && typeof x === "string") out[k] = ids.has(x) ? x : null;
+      if ((k === "mediaId" || k === "fontMediaId" || k === "idleMediaId" || k === "modelId") && typeof x === "string") out[k] = ids.has(x) ? x : null;
       else if (k === "mediaIds" && Array.isArray(x)) out[k] = x.filter((id) => typeof id === "string" && ids.has(id));
       else {
         const w = walk(x);

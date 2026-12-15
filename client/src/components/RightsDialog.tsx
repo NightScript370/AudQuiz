@@ -1,4 +1,4 @@
-// Asked before the first music or video upload (see askRights in lib.ts).
+// Asked before the first music, video or 3D model upload (see askRights in lib.ts).
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { setRightsAsker } from "../lib";

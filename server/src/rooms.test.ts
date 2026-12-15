@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { RoomRegistry, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
-import { DEFAULT_MASCOT, DEFAULT_THEME, cleanThemeMedia, mascotScripts, mergeMascot, mergeTheme, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_MASCOT, DEFAULT_THEME, cleanThemeMedia, mascotScripts, mergeMascot, mergeTheme, pickAnimation, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -356,6 +356,23 @@ mr.close();
   const cleaned = cleanThemeMedia({ ...DEFAULT_THEME, mascot: { ...base, moments: { right: [[line("Yes!", "gone")]] } } }, new Set(["idle"]));
   assert.equal(cleaned.mascot!.idleMediaId, "idle");
   assert.deepEqual(cleaned.mascot!.moments.right, [[line("Yes!")]]);
+
+  // 3D models: an animation alone is a step only with a model; a missing animation falls back to idle.
+  const wave: MascotStep = { text: "", mediaId: null, seconds: null, animation: "Wave", once: true };
+  const in3d: Mascot = { ...base, modelId: "bot", turn: -30, moments: { right: [[wave]] } };
+  assert.equal(mascotScripts(in3d, "right").length, 1);
+  assert.equal(mascotScripts({ ...in3d, modelId: null }, "right").length, 0);
+  assert.equal(pickAnimation(["Run", "Bot|Idle", "Wave"], "Wave", "Run"), "Wave");
+  assert.equal(pickAnimation(["Run", "Bot|Idle", "Wave"], "Jump", "Run"), "Run");
+  assert.equal(pickAnimation(["Run", "Bot|Idle", "Wave"], "Jump", null), "Bot|Idle");
+  assert.equal(pickAnimation([], "Jump", null), null);
+  const with3d = quizInputSchema.safeParse({ ...quiz, description: "", theme: { ...DEFAULT_THEME, mascot: in3d } });
+  assert.ok(with3d.success, JSON.stringify(with3d.error?.issues));
+  for (const [kind, kept] of [["model", "bot"], ["image", null]] as const) {
+    const c = cleanQuiz(with3d.data!, new Map([["bot", kind]]));
+    assert.ok(c.ok && c.quiz.theme.mascot!.modelId === kept, "only a 3D model file can be the model");
+    assert.ok(c.ok && c.quiz.theme.mascot!.moments.right![0][0].animation === "Wave");
+  }
 
   // The reaction counts everyone who could answer, and follows host fixes.
   const themed: typeof quiz = { ...quiz, theme: { ...DEFAULT_THEME, mascot: base } };

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import MascotModel from "../components/MascotModel";
 import { Link } from "react-router-dom";
 import { TopBar, megabytes } from "./Home";
 import { api, useMe, type AdminQuizPayload, type AdminUserPatch, type AdminMediaLookup } from "../lib";
@@ -187,12 +188,13 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
       )}
       {files.length > 0 && (
         <details>
-          <summary>Music, videos and fonts ({files.length})</summary>
+          <summary>Music, videos, fonts and 3D models ({files.length})</summary>
           <ul>
             {files.map((m) => (
               <li key={m.id}>
                 <a href={m.url} target="_blank" rel="noreferrer">{m.originalName}</a> <span className="muted">({m.mimeType}, {megabytes(m.size)})</span>{" "}
                 <button className="danger" onClick={() => removeFile(m.id, m.originalName)}>Remove</button>
+                {m.mimeType.startsWith("model/") && <MediaPreview id={m.id} kind="model" />}
               </li>
             ))}
           </ul>
@@ -215,6 +217,7 @@ function MediaPreview({ id, kind }: { id: string; kind: string | null }) {
   if (kind === "image") return <img className="admin-thumb" src={url} alt="" />;
   if (kind === "video") return <video className="admin-thumb" src={url} controls preload="none" />;
   if (kind === "audio") return <audio src={url} controls preload="none" />;
+  if (kind === "model") return <div className="admin-thumb model-thumb"><MascotModel url={url} /></div>;
   return null;
 }
 
