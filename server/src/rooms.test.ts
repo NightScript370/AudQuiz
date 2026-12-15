@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { RoomRegistry, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
-import { DEFAULT_THEME, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
+import { DEFAULT_MASCOT, DEFAULT_THEME, cleanThemeMedia, mascotScripts, mergeMascot, mergeTheme, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -328,6 +329,101 @@ mr.close();
   assert.equal(nr.phase, "question");
   assert.equal(nr.hostState().question!.awaitingMedia, false);
   nr.close();
+}
+
+// ---------------- mascot ----------------
+{
+  const line = (text: string, mediaId: string | null = null): MascotStep => ({ text, mediaId, seconds: null });
+  const base: Mascot = {
+    ...DEFAULT_MASCOT, idleMediaId: "idle", happyPercent: 60,
+    moments: { right: [[line("Yes!")]], wrong: [[line("Oh no")], [line("Hm"), line("", "sad")]], question: [[line("")]] },
+  };
+
+  // Overrides replace single moments and settings; the rest is inherited.
+  const merged = mergeMascot(base, { size: 40, moments: { wrong: [] } })!;
+  assert.equal(merged.size, 40);
+  assert.equal(merged.idleMediaId, "idle");
+  assert.equal(mascotScripts(merged, "right").length, 1);
+  assert.equal(mascotScripts(merged, "wrong").length, 0, "an emptied moment is silent");
+  assert.equal(mergeMascot(base, null), base);
+  assert.equal(mergeMascot(null, { size: 40 })!.on, false, "changing a setting alone shows no mascot");
+  assert.deepEqual(mascotScripts(mergeMascot(base, { on: false }), "right"), []);
+  assert.equal(mascotScripts(base, "noAnswer").length, 2, "nobody answered falls back to wrong");
+  assert.deepEqual(mascotScripts(base, "question"), [], "empty steps don't count");
+  assert.equal(mergeTheme({ ...DEFAULT_THEME, mascot: base }, { mascot: { side: "start" } }).mascot!.moments.right, base.moments.right);
+
+  // A deleted picture is cleared; the text stays.
+  const cleaned = cleanThemeMedia({ ...DEFAULT_THEME, mascot: { ...base, moments: { right: [[line("Yes!", "gone")]] } } }, new Set(["idle"]));
+  assert.equal(cleaned.mascot!.idleMediaId, "idle");
+  assert.deepEqual(cleaned.mascot!.moments.right, [[line("Yes!")]]);
+
+  // The reaction counts everyone who could answer, and follows host fixes.
+  const themed: typeof quiz = { ...quiz, theme: { ...DEFAULT_THEME, mascot: base } };
+  const mr = reg.create(themed);
+  const ps = ["A", "B", "C", "D", "E"].map((n) => mr.addPlayer(n, `m-${n}`));
+  mr.next();
+  assert.equal(mr.hostState().reaction, null);
+  const good = mr.correctAt(0).indexOf(true);
+  const bad = mr.correctAt(0).indexOf(false);
+  ps.slice(0, 3).forEach((p) => assert.equal(mr.answer(p, good), null));
+  assert.equal(mr.answer(ps[3], bad), null);
+  mr.next(); // E never answers: 3 of 5 = exactly 60%
+  assert.equal(mr.hostState().reaction, "right");
+  assert.equal(mr.fixQuestion({ correct: [bad] }), null);
+  assert.equal(mr.hostState().reaction, "wrong");
+  assert.equal(mr.fixQuestion({ voided: true }), null);
+  assert.equal(mr.hostState().reaction, null);
+  mr.close();
+
+  const below = reg.create({ ...themed, questions: [{ ...quiz.questions[0], theme: { mascot: { happyPercent: 61 } } }] });
+  const bs = ["A", "B", "C", "D", "E"].map((n) => below.addPlayer(n, `b-${n}`));
+  below.next();
+  bs.slice(0, 3).forEach((p) => below.answer(p, good));
+  below.next();
+  assert.equal(below.hostState().reaction, "wrong", "3 of 5 is under the question's own 61%");
+  below.close();
+
+  const quiet = reg.create(themed);
+  quiet.addPlayer("A", "q-a");
+  quiet.next();
+  quiet.next();
+  assert.equal(quiet.hostState().reaction, "noAnswer");
+  quiet.close();
+
+  // Answers can wait for the mascot, unless it has nothing to say or is hidden.
+  const waits = (mascot: MascotOverride) => {
+    const r = reg.create({ ...themed, questions: [{ ...quiz.questions[0], theme: { mascot } }] });
+    const p = r.addPlayer("A", "w-a");
+    r.next();
+    return { r, p };
+  };
+  const { r: wr, p: wp } = waits({ answersWait: true, moments: { question: [[line("Listen")]] } });
+  assert.equal(wr.hostState().question!.awaitingMedia, true);
+  assert.equal(wr.hostState().question!.mascotHolds, true);
+  assert.equal(wr.hostState().endsAt, null);
+  assert.equal(wr.playerState(wp).mascotHolds, true);
+  assert.equal(wr.answer(wp, good)?.code, "answersAfterMascot");
+  wr.openAnswers(0);
+  assert.equal(wr.playerState(wp).canAnswer, true);
+  assert.ok(wr.hostState().endsAt !== null);
+  wr.close();
+  for (const m of [{ answersWait: true }, { answersWait: true, on: false, moments: { question: [[line("Listen")]] } }] as MascotOverride[]) {
+    const { r } = waits(m);
+    assert.equal(r.hostState().question!.awaitingMedia, false);
+    r.close();
+  }
+
+  // Saving: partial overrides pass, foreign pictures are dropped, limits hold.
+  const input = { ...themed, description: "", isPublic: false, music: {}, segments: [], questions: themed.questions.map((q) => ({ ...q, theme: { mascot: { moments: { wrong: [[line("Here", "foreign")]] } } } })) };
+  const parsed = quizInputSchema.safeParse(input);
+  assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+  const saved = cleanQuiz(parsed.data!, new Map([["idle", "image"]]));
+  assert.ok(saved.ok);
+  if (saved.ok) {
+    assert.equal(saved.quiz.theme.mascot!.idleMediaId, "idle");
+    assert.deepEqual(saved.quiz.questions[0].theme!.mascot!.moments!.wrong, [[line("Here")]]);
+  }
+  assert.ok(!quizInputSchema.safeParse({ ...input, theme: { ...themed.theme, mascot: { ...base, size: 500 } } }).success);
 }
 
 // ---------------- leaving / host away ----------------

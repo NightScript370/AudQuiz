@@ -253,7 +253,7 @@ function announcement(t: ReturnType<typeof useT>, state: PlayerState, showText: 
       return t.play.youreIn;
     case "question":
       if (chosen !== null) return t.play.lockedIn;
-      if (state.awaitingMedia) return t.play.answersAfterClip;
+      if (state.awaitingMedia) return state.mascotHolds ? t.play.answersAfterMascot : t.play.answersAfterClip;
       if (!state.canAnswer) return t.play.joinedDuring;
       return [t.play.question(state.questionIndex + 1), showText && state.text ? state.text.question : "", t.play.chooseAnswer].filter(Boolean).join(". ");
     case "reveal":
@@ -448,7 +448,7 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
         );
       }
       if (state.awaitingMedia) {
-        return center(<><div className="result-badge" aria-hidden="true">🎬</div><h2>{t.play.watchClip}</h2>{questionWords}<p className="muted">{t.play.answersAfterClip}</p></>);
+        return center(<><div className="result-badge" aria-hidden="true">🎬</div><h2>{t.play.watchClip}</h2>{questionWords}<p className="muted">{state.mascotHolds ? t.play.answersAfterMascot : t.play.answersAfterClip}</p></>);
       }
       if (!state.canAnswer) {
         return center(<><h2>{t.play.getReady}</h2><p className="muted">{t.play.joinedDuring}</p></>);

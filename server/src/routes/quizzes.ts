@@ -15,6 +15,10 @@ import type { User, Quiz, MediaFile } from "@prisma/client";
 import {
   DEFAULT_THEME,
   MAX_OPTIONS,
+  MASCOT_ADVANCE,
+  MASCOT_LIMITS,
+  MASCOT_MOMENTS,
+  MASCOT_SIDES,
   MIN_OPTIONS,
   MAX_TIME_LIMIT_SEC,
   MIN_TIME_LIMIT_SEC,
@@ -94,6 +98,22 @@ const celebrationSchema = z.object({
   speed: z.number().min(CL.speed.min).max(CL.speed.max),
   tumble: z.number().int().min(0).max(100).optional(),
 });
+const ML = MASCOT_LIMITS;
+const mascotStepSchema = z.object({
+  mediaId: z.string().max(64).nullable(),
+  text: z.string().max(ML.textLength),
+  seconds: z.number().min(ML.seconds.min).max(ML.seconds.max).nullable(),
+});
+const mascotSchema = z.object({
+  on: z.boolean(),
+  idleMediaId: z.string().max(64).nullable(),
+  side: z.enum(MASCOT_SIDES),
+  size: z.number().min(ML.size.min).max(ML.size.max),
+  advance: z.enum(MASCOT_ADVANCE),
+  happyPercent: z.number().int().min(ML.happyPercent.min).max(ML.happyPercent.max),
+  answersWait: z.boolean().optional(),
+  moments: z.partialRecord(z.enum(MASCOT_MOMENTS), z.array(z.array(mascotStepSchema).max(ML.steps)).max(ML.scripts)),
+});
 const themeSchema = z.object({
   background: color,
   surface: color,
@@ -109,7 +129,10 @@ const themeSchema = z.object({
   vignette: z.enum(VIGNETTE_KINDS).nullable().optional(),
   lobby: lobbySchema.nullable().optional(),
   celebration: celebrationSchema.nullable().optional(),
+  mascot: mascotSchema.nullable().optional(),
 });
+/** A segment's or question's look: any of the theme's fields, and any of the mascot's. */
+const themeOverrideSchema = themeSchema.partial().extend({ mascot: mascotSchema.partial().nullable().optional() });
 const transition = z.enum(TRANSITIONS);
 
 const eliminationRule = z
@@ -123,7 +146,7 @@ const segmentSchema = z.object({
   showIntro: z.boolean(),
   start: z.number().int().min(0),
   count: z.number().int().min(0),
-  theme: themeSchema.partial().nullable(),
+  theme: themeOverrideSchema.nullable(),
   music: z.record(z.string(), z.unknown()).nullable(),
   transition: transition.nullable(),
   defaultTimeLimitSec: z.number().int().min(MIN_TIME_LIMIT_SEC).max(MAX_TIME_LIMIT_SEC).nullable(),
@@ -162,7 +185,7 @@ export const quizInputSchema = z.object({
         timeLimitSec: z.number().int().min(MIN_TIME_LIMIT_SEC).max(MAX_TIME_LIMIT_SEC),
         music: z.record(z.string(), z.unknown()).nullable(),
         transition: transition.nullable(),
-        theme: themeSchema.partial().nullable(),
+        theme: themeOverrideSchema.nullable(),
         mediaId: z.string().max(64).nullable().optional(),
         timerStart: z.enum(TIMER_STARTS).optional(),
         shuffleAnswers: z.boolean().optional(),

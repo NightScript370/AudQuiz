@@ -7,8 +7,9 @@ import { PlayerGame } from "../pages/Play";
 import { themeStyle } from "../lib";
 import { useFocusTrap } from "../components/Modal";
 import { useT } from "../i18n";
-import { answerTextColor, type HostState, type PlayerState, type QuizInput, type Theme } from "../../../shared/types";
+import { answerTextColor, type HostState, type MascotScript, type PlayerState, type QuizInput, type Theme } from "../../../shared/types";
 import Vignette from "../components/Vignette";
+import { MascotView, mascotRoom, useMascotPlayer } from "../components/Mascot";
 
 /** The editor draws the projector at this size, then scales it to fit its panel. */
 export const STAGE_W = 1280;
@@ -34,13 +35,19 @@ export function useNarrow(): boolean {
   return narrow;
 }
 
+/** Mascot steps being tried out on the stage; `n` goes up each time Play is pressed. */
+export interface MascotPlay {
+  n: number;
+  steps: MascotScript;
+}
+
 /**
  * A scaled-down projector screen. On a phone-sized window (unless `exact`) the stage is
  * drawn at the window's own width instead, like the host screen on a small window, so
  * its text and buttons stay readable and tappable. `bar` is the top bar, `corner` adds the late-joiner QR,
  * `bodyClass` is added to the stage body (e.g. a transition class).
  */
-export function StageFrame({ theme, quizTitle, progress, segment, royale, corner = false, bodyKey, bodyClass = "", exact = false, children }: {
+export function StageFrame({ theme, quizTitle, progress, segment, royale, corner = false, bodyKey, bodyClass = "", exact = false, play, children }: {
   theme: Theme;
   quizTitle: string;
   /** Shows the question counter. */
@@ -53,9 +60,13 @@ export function StageFrame({ theme, quizTitle, progress, segment, royale, corner
   bodyClass?: string;
   /** Always the true 16:9 projector look (the phone's "Projector view"). */
   exact?: boolean;
+  /** Steps the mascot plays (it stands idle without them). */
+  play?: MascotPlay | null;
   children: React.ReactNode;
 }) {
   const t = useT();
+  const mascot = useMascotPlayer(theme.mascot, play?.steps ?? NO_STEPS, `play-${play?.n ?? 0}`);
+  const room = mascotRoom(mascot);
   const fluid = useNarrow() && !exact;
   const frame = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.5);
@@ -84,12 +95,15 @@ export function StageFrame({ theme, quizTitle, progress, segment, royale, corner
           <div className="spacer" />
           <JoinPill joinUrl={joinUrl} code={SAMPLE_CODE} />
         </div>
-        <div key={bodyKey} className={`stage-body ${corner && !fluid ? "has-corner" : ""} ${bodyClass}`}>{children}</div>
+        <div key={bodyKey} className={`stage-body ${corner && !fluid ? "has-corner" : ""} ${room.className} ${bodyClass}`} style={room.style}>{children}</div>
         {corner && !fluid && <CornerQr url={qrUrl} code={SAMPLE_CODE} />}
+        <MascotView player={mascot} qr={corner && !fluid} />
       </div>
     </div>
   );
 }
+
+const NO_STEPS: MascotScript = [];
 
 /** A made-up room for previewing the lobby and final screens. */
 export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): HostState {
@@ -109,6 +123,7 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
     answeredCount: 0,
     eligibleCount: 0,
     answerCounts: null,
+    reaction: null,
     leaderboard: players.map((p, i) => ({
       playerId: p.id, name: p.name, score: SAMPLE_SCORES[i], rank: i + 1, lastPoints: 0,
       eliminated: false, teamId: null, left: false, streak: 0,
@@ -140,6 +155,7 @@ export function samplePlayerState(phase: PlayerState["phase"], opts: { questionI
     serverNow: Date.now(),
     canAnswer: phase === "question",
     awaitingMedia: false,
+    mascotHolds: false,
     answeredOption: null,
     text: null,
     result: null,

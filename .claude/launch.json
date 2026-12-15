@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "audquiz-dev",
-      "runtimeExecutable": "C:\\Users\\Night\\AppData\\Roaming\\fnm\\aliases\\default\\node.exe",
-      "runtimeArgs": ["C:\\Users\\Night\\AppData\\Roaming\\fnm\\aliases\\default\\node_modules\\npm\\bin\\npm-cli.js", "run", "dev"],
+      "runtimeExecutable": "pwsh",
+      "runtimeArgs": ["-NoProfile", "-Command", "fnm env --shell powershell | Out-String | Invoke-Expression; $env:PORT='3000'; npm run dev"],
       "port": 5173
     }
   ]

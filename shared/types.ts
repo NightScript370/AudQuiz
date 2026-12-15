@@ -56,6 +56,121 @@ export interface Theme {
   lobby?: LobbyGreeting | null;
   /** Quiz-wide only (ignored in question overrides): pictures that pour down on the final results. */
   celebration?: Celebration | null;
+  /** A character on the projector that reacts and speaks; missing/null = none. Segments and questions override it piece by piece (see `mergeMascot`). */
+  mascot?: Mascot | null;
+}
+
+// ---------- Mascot (projector only) ----------
+
+/**
+ * When the mascot can speak. "right", "wrong" and "noAnswer" are the answer reveal; an empty
+ * "noAnswer" falls back to "wrong". "teams" is the hidden-teams reveal screen.
+ */
+export const MASCOT_MOMENTS = ["lobby", "teams", "intro", "question", "right", "wrong", "noAnswer", "leaderboard", "elimination", "final"] as const;
+export type MascotMoment = (typeof MASCOT_MOMENTS)[number];
+/** Moments a segment / a single question can override. */
+export const SEGMENT_MASCOT_MOMENTS = ["intro", "question", "right", "wrong", "noAnswer", "leaderboard", "elimination"] as const satisfies readonly MascotMoment[];
+export const QUESTION_MASCOT_MOMENTS = ["question", "right", "wrong", "noAnswer", "leaderboard"] as const satisfies readonly MascotMoment[];
+
+/** How the mascot takes the answer reveal. */
+export type MascotReaction = "right" | "wrong" | "noAnswer";
+
+/** One picture + textbox, shown before the next one. */
+export interface MascotStep {
+  /** Picture for this step; null = the idle picture. */
+  mediaId: string | null;
+  /** Speech bubble; empty = no bubble. */
+  text: string;
+  /** How long it stays (automatic advance only); null = by the length of the text. */
+  seconds: number | null;
+}
+
+/** Steps played one after the other. A moment can have several scripts: one is picked at random. */
+export type MascotScript = MascotStep[];
+export type MascotMoments = Partial<Record<MascotMoment, MascotScript[]>>;
+
+/** "auto": steps move on by themselves; "key": the host presses Space, Enter, Next or clicks the mascot. */
+export const MASCOT_ADVANCE = ["auto", "key"] as const;
+export type MascotAdvance = (typeof MASCOT_ADVANCE)[number];
+/** "end": the late-joiner QR code's corner (above it); "start": the opposite corner. */
+export const MASCOT_SIDES = ["end", "start"] as const;
+export type MascotSide = (typeof MASCOT_SIDES)[number];
+
+export interface Mascot {
+  on: boolean;
+  /** Shown while it has nothing to say. */
+  idleMediaId: string | null;
+  side: MascotSide;
+  /** Height in percent of the screen's height. */
+  size: number;
+  advance: MascotAdvance;
+  /** Group games: the "right" reaction needs at least this percent of the players who could answer to be right. */
+  happyPercent: number;
+  /** Answers (and the timer) open only after the question's last step. Set per question; missing = false. */
+  answersWait?: boolean;
+  moments: MascotMoments;
+}
+
+/** A segment's or question's changes: only the fields (and moments) it sets. An empty moment = says nothing. */
+export type MascotOverride = Partial<Mascot>;
+
+export const MASCOT_LIMITS = {
+  size: { min: 10, max: 60 },
+  happyPercent: { min: 1, max: 100 },
+  seconds: { min: 1, max: 60 },
+  textLength: 300,
+  /** Safety caps on one save, far above what a quiz needs. */
+  steps: 50,
+  scripts: 30,
+} as const;
+
+export const DEFAULT_MASCOT: Mascot = { on: true, idleMediaId: null, side: "end", size: 28, advance: "auto", happyPercent: 50, moments: {} };
+
+/** `override` on top of `base`, moment by moment. Overriding a theme without a mascot starts from a hidden default one. */
+export function mergeMascot(base: Mascot | null | undefined, override: MascotOverride | null | undefined): Mascot | null {
+  if (!override) return base ?? null;
+  const from: Mascot = base ?? { ...DEFAULT_MASCOT, on: false };
+  const set = Object.fromEntries(Object.entries(override).filter(([, v]) => v !== undefined)) as MascotOverride;
+  return { ...from, ...set, moments: { ...from.moments, ...override.moments } };
+}
+
+/** What the mascot can play at a moment: empty steps and scripts left out, nothing while it's hidden. */
+export function mascotScripts(mascot: Mascot | null | undefined, moment: MascotMoment): MascotScript[] {
+  if (!mascot?.on) return [];
+  const scripts = (mascot.moments[moment] ?? []).map((s) => s.filter((st) => st.text.trim() || st.mediaId)).filter((s) => s.length);
+  return !scripts.length && moment === "noAnswer" ? mascotScripts(mascot, "wrong") : scripts;
+}
+
+/** Answers stay closed until the mascot has finished talking. */
+export function mascotHoldsAnswers(mascot: Mascot | null | undefined): boolean {
+  return !!mascot?.answersWait && mascotScripts(mascot, "question").length > 0;
+}
+
+/** How long a step stays up by itself: its own seconds, or time to type out and read its text. */
+export function mascotStepSeconds(step: MascotStep): number {
+  if (step.seconds !== null) return step.seconds;
+  const n = step.text.trim().length;
+  return n ? Math.max(2.5, Math.round((1.5 + n * 0.07) * 10) / 10) : 2;
+}
+
+/** Every picture a mascot uses (to load them ahead). */
+export function mascotMediaIds(mascot: Mascot | null | undefined): string[] {
+  if (!mascot?.on) return [];
+  const ids = [mascot.idleMediaId, ...Object.values(mascot.moments).flatMap((scripts) => (scripts ?? []).flat().map((s) => s.mediaId))];
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+/** Clears mascot pictures that are not among `images`; its texts stay. */
+function cleanMascotMedia(m: MascotOverride, images: Set<string>): MascotOverride {
+  const keep = (id: string | null) => (id && images.has(id) ? id : null);
+  const out: MascotOverride = { ...m };
+  if (m.idleMediaId !== undefined) out.idleMediaId = keep(m.idleMediaId);
+  if (m.moments) {
+    out.moments = Object.fromEntries(
+      Object.entries(m.moments).map(([k, scripts]) => [k, (scripts ?? []).map((s) => s.map((st) => ({ ...st, mediaId: keep(st.mediaId) })))]),
+    );
+  }
+  return out;
 }
 
 // ---------- Question counter, reveal highlight, lobby greeting, final celebration ----------
@@ -189,9 +304,9 @@ export const BACKDROP_LIMITS = {
  * Drops background-effect pictures that are not (or no longer) among the quiz's own images.
  * A pattern left without its picture, or a falling layer left with none, is removed.
  */
-export function cleanThemeMedia<T extends Partial<Theme> | null | undefined>(theme: T, images: Set<string>, fonts?: Set<string>): T {
+export function cleanThemeMedia<T extends ThemeOverride | null | undefined>(theme: T, images: Set<string>, fonts?: Set<string>): T {
   if (!theme) return theme;
-  const out: Partial<Theme> = { ...theme };
+  const out: ThemeOverride = { ...theme };
   const b = theme.backdrop;
   if (b) {
     let pattern = b.pattern ?? null;
@@ -212,6 +327,7 @@ export function cleanThemeMedia<T extends Partial<Theme> | null | undefined>(the
     const ids = theme.celebration.mediaIds.filter((id) => images.has(id));
     out.celebration = ids.length ? { ...theme.celebration, mediaIds: ids } : null;
   }
+  if (theme.mascot) out.mascot = cleanMascotMedia(theme.mascot, images);
   if (theme.fontMediaId !== undefined && fonts) out.fontMediaId = theme.fontMediaId && fonts.has(theme.fontMediaId) ? theme.fontMediaId : null;
   return out as T;
 }
@@ -240,7 +356,7 @@ export const DEFAULT_THEME: Theme = {
 export const NEW_QUIZ_THEME: Theme = { ...DEFAULT_THEME, vignette: "subtle" };
 
 /** A question-level theme overrides only the fields it sets. */
-export type ThemeOverride = Partial<Theme>;
+export type ThemeOverride = Partial<Omit<Theme, "mascot">> & { mascot?: MascotOverride | null };
 
 /** Theme fields that only the quiz-wide theme sets (lobby and final screens). */
 export const QUIZ_ONLY_THEME_KEYS: readonly (keyof Theme)[] = ["lobby", "celebration"];
@@ -249,11 +365,13 @@ export function mergeTheme(base: Theme, override?: ThemeOverride | null): Theme 
   if (!override) return base;
   const out: Theme = { ...base };
   for (const [k, v] of Object.entries(override)) {
-    if (QUIZ_ONLY_THEME_KEYS.includes(k as keyof Theme)) continue;
+    if (QUIZ_ONLY_THEME_KEYS.includes(k as keyof Theme) || k === "mascot") continue;
     if (v !== undefined && v !== null && v !== "") (out as any)[k] = v;
   }
   // The font is one choice: overriding the family drops the quiz's uploaded font unless the override sets its own.
   if (override.fontFamily && override.fontMediaId === undefined) out.fontMediaId = null;
+  // The mascot merges piece by piece: a question can replace one reaction and keep the rest.
+  if (override.mascot) out.mascot = mergeMascot(base.mascot, override.mascot);
   return out;
 }
 
@@ -921,8 +1039,10 @@ export interface HostState {
     options: { id: string; text: string; isCorrect: boolean; mediaUrl: string | null }[];
     timeLimitSec: number;
     media: { url: string; kind: MediaKind } | null;
-    /** True while the clip plays and answers are not open yet ("after_media"). */
+    /** True while answers are not open yet: the clip plays ("after_media") or the mascot talks. */
     awaitingMedia: boolean;
+    /** Answers wait for the mascot's last step (after the clip, if there is one). */
+    mascotHolds: boolean;
     theme: Theme;
     transition: Transition;
   } | null;
@@ -935,6 +1055,8 @@ export interface HostState {
   answeredCount: number;
   eligibleCount: number;
   answerCounts: number[] | null; // per option, shown at reveal
+  /** At the reveal: how the mascot takes it (follows host fixes); null when the question is voided. */
+  reaction: MascotReaction | null;
   leaderboard: LeaderboardEntry[];
   royale: RoyaleState | null; // null in classic mode
   teams: TeamsState | null; // null when the host hasn't set up teams
@@ -1003,8 +1125,10 @@ export interface PlayerState {
   endsAt: number | null;
   serverNow: number;
   canAnswer: boolean; // false if joined mid-question or already answered
-  /** The question's clip is playing on the big screen; answers open when it ends. */
+  /** Answers are not open yet: the big screen plays the question's clip, or the mascot talks. */
   awaitingMedia: boolean;
+  /** What answers wait for is (also) the mascot, not just a clip. */
+  mascotHolds: boolean;
   answeredOption: number | null; // index
   /**
    * The current question's words, for players who turn on "Show questions on my phone" (screen

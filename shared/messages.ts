@@ -89,6 +89,7 @@ export const SERVER_MESSAGES = {
   pickCorrect: () => "Pick at least one correct answer",
   noOpenQuestion: () => "No question is open",
   answersAfterClip: () => "Answers open after the clip",
+  answersAfterMascot: () => "Answers open when the mascot finishes",
   eliminated: () => "You have been eliminated",
   joinedDuring: () => "You joined during this question; you can answer from the next one",
   alreadyAnswered: () => "Already answered",

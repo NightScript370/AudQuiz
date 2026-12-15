@@ -2,7 +2,7 @@ import { DEFAULT_THEME, type Theme } from "../../../shared/types";
 
 /**
  * Ready-made looks. Picking one replaces the colors, font, background effects, question
- * counter and answer highlight; the vignette, lobby greeting and final celebration stay. Presets
+ * counter and answer highlight; the vignette, lobby greeting, final celebration and mascot stay. Presets
  * carry no pictures, so falling pictures are removed (add your own again afterwards).
  */
 export type PresetName = "classic" | "neon" | "chalkboard" | "pastel" | "festival" | "campfire" | "highContrast";
@@ -10,7 +10,7 @@ export type PresetName = "classic" | "neon" | "chalkboard" | "pastel" | "festiva
 export interface ThemePreset {
   /** Key of its translated name (editor.presets). */
   name: PresetName;
-  theme: Omit<Theme, "lobby" | "celebration">;
+  theme: Omit<Theme, "lobby" | "celebration" | "mascot">;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -86,8 +86,8 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
 ];
 
-/** The theme after picking a preset: the preset's look, keeping the quiz's lobby greeting and celebration. */
+/** The theme after picking a preset: the preset's look, keeping the quiz's lobby greeting, celebration and mascot. */
 export function applyPreset(current: Theme, preset: ThemePreset): Theme {
   // The vignette is the author's choice, not part of a look: it stays too.
-  return { ...preset.theme, vignette: current.vignette ?? null, lobby: current.lobby ?? null, celebration: current.celebration ?? null };
+  return { ...preset.theme, vignette: current.vignette ?? null, lobby: current.lobby ?? null, celebration: current.celebration ?? null, mascot: current.mascot ?? null };
 }

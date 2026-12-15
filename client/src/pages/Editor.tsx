@@ -6,7 +6,7 @@ import { Lobby, Final, SegmentIntro, SegmentPill } from "./HostGame";
 import QuestionStage from "../components/QuestionStage";
 import QuestionMedia from "../components/QuestionMedia";
 import { Celebration } from "../components/ThemeExtras";
-import { api, editLink, hostLink, keyFromHash, saveMyQuiz, forgetMyQuiz, OPTION_LETTERS, refreshMe, signInUrl, useMe } from "../lib";
+import { api, editLink, hostLink, keyFromHash, saveMyQuiz, forgetMyQuiz, OPTION_LETTERS, refreshMe, setLocalMediaUrls, signInUrl, useMe } from "../lib";
 import { addLocalMedia, deleteLocalMedia, deleteLocalQuiz, isLocalId, loadLocalQuiz, saveLocalQuiz, saveLocalToAccount } from "../localQuizzes";
 import {
   ACCEPT,
@@ -40,6 +40,8 @@ import {
   ungroup,
 } from "../editor/segments";
 import { Inspector, PhoneFrame, ProjectorPeek, StageFrame, sampleHostState, sampleJoin, samplePlayerState, useNarrow } from "../editor/preview";
+import { MascotTab } from "../editor/MascotTab";
+import { MascotOverrideFields, useMascotPlay } from "../editor/MascotFields";
 import { THEME_PRESETS, applyPreset } from "../editor/presets";
 import { langNow, ruleText, tNow, useT } from "../i18n";
 import { ContrastWarnings } from "../editor/contrast";
@@ -54,6 +56,10 @@ import {
   CELEBRATION_LIMITS,
   DEFAULT_CELEBRATION,
   mergeTheme,
+  QUESTION_MASCOT_MOMENTS,
+  SEGMENT_MASCOT_MOMENTS,
+  type MascotOverride,
+  type ThemeOverride,
   cleanThemeMedia,
   mediaKindOf,
   autoEliminationPoints,
@@ -98,11 +104,12 @@ function newQuestion(timeLimitSec = 20): QuestionInput {
   };
 }
 
-type Tab = "questions" | "screens" | "theme" | "settings";
+type Tab = "questions" | "screens" | "theme" | "mascot" | "settings";
 const TABS: { id: Tab; icon: string }[] = [
   { id: "questions", icon: "❓" },
   { id: "screens", icon: "🏁" },
   { id: "theme", icon: "🎨" },
+  { id: "mascot", icon: "🦊" },
   { id: "settings", icon: "⚙️" },
 ];
 
@@ -281,6 +288,9 @@ export default function Editor() {
     navigate("/create");
   }
 
+  // A device-only quiz's files have addresses of their own in this browser.
+  if (local) setLocalMediaUrls(new Map(media.map((m) => [m.id, m.url])));
+
   const upload: Upload = async (file) => {
     const m = await backend.upload(file);
     setMedia((list) => [...list, m]);
@@ -447,6 +457,7 @@ export default function Editor() {
       )}
       {tab === "screens" && <ScreensTab draft={draft} media={media} upload={upload} update={update} />}
       {tab === "theme" && <ThemeTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
+      {tab === "mascot" && <MascotTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
       {tab === "settings" && (
         <SettingsTab
           draft={draft}
@@ -505,6 +516,16 @@ function Section({ title, children, hint }: { title?: string; children: React.Re
     </section>
   );
 }
+
+/** A segment's or question's look with its mascot changes replaced; null when nothing is left. */
+function withMascot(theme: ThemeOverride | null, mascot: MascotOverride | null): ThemeOverride | null {
+  const { mascot: _, ...rest } = theme ?? {};
+  const next: ThemeOverride = mascot ? { ...rest, mascot } : rest;
+  return Object.keys(next).length ? next : null;
+}
+
+/** Whether a look changes more than the mascot (which has its own badge). */
+const hasOwnLook = (theme: ThemeOverride | null) => !!withMascot(theme, null);
 
 // ======================= questions =======================
 
@@ -583,6 +604,8 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [replay, setReplay] = useState(0);
   const [peek, setPeek] = useState(false);
+  const [play, startPlay, stopPlay] = useMascotPlay();
+  useEffect(stopPlay, [sel]); // another question: don't go on with this one's lines
   const si = segmentOf(draft.segments, sel);
   const seg = si >= 0 ? draft.segments[si] : null;
   const segTheme = mergeTheme(draft.theme, seg?.theme);
@@ -654,6 +677,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
               corner
               bodyKey={`${sel}-${replay}-${transition}`}
               bodyClass={replay ? `aq-enter-${transition}` : ""}
+              play={play}
             >
               <QuestionStage
                 text={q.text}
@@ -785,6 +809,17 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
         )}
 
         <MoreOptions q={q} quiz={draft} seg={seg} media={media} upload={upload} onChange={onChange} />
+        <MascotOverrideFields
+          key={`mascot-${sel}`}
+          value={q.theme?.mascot}
+          base={segTheme.mascot}
+          moments={QUESTION_MASCOT_MOMENTS}
+          question
+          media={media}
+          onUpload={upload}
+          onChange={(m) => onChange({ theme: withMascot(q.theme, m) })}
+          onPlay={startPlay}
+        />
       </Inspector>
     </div>
   );
@@ -795,7 +830,7 @@ function MoreOptions({ q, quiz, seg, media, upload, onChange }: {
   q: QuestionInput; quiz: QuizInput; seg: SegmentInput | null; media: MediaInfo[]; upload: Upload; onChange: (p: Partial<QuestionInput>) => void;
 }) {
   const e = useT().editor;
-  const custom = [q.transition && e.customWhat.transition, q.music && e.customWhat.music, q.theme && e.customWhat.look].filter(Boolean) as string[];
+  const custom = [q.transition && e.customWhat.transition, q.music && e.customWhat.music, hasOwnLook(q.theme) && e.customWhat.look].filter(Boolean) as string[];
   const inherited = seg?.transition ? e.fromSegment(e.transitions[seg.transition]) : e.quizDefault(e.transitions[quiz.transition]);
   return (
     <details className="more-options" open={custom.length > 0 || undefined}>
@@ -851,6 +886,7 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
   const change = (patch: Partial<SegmentInput>) => ops.change(k, patch);
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [peek, setPeek] = useState(false);
+  const [play, startPlay] = useMascotPlay();
   const theme = mergeTheme(draft.theme, seg.theme);
   const royale = draft.mode === "battle_royale";
   const endsGame = seg.count > 0 && seg.start + seg.count >= draft.questions.length;
@@ -871,7 +907,7 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
       {children}
     </MediaMenu>
   );
-  const custom = [seg.transition && e.customWhat.transition, seg.music && e.customWhat.music, seg.theme && e.customWhat.look].filter(Boolean) as string[];
+  const custom = [seg.transition && e.customWhat.transition, seg.music && e.customWhat.music, hasOwnLook(seg.theme) && e.customWhat.look].filter(Boolean) as string[];
 
   return (
     <div className="editor-body">
@@ -880,7 +916,7 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
         <ViewSwitch value={view} onChange={setView} onPeek={() => setPeek(true)} />
         {view === "projector" ? (
           <>
-            <StageFrame theme={theme} quizTitle={draft.title} royale={royale}>
+            <StageFrame theme={theme} quizTitle={draft.title} royale={royale} play={play}>
               <SegmentIntro
                 segment={info}
                 edit={{
@@ -1036,6 +1072,15 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
             />
           </Section>
         </details>
+        <MascotOverrideFields
+          value={seg.theme?.mascot}
+          base={draft.theme.mascot}
+          moments={SEGMENT_MASCOT_MOMENTS.filter((k) => k !== "elimination" || royale)}
+          media={media}
+          onUpload={upload}
+          onChange={(m) => change({ theme: withMascot(seg.theme, m) })}
+          onPlay={startPlay}
+        />
 
         <Section title={e.remove}>
           <div className="row">
@@ -1276,7 +1321,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
         </Section>
         <Section title={e.customize}>
           <ThemeFields theme={theme} media={media} onUpload={upload} onChange={(th) => setTheme(th as Theme)} />
-          <div><button onClick={() => { setUndo({ theme, name: e.defaultName }); setTheme({ ...NEW_QUIZ_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null }); }}>{e.resetTheme}</button></div>
+          <div><button onClick={() => { setUndo({ theme, name: e.defaultName }); setTheme({ ...NEW_QUIZ_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null, mascot: theme.mascot ?? null }); }}>{e.resetTheme}</button></div>
         </Section>
       </Inspector>
     </div>

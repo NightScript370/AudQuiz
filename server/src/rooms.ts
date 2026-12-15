@@ -5,6 +5,9 @@ import { msg, type ServerMessage } from "../../shared/messages";
 import { log } from "./log";
 import {
   mergeTheme,
+  mascotHoldsAnswers,
+  DEFAULT_MASCOT,
+  type MascotReaction,
   answerTextColor,
   segmentScore,
   segmentIndexAt,
@@ -117,7 +120,7 @@ export class Room {
   questionIndex = -1;
   questionStartedAt = 0;
   endsAt: number | null = null;
-  /** The question's clip is playing on the projector; answers open when it ends ("after_media"). */
+  /** Answers aren't open yet: the projector plays the question's clip ("after_media") or its mascot talks. */
   awaitingMedia = false;
   private timer: NodeJS.Timeout | null = null;
 
@@ -657,7 +660,7 @@ export class Room {
     for (const p of this.players.values()) p.lastPoints = 0;
     this.clearTimer();
     const clip = q.mediaKind === "video" || q.mediaKind === "audio";
-    if (clip && q.timerStart === "after_media") {
+    if ((clip && q.timerStart === "after_media") || this.mascotHolds()) {
       this.awaitingMedia = true;
       this.questionStartedAt = Date.now();
       this.endsAt = null;
@@ -674,7 +677,7 @@ export class Room {
     this.timer = setTimeout(() => this.endQuestion(), q.timeLimitSec * 1000 + ANSWER_GRACE_MS);
   }
 
-  /** The clip finished on the projector (or the host pressed Next): start the answer timer. */
+  /** The clip (or the mascot) finished on the projector (or the host pressed Next): start the answer timer. */
   openAnswers(questionIndex = this.questionIndex) {
     if (this.phase !== "question" || !this.awaitingMedia || questionIndex !== this.questionIndex) return;
     this.awaitingMedia = false;
@@ -804,7 +807,7 @@ export class Room {
 
   answer(player: Player, optionIndex: number): ServerMessage | null {
     if (this.phase !== "question") return msg("noOpenQuestion");
-    if (this.awaitingMedia) return msg("answersAfterClip");
+    if (this.awaitingMedia) return msg(this.mascotHolds() ? "answersAfterMascot" : "answersAfterClip");
     if (player.eliminatedAfter !== null) return msg("eliminated");
     if (!this.isEligible(player)) return msg("joinedDuring");
     if (this.answers.has(player.id)) return msg("alreadyAnswered");
@@ -917,6 +920,7 @@ export class Room {
         })),
         media: q.mediaId && q.mediaKind && q.mediaKind !== "font" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
         awaitingMedia: this.awaitingMedia,
+        mascotHolds: this.mascotHolds(),
         timeLimitSec: q.timeLimitSec,
         theme: this.themeAt(this.questionIndex),
         transition: q.transition ?? this.segmentAt(this.questionIndex)?.transition ?? this.quiz.transition,
@@ -932,6 +936,7 @@ export class Room {
       answerCounts: showResults && q
         ? q.options.map((_, i) => [...this.answers.values()].filter((a) => a.optionIndex === i).length)
         : null,
+      reaction: this.reaction(),
       leaderboard: this.leaderboard(),
       royale: this.royaleState(),
       teams: this.teamsState(),
@@ -968,6 +973,27 @@ export class Room {
   themeAt(index: number): Theme {
     const q = this.quiz.questions[index];
     return mergeTheme(mergeTheme(this.quiz.theme, this.segmentAt(index)?.theme), q?.theme);
+  }
+
+  /** This question's answers open only after its mascot has finished talking. */
+  private mascotHolds(): boolean {
+    return this.questionIndex >= 0 && mascotHoldsAnswers(this.themeAt(this.questionIndex).mascot);
+  }
+
+  /**
+   * The mascot's reaction at the reveal, from the answers in force. "right" needs the mascot's
+   * percentage of everyone who could answer (no answer = not right); solo play has one player,
+   * so it is simply their answer.
+   */
+  private reaction(): MascotReaction | null {
+    if (this.phase !== "reveal" || this.voidedAt(this.questionIndex)) return null;
+    if (this.answers.size === 0) return "noAnswer";
+    const correct = this.correctAt(this.questionIndex);
+    const right = [...this.answers.values()].filter((a) => correct[a.optionIndex]).length;
+    // Someone who answered and then left still counts.
+    const could = new Set([...(this.beforeScoring?.streakIds ?? []), ...this.answers.keys()]).size;
+    const need = this.themeAt(this.questionIndex).mascot?.happyPercent ?? DEFAULT_MASCOT.happyPercent;
+    return right * 100 >= need * could ? "right" : "wrong";
   }
 
   /** The segment being introduced or played, for the top-bar pill and the title screen. */
@@ -1085,6 +1111,7 @@ export class Room {
       serverNow: Date.now(),
       canAnswer: this.isEligible(p) && !a,
       awaitingMedia: this.awaitingMedia,
+      mascotHolds: this.awaitingMedia && this.mascotHolds(),
       answeredOption: a ? a.optionIndex : null,
       text: q && (this.phase === "question" || this.phase === "reveal" || this.phase === "leaderboard")
         ? {

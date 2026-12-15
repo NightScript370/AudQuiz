@@ -730,7 +730,7 @@ textarea.question-text.stage-input { background: var(--aq-surface); padding: 20p
   .editor-top .save-state { font-size: 0.75rem; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .editor-top .spacer { display: none; }
   /* tabs become an app-style bar at the bottom */
-  .editor-tabs { position: fixed; inset-inline-start: 0; inset-inline-end: 0; bottom: 0; z-index: 50; background: var(--panel); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .editor-tabs { position: fixed; inset-inline-start: 0; inset-inline-end: 0; bottom: 0; z-index: 50; background: var(--panel); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
   .editor-tabs button { flex-direction: column; gap: 2px; font-size: 0.72rem; padding: 6px 2px; border: 0; border-radius: 10px; justify-content: center; }
   .editor-tabs button.active { background: var(--panel-2); color: #fff; }
   .tab-icon { font-size: 1.25rem; line-height: 1; }
@@ -1023,3 +1023,47 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
   background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 40%,
     color-mix(in srgb, color-mix(in srgb, var(--aq-bg) 30%, black) var(--aq-vignette-alpha), transparent) 100%);
 }
+
+/* ---------- mascot (projector) ---------- */
+/* --aq-mascot is its height in percent of the stage; on a narrow stage it stays small. */
+.aq-mascot, .stage-body.mascot-end, .stage-body.mascot-start { --aq-mascot-w: min(var(--aq-mascot) * 1cqh, 30cqw); }
+.stage-body.mascot-end { padding-inline-end: calc(var(--aq-mascot-w) + 32px); }
+.stage-body.mascot-end.has-corner { padding-inline-end: max(136px, var(--aq-mascot-w) + 32px); }
+.stage-body.mascot-start { padding-inline-start: calc(var(--aq-mascot-w) + 32px); }
+.aq-mascot { position: absolute; bottom: 16px; z-index: 4; display: flex; align-items: flex-end; gap: 22px; pointer-events: none; }
+.aq-mascot.side-end { inset-inline-end: 16px; flex-direction: row-reverse; }
+.aq-mascot.side-start { inset-inline-start: 16px; }
+.aq-mascot.above-qr { bottom: 170px; }
+.aq-mascot.clickable > * { pointer-events: auto; cursor: pointer; }
+.aq-mascot > img { width: var(--aq-mascot-w); height: var(--aq-mascot-w); object-fit: contain; object-position: bottom; flex: none; }
+.aq-mascot > img.hop { animation: aq-mascot-hop 0.4s ease-out; }
+@keyframes aq-mascot-hop { 35% { transform: translateY(-7%) scale(1.03, 1.05); } 75% { transform: scale(1.03, 0.96); } }
+/* Inverted theme colors: stands out from the answers it may float over, with the theme's own contrast. */
+.aq-mascot-bubble {
+  position: relative; width: max-content; max-width: 40cqw; margin-bottom: calc(var(--aq-mascot-w) * 0.45);
+  background: var(--aq-text); color: var(--aq-bg); border-radius: 18px; padding: 14px 20px;
+  font-size: clamp(1.05rem, 2cqw, 1.9rem); font-weight: 700; line-height: 1.35; white-space: pre-line; overflow-wrap: anywhere;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4); animation: pop 0.25s ease-out;
+}
+.aq-mascot-bubble.alone { margin-bottom: 0; }
+.aq-mascot-bubble:not(.alone)::after { content: ""; position: absolute; bottom: 14px; width: 18px; height: 18px; background: inherit; transform: rotate(45deg); }
+.aq-mascot.side-end > .aq-mascot-bubble::after { inset-inline-end: auto; right: -7px; }
+.aq-mascot.side-start > .aq-mascot-bubble::after { left: -7px; }
+[dir="rtl"] .aq-mascot.side-end > .aq-mascot-bubble::after { right: auto; left: -7px; }
+[dir="rtl"] .aq-mascot.side-start > .aq-mascot-bubble::after { left: auto; right: -7px; }
+.aq-mascot-more { display: inline-block; margin-inline-start: 10px; font-size: 0.7em; animation: aq-blink 1s steps(1, end) infinite; }
+@media (prefers-reduced-motion: reduce) { .aq-mascot > img.hop, .aq-mascot-bubble, .aq-mascot-more { animation: none; } }
+
+/* mascot editor */
+.mascot-script { border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.mascot-script-head { display: flex; align-items: center; gap: 8px; }
+.mascot-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.mascot-step { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: start; }
+.mascot-step-pic { width: 64px; height: 64px; padding: 2px; display: grid; place-items: center; }
+.mascot-step-pic img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.mascot-step-pic img.inherited { opacity: 0.45; }
+.mascot-step textarea { width: 100%; resize: vertical; }
+.mascot-step-tools { grid-column: 2; display: flex; gap: 6px; align-items: center; }
+.mascot-step-tools .field { flex: 1; min-width: 0; }
+.mascot-step-tools input { width: 100%; }
+.mascot-step-tools button { padding: 6px 10px; }

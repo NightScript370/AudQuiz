@@ -230,7 +230,7 @@ export function scrubMissingMedia(input: QuizInput, ids: Set<string>): QuizInput
     if (typeof o.mediaId === "string" && "loop" in o && !ids.has(o.mediaId)) return undefined; // a music slot
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(o)) {
-      if ((k === "mediaId" || k === "fontMediaId") && typeof x === "string") out[k] = ids.has(x) ? x : null;
+      if ((k === "mediaId" || k === "fontMediaId" || k === "idleMediaId") && typeof x === "string") out[k] = ids.has(x) ? x : null;
       else if (k === "mediaIds" && Array.isArray(x)) out[k] = x.filter((id) => typeof id === "string" && ids.has(id));
       else {
         const w = walk(x);

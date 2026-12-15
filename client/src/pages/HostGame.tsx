@@ -19,6 +19,7 @@ import { ruleText, teamLabel, useT } from "../i18n";
 import { type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
 import ConnectionNotice from "../components/ConnectionNotice";
 import Vignette from "../components/Vignette";
+import { MascotView, mascotRoom, useMascotPlayer, useMascotScript } from "../components/Mascot";
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
@@ -188,6 +189,25 @@ function HostStage({
   const awaitingMedia = state.phase === "question" && !!state.question?.awaitingMedia;
   useUploadedFont(theme.fontMediaId);
 
+  // The mascot: each screen is a moment, and the reveal is one of its reactions (a host fix that
+  // changes the reaction plays the new one). It stays idle while a question's clip plays.
+  const mascot = (state.phase === "elimination" && seg ? seg.theme : theme).mascot;
+  const moment = state.phase === "reveal" ? state.reaction : state.phase;
+  const mascotKey = `${screenKey}-${moment}`;
+  const clipKind = state.question?.media?.kind;
+  const [clipDone, setClipDone] = useState("");
+  const clipFirst = state.phase === "question" && (clipKind === "video" || clipKind === "audio") && clipDone !== screenKey;
+  const mascotPlayer = useMascotPlayer(mascot, useMascotScript(mascot, moment, mascotKey), mascotKey, clipFirst);
+  const room = mascotRoom(mascotPlayer);
+  /** Key-press mascots: the host's Next goes through the lines first. */
+  const pressMascot = mascot?.advance === "key" && mascotPlayer.step ? mascotPlayer.press : null;
+  const mascotHolds = awaitingMedia && !!state.question?.mascotHolds;
+  const mascotDone = mascotHolds && !clipFirst && !mascotPlayer.step;
+  useEffect(() => {
+    if (mascotDone) emit("host:mediaEnded", { questionIndex: state.questionIndex });
+  }, [mascotDone, state.questionIndex]);
+  const waitNote = mascotHolds ? h.answersAfterMascot : h.answersAfterClip;
+
   const nextLabel: Record<HostState["phase"], string> = {
     lobby: h.next.start, // no hint on the projector that hidden teams exist
     teams: h.next.firstQuestion,
@@ -204,26 +224,30 @@ function HostStage({
   };
 
   // An empty lobby's Start asks whether the presenter wants to play it solo.
-  const advance = useCallback(() => {
-    if (state.phase === "lobby" && state.players.length === 0) setSoloAsk(true);
+  const advance = () => {
+    if (pressMascot) pressMascot();
+    else if (state.phase === "lobby" && state.players.length === 0) setSoloAsk(true);
     else onNext();
-  }, [state.phase, state.players.length, onNext]);
+  };
+  const advanceRef = useRef(advance);
+  advanceRef.current = advance;
+  const canAdvance = state.phase !== "final" || !!pressMascot;
 
   // Space / Enter / → advance the game (handy with a presentation clicker).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (state.phase === "final" || dialogOpen) return;
+      if (!canAdvance || dialogOpen) return;
       const target = e.target as HTMLElement | null;
       // Typing, or a focused button (Space/Enter press it) or link: leave the key alone.
       if (target && ["INPUT", "SELECT", "TEXTAREA", "BUTTON", "A"].includes(target.tagName) && e.key !== "ArrowRight" && e.key !== "PageDown") return;
       if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
-        advance();
+        advanceRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.phase, advance, dialogOpen]);
+  }, [canAdvance, dialogOpen]);
 
   const soloPick = solo?.pick ?? null;
   // After a host fix the audience sees what changed.
@@ -239,7 +263,7 @@ function HostStage({
           : <div className="side-pill"><span className="solo-result">❌ {h.wrong}</span></div>
         : <div className="side-pill"><span className="solo-result">⏱ {h.timesUp}</span></div>
       : awaitingMedia
-        ? <div className="side-pill small">{h.answersAfterClip}</div>
+        ? <div className="side-pill small">{waitNote}</div>
         : null; // the solo intro explains clicking an answer; nothing here keeps the question centered
 
   // Spoken by screen readers when the screen changes (the projector's host may use one).
@@ -282,12 +306,12 @@ function HostStage({
           {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
           {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
           {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
-          {state.phase !== "final" && <button className="primary" onClick={advance}>{nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
+          {canAdvance && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
           {state.phase === "final" && !solo && <FinalReportButton />}
         </div>
       </div>
 
-      <div key={screenKey} className={`stage-body aq-enter-${onQuestion ? transition : "fade"} ${!solo && state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""}`}>
+      <div key={screenKey} className={`stage-body aq-enter-${onQuestion ? transition : "fade"} ${!solo && state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""} ${room.className}`} style={room.style}>
         {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} onPlayer={setActionsFor} />}
         {state.phase === "teams" && <TeamReveal state={state} />}
         {state.phase === "intro" && seg && <SegmentIntro segment={seg} />}
@@ -307,13 +331,16 @@ function HostStage({
                   media={state.question.media}
                   autoPlay={state.phase === "question"}
                   onPlayingChange={onClipPlaying}
-                  onEnded={() => awaitingMedia && emit("host:mediaEnded", { questionIndex: state.questionIndex })}
+                  onEnded={() => {
+                    setClipDone(screenKey);
+                    if (awaitingMedia && !mascotHolds) emit("host:mediaEnded", { questionIndex: state.questionIndex });
+                  }}
                 />
               ) : null
             }
             sideInfo={
               solo ? soloSide : awaitingMedia ? (
-                <div className="side-pill small">{h.answersAfterClip}</div>
+                <div className="side-pill small">{waitNote}</div>
               ) : state.phase === "question" ? (
                 <div className="side-pill">
                   <strong>{state.answeredCount} / {state.eligibleCount}</strong> {h.answered}
@@ -331,6 +358,7 @@ function HostStage({
       {!solo && state.phase !== "lobby" && state.phase !== "final" && (
         <CornerQr url={qrUrl} code={state.code} />
       )}
+      <MascotView player={mascotPlayer} qr={!solo && state.phase !== "lobby" && state.phase !== "final"} />
       {teamsOpen && (
         <TeamsDialog
           state={state}
