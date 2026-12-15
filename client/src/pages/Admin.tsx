@@ -3,7 +3,7 @@ import MascotModel from "../components/MascotModel";
 import { Link } from "react-router-dom";
 import { TopBar, megabytes } from "./Home";
 import { api, useMe, type AdminQuizPayload, type AdminUserPatch, type AdminMediaLookup } from "../lib";
-import { mascotLines, scriptLines, type AdminQuizRow, type AdminUsersResponse, type AdminUserRow, type AdminStatus, type MascotMoment, type MascotOverride, type ReviewStatus } from "../../../shared/types";
+import { mascotLines, scriptLines, type AdminQuizRow, type AdminUsersResponse, type AdminUserRow, type AdminStatus, type FinaleMoment, type MascotMoment, type MascotOverride, type ReviewStatus } from "../../../shared/types";
 import Field from "../components/Field";
 
 type Tab = ReviewStatus | "files" | "accounts" | "status";
@@ -216,7 +216,7 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
   );
 }
 
-const MOMENT_NAMES: Record<MascotMoment, string> = {
+const MOMENT_NAMES: Record<MascotMoment | FinaleMoment, string> = {
   lobby: "Lobby",
   teams: "Team reveal",
   intro: "Segment title",
@@ -227,6 +227,10 @@ const MOMENT_NAMES: Record<MascotMoment, string> = {
   leaderboard: "Leaderboard",
   elimination: "Elimination",
   final: "Final results",
+  tie: "Final results, tie",
+  close: "Final results, close win",
+  runaway: "Final results, runaway win",
+  range: "Final results, score range",
 };
 
 /** What the mascot says, in order; each version of a moment on its own row. */

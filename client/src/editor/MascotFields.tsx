@@ -2,7 +2,8 @@ import { useState, type ReactNode } from "react";
 import Field from "../components/Field";
 import { ACCEPT, MediaPicker, Slider } from "./fields";
 import { MediaMenu } from "./MediaMenu";
-import type { MascotPlay } from "./preview";
+import { SAMPLE_WINNERS, type MascotPlay } from "./preview";
+import { fillWinner } from "../components/Mascot";
 import { useModelAnimations, type ModelAnimation } from "./glb";
 import { useT } from "../i18n";
 import { OPTION_LETTERS } from "../lib";
@@ -16,6 +17,7 @@ import {
   mergeMascot,
   type Mascot,
   type MascotAdvance,
+  type MascotFinale,
   type MascotMoment,
   type MascotOverride,
   type MascotScript,
@@ -136,6 +138,87 @@ export function ScriptsEditor({ scripts, mascot, media, onUpload, onChange, onPl
       )}
       {scripts.length > 1 && <p className="muted hint">{m.versionsHint}</p>}
     </div>
+  );
+}
+
+const DEFAULT_GAPS = { close: 500, runaway: 2000 };
+
+/** What the mascot does on the final results: its general lines, and lines by how the game went. */
+export function FinaleFields({ mascot, royale, media, onUpload, onChange, onPlay }: {
+  mascot: Mascot;
+  royale: boolean;
+  media: MediaInfo[];
+  onUpload: Upload;
+  onChange: (m: MascotOverride) => void;
+  onPlay: (steps: MascotScript) => void;
+}) {
+  const m = useT().editor.mascot;
+  const f = mascot.finale ?? {};
+  const ranges = f.ranges ?? [];
+  const set = (patch: Partial<MascotFinale>) => onChange({ finale: { ...f, ...patch } });
+  const setRange = (i: number, patch: Partial<(typeof ranges)[number]>) => set({ ranges: ranges.map((r, k) => (k === i ? { ...r, ...patch } : r)) });
+  const editor = (scripts: MascotScript[], change: (s: MascotScript[]) => void, winners = 1) => (
+    <ScriptsEditor scripts={scripts} mascot={mascot} media={media} onUpload={onUpload} onChange={change} onPlay={(s) => onPlay(fillWinner(s, SAMPLE_WINNERS.slice(0, winners)))} />
+  );
+  return (
+    <>
+      <p className="muted hint">{m.winnerHint}</p>
+      {editor(mascot.moments.final ?? [], (final) => onChange({ moments: { ...mascot.moments, final } }))}
+      <h3>{m.finale}</h3>
+      <p className="muted hint">{m.finaleHint}</p>
+      <div className="stack" style={{ gap: 8 }} role="group" aria-label={m.tie}>
+        <strong>{m.tie}</strong>
+        {editor(f.tie ?? [], (tie) => set({ tie }), 2)}
+      </div>
+      {(["close", "runaway"] as const).map((k) => {
+        const now = f[k] ?? { points: DEFAULT_GAPS[k], scripts: [] };
+        return (
+          <div key={k} className="stack" style={{ gap: 8 }} role="group" aria-label={m[k]}>
+            <strong>{m[k]}</strong>
+            {royale && <p className="muted hint">{m.gapRoyale}</p>}
+            <Field label={m.gapPoints[k]}>
+              <NumberBox value={now.points} min={L.gap.min} max={L.gap.max} onChange={(points) => set({ [k]: { ...now, points } })} />
+            </Field>
+            {editor(now.scripts, (scripts) => set({ [k]: { ...now, scripts } }))}
+          </div>
+        );
+      })}
+      <strong>{m.ranges}</strong>
+      <p className="muted hint">{m.rangesHint}</p>
+      {ranges.map((r, i) => (
+        <div key={i} className="stack" style={{ gap: 8 }} role="group" aria-label={m.rangeN(i + 1)}>
+          <div className="row">
+            <Field label={m.rangeFrom}>
+              <NumberBox value={r.from} min={0} max={100} onChange={(from) => setRange(i, { from })} />
+            </Field>
+            <button type="button" className="danger" aria-label={m.removeRange(i + 1)} title={m.removeRange(i + 1)} onClick={() => set({ ranges: ranges.filter((_, k) => k !== i) })}>✕</button>
+          </div>
+          {editor(r.scripts, (scripts) => setRange(i, { scripts }))}
+        </div>
+      ))}
+      {ranges.length < L.ranges && (
+        <button type="button" onClick={() => set({ ranges: [...ranges, { from: ranges.length ? Math.min(100, Math.max(...ranges.map((r) => r.from)) + 25) : 50, scripts: [[{ ...EMPTY_STEP }]] }] })}>＋ {m.addRange}</button>
+      )}
+    </>
+  );
+}
+
+/** A whole number; what's typed is kept as is until it's a number within the limits. */
+function NumberBox({ value, min, max, onChange }: { value: number; min: number; max: number; onChange: (n: number) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      value={typed ?? value}
+      onChange={(e) => {
+        setTyped(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value && Number.isInteger(n) && n >= min && n <= max) onChange(n);
+      }}
+      onBlur={() => setTyped(null)}
+    />
   );
 }
 

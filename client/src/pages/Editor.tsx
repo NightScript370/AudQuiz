@@ -41,7 +41,7 @@ import {
 } from "../editor/segments";
 import { Inspector, PhoneFrame, ProjectorPeek, StageFrame, sampleHostState, sampleJoin, samplePlayerState, useNarrow } from "../editor/preview";
 import { MascotTab } from "../editor/MascotTab";
-import { MascotOverrideFields, useMascotPlay } from "../editor/MascotFields";
+import { FinaleFields, MascotOverrideFields, ScriptsEditor, useMascotPlay } from "../editor/MascotFields";
 import { THEME_PRESETS, applyPreset } from "../editor/presets";
 import { langNow, ruleText, tNow, useT } from "../i18n";
 import { ContrastWarnings } from "../editor/contrast";
@@ -57,6 +57,8 @@ import {
   DEFAULT_CELEBRATION,
   mergeTheme,
   QUESTION_MASCOT_MOMENTS,
+  DEFAULT_MASCOT,
+  type Mascot,
   SEGMENT_MASCOT_MOMENTS,
   type MascotOverride,
   type ThemeOverride,
@@ -1122,6 +1124,25 @@ function ScreensTab({ draft, media, upload, update }: {
   const c = theme.celebration;
   const setC = (patch: Partial<CelebrationConfig>) => c && update({ theme: { ...theme, celebration: { ...c, ...patch } } });
   const L = CELEBRATION_LIMITS;
+  const [play, startPlay, stopPlay] = useMascotPlay();
+  useEffect(stopPlay, [screen]);
+  // The same settings as in the Mascot tab, for this screen.
+  const mascot: Mascot = theme.mascot ?? { ...DEFAULT_MASCOT, on: false };
+  const setMascot = (patch: MascotOverride) => update({ theme: { ...theme, mascot: { ...mascot, ...patch } } });
+  const mascotSection = (
+    <Section title={e.mascot.title}>
+      <label className="check">
+        <input type="checkbox" checked={mascot.on} onChange={(ev) => setMascot({ on: ev.target.checked })} />
+        <span>{e.mascot.enable}</span>
+      </label>
+      <p className="muted hint">{e.mascot.sameAsTab}</p>
+      {mascot.on && (screen === "final" ? (
+        <FinaleFields mascot={mascot} royale={draft.mode === "battle_royale"} media={media} onUpload={upload} onChange={setMascot} onPlay={startPlay} />
+      ) : (
+        <ScriptsEditor scripts={mascot.moments.lobby ?? []} mascot={mascot} media={media} onUpload={upload} onChange={(lobby) => setMascot({ moments: { ...mascot.moments, lobby } })} onPlay={startPlay} />
+      ))}
+    </Section>
+  );
   const { joinUrl, qrUrl } = sampleJoin();
   const state = sampleHostState(draft, screen);
   const pictureUrl = media.find((m) => m.id === lobby.mediaId)?.url;
@@ -1170,7 +1191,7 @@ function ScreensTab({ draft, media, upload, update }: {
           }
         />
         {view === "projector" ? (
-          <StageFrame theme={theme} quizTitle={draft.title} royale={draft.mode === "battle_royale"}>
+          <StageFrame theme={theme} quizTitle={draft.title} royale={draft.mode === "battle_royale"} play={play}>
             {screen === "lobby" ? (
               <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} greeting={greeting} />
             ) : (
@@ -1214,6 +1235,7 @@ function ScreensTab({ draft, media, upload, update }: {
             <Section>
               <MusicSlots screens={["lobby"]} label={() => e.lobbyMusic} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
             </Section>
+            {mascotSection}
           </>
         ) : (
           <>
@@ -1237,6 +1259,7 @@ function ScreensTab({ draft, media, upload, update }: {
             <Section>
               <MusicSlots screens={["final"]} label={() => e.finalMusic} value={draft.music} media={media} emptyLabel={() => e.defaultTrack} onChange={(music) => update({ music })} />
             </Section>
+            {mascotSection}
           </>
         )}
       </Inspector>

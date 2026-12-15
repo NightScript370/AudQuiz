@@ -16,6 +16,8 @@ export const STAGE_W = 1280;
 export const STAGE_H = 720;
 export const SAMPLE_CODE = "ABC123";
 const SAMPLE_NAMES = ["Ada", "Ben", "Chen", "Dina", "Eli", "Farah", "Gil", "Hana"];
+/** Winners' names for trying out the mascot's final lines. */
+export const SAMPLE_WINNERS = SAMPLE_NAMES.slice(0, 2);
 const SAMPLE_SCORES = [4820, 4310, 3975, 3400, 2950, 2210, 1800, 950];
 
 export function sampleJoin(): { joinUrl: string; qrUrl: string } {
@@ -125,6 +127,7 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
     answerCounts: null,
     reaction: null,
     reactionPick: null,
+    outcome: null,
     leaderboard: players.map((p, i) => ({
       playerId: p.id, name: p.name, score: SAMPLE_SCORES[i], rank: i + 1, lastPoints: 0,
       eliminated: false, teamId: null, left: false, streak: 0,

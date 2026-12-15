@@ -119,7 +119,34 @@ export interface Mascot {
   /** Answers (and the timer) open only after the question's last step. Set per question; missing = false. */
   answersWait?: boolean;
   moments: MascotMoments;
+  /** Final results: lines by how the game went (quiz-wide only); missing = only the "final" moment's lines. */
+  finale?: MascotFinale;
 }
+
+/** Lines for the final results by how the game went, played instead of the "final" moment's (see `finaleScripts`). */
+export interface MascotFinale {
+  /** First place is shared. */
+  tie?: MascotScript[];
+  /** First and second place are at most `points` apart. */
+  close?: { points: number; scripts: MascotScript[] };
+  /** First and second place are at least `points` apart. */
+  runaway?: { points: number; scripts: MascotScript[] };
+  /** From this percent of right answers; the highest one reached counts. */
+  ranges?: { from: number; scripts: MascotScript[] }[];
+}
+
+/** How a finished game went. */
+export interface GameOutcome {
+  /** Everyone in first place: teams in a team game, otherwise players; empty in solo play. */
+  winners: { name: string; auto?: TeamAutoName }[];
+  /** Points between first and second place; null on a tie, without a second place, in Battle Royale and in solo play. */
+  gap: number | null;
+  /** Right answers out of everyone who could answer, without voided questions, 0–100; null when no question counted. */
+  percent: number | null;
+}
+
+/** In a final results text: replaced by the winner's name (all of them on a tie). */
+export const WINNER_TOKEN = "{winner}";
 
 /** A segment's or question's changes: only the fields (and moments) it sets. An empty moment = says nothing. */
 export type MascotOverride = Partial<Mascot>;
@@ -129,6 +156,9 @@ export const MASCOT_LIMITS = {
   happyPercent: { min: 1, max: 100 },
   seconds: { min: 1, max: 60 },
   turn: { min: -180, max: 180 },
+  /** Points between first and second place, for a close or runaway win. */
+  gap: { min: 1, max: 1_000_000 },
+  ranges: 101,
   textLength: 300,
   /** Safety caps on one save, far above what a quiz needs. */
   steps: 50,
@@ -179,6 +209,38 @@ export function topPick(counts: readonly number[]): number | null {
   return most > 0 && counts.lastIndexOf(most) === at ? at : null;
 }
 
+function finaleLists(f: MascotFinale | undefined): { moment: FinaleMoment; scripts: MascotScript[] }[] {
+  return [
+    { moment: "tie", scripts: f?.tie ?? [] },
+    { moment: "close", scripts: f?.close?.scripts ?? [] },
+    { moment: "runaway", scripts: f?.runaway?.scripts ?? [] },
+    ...(f?.ranges ?? []).map((r) => ({ moment: "range" as const, scripts: r.scripts })),
+  ];
+}
+export type FinaleMoment = "tie" | "close" | "runaway" | "range";
+
+/**
+ * The lines for how this game went: the first of a tie, a close win, a runaway win and the highest
+ * score range reached that has any; null = the "final" moment's own lines.
+ */
+export function finaleScripts(mascot: Mascot | null | undefined, outcome: GameOutcome | null): MascotScript[] | null {
+  const f = mascot?.finale;
+  if (!f || !outcome) return null;
+  const { winners, gap, percent } = outcome;
+  const reached = percent === null ? [] : (f.ranges ?? []).filter((r) => percent >= r.from);
+  const range = reached.reduce<(typeof reached)[number] | null>((best, r) => (best && best.from >= r.from ? best : r), null);
+  for (const scripts of [
+    winners.length > 1 ? f.tie : null,
+    gap !== null && f.close && gap <= f.close.points ? f.close.scripts : null,
+    gap !== null && f.runaway && gap >= f.runaway.points ? f.runaway.scripts : null,
+    range?.scripts,
+  ]) {
+    const own = playableScripts(mascot, scripts);
+    if (own.length) return own;
+  }
+  return null;
+}
+
 /** Answers stay closed until the mascot has finished talking. */
 export function mascotHoldsAnswers(mascot: Mascot | null | undefined): boolean {
   return !!mascot?.answersWait && mascotScripts(mascot, "question").length > 0;
@@ -195,8 +257,9 @@ export function mascotStepSeconds(step: MascotStep): number {
  * Everything a mascot (or an override of one) has been given to say, for reviewing a quiz: one entry
  * per version. Includes a hidden mascot's lines, since a segment or question may show it again.
  */
-export function mascotLines(mascot: MascotOverride | null | undefined): { moment: MascotMoment; lines: string[] }[] {
-  return MASCOT_MOMENTS.flatMap((moment) => scriptLines(mascot?.moments?.[moment]).map((lines) => ({ moment, lines })));
+export function mascotLines(mascot: MascotOverride | null | undefined): { moment: MascotMoment | FinaleMoment; lines: string[] }[] {
+  return [...MASCOT_MOMENTS.map((moment) => ({ moment, scripts: mascot?.moments?.[moment] })), ...finaleLists(mascot?.finale)]
+    .flatMap(({ moment, scripts }) => scriptLines(scripts).map((lines) => ({ moment, lines })));
 }
 
 /** The texts of each version that has any, in playing order. */
@@ -207,7 +270,7 @@ export function scriptLines(scripts: MascotScript[] | null | undefined): string[
 /** Every picture a mascot uses, with those of `extra` scripts (to load them ahead). */
 export function mascotMediaIds(mascot: Mascot | null | undefined, extra: MascotScript[] = []): string[] {
   if (!mascot?.on) return [];
-  const ids = [mascot.idleMediaId, ...[...Object.values(mascot.moments).flatMap((scripts) => scripts ?? []), ...extra].flat().map((s) => s.mediaId)];
+  const ids = [mascot.idleMediaId, ...[...Object.values(mascot.moments).flatMap((scripts) => scripts ?? []), ...finaleLists(mascot.finale).flatMap((l) => l.scripts), ...extra].flat().map((s) => s.mediaId)];
   return [...new Set(ids.filter((id): id is string => !!id))];
 }
 
@@ -223,6 +286,15 @@ function cleanMascotMedia(m: MascotOverride, images: Set<string>, models?: Set<s
   if (m.modelId && models && !models.has(m.modelId)) out.modelId = null;
   if (m.moments) {
     out.moments = Object.fromEntries(Object.entries(m.moments).map(([k, scripts]) => [k, cleanScripts(scripts ?? [], images)]));
+  }
+  if (m.finale) {
+    const { tie, close, runaway, ranges } = m.finale;
+    out.finale = {
+      ...(tie && { tie: cleanScripts(tie, images) }),
+      ...(close && { close: { ...close, scripts: cleanScripts(close.scripts, images) } }),
+      ...(runaway && { runaway: { ...runaway, scripts: cleanScripts(runaway.scripts, images) } }),
+      ...(ranges && { ranges: ranges.map((r) => ({ ...r, scripts: cleanScripts(r.scripts, images) })) }),
+    };
   }
   return out;
 }
@@ -1119,6 +1191,8 @@ export interface HostState {
   reaction: MascotReaction | null;
   /** At the reveal: the most-picked answer, when the mascot has lines of its own for it (they play instead of `reaction`). */
   reactionPick: number | null;
+  /** On the final screen: how the game went. */
+  outcome: GameOutcome | null;
   leaderboard: LeaderboardEntry[];
   royale: RoyaleState | null; // null in classic mode
   teams: TeamsState | null; // null when the host hasn't set up teams
@@ -1275,6 +1349,13 @@ export interface GameReportData {
     /** How many players finished in each score range [from, to). */
     buckets: { from: number; to: number; count: number }[];
   };
+}
+
+/** Share of right answers across the questions that weren't voided; null when nobody could answer. */
+export function correctRateOf(data: Pick<GameReportData, "questions">): number | null {
+  const qs = data.questions.filter((q) => !q.voided);
+  const players = qs.reduce((n, q) => n + q.players, 0);
+  return players ? qs.reduce((n, q) => n + q.correct, 0) / players : null;
 }
 
 /** A saved game in a list. */

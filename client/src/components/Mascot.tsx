@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import LiveRegion from "./LiveRegion";
 import MascotModel from "./MascotModel";
+import { langNow, tNow } from "../i18n";
 import { mediaSrc } from "../lib";
 import {
+  MASCOT_LIMITS,
+  WINNER_TOKEN,
   mascotMediaIds,
   mascotScripts,
   mascotStepSeconds,
@@ -83,6 +86,21 @@ export function useMascotScript(mascot: Mascot | null | undefined, moment: Masco
   return picked.current.steps;
 }
 
+/**
+ * Final results: writes the winners' names where a text says {winner} ("you" in solo play). Without
+ * any winner, those steps are left out.
+ */
+export function fillWinner(steps: MascotScript, names: string[], solo = false): MascotScript {
+  if (!steps.some((s) => s.text.includes(WINNER_TOKEN))) return steps;
+  // Isolated, so a Hebrew name doesn't reorder an English sentence (or the other way round).
+  const who = solo ? tNow().editor.mascot.winnerYou
+    : new Intl.ListFormat(langNow(), { type: "conjunction" }).format(names.map((n) => `\u2068${n}\u2069`));
+  return steps.flatMap((s) => {
+    if (!s.text.includes(WINNER_TOKEN)) return [s];
+    return who ? [{ ...s, text: s.text.split(WINNER_TOKEN).join(who) }] : [];
+  });
+}
+
 /** Class and style for the stage body, so its content leaves room for the mascot's picture. */
 export function mascotRoom({ mascot, steps }: MascotPlayer): { className: string; style?: CSSProperties } {
   if (!mascot || !(mascot.idleMediaId || mascot.modelId || steps.some((s) => s.mediaId))) return { className: "" };
@@ -123,13 +141,20 @@ export function MascotView({ player, qr }: { player: MascotPlayer; qr: boolean }
       )}
       {picture && <img key={`${picture}-${step ? index : "idle"}`} className={step ? "hop" : ""} src={mediaSrc(`/media/${picture}`)} alt="" />}
       {text && (
-        <div className={`aq-mascot-bubble ${picture || model ? "" : "alone"}`} dir="auto" aria-hidden="true">
+        <div className={`aq-mascot-bubble ${picture || model ? "" : "alone"} ${text.length > MASCOT_LIMITS.textLength ? "long" : ""}`} dir={textDir(text)} aria-hidden="true">
           <Typing key={`${index}-${text}-${steps.length}`} text={text} full={full} typed={typed} maxMs={byKey ? Infinity : mascotStepSeconds(step!) * 600} />
           {byKey && <span className="aq-mascot-more">▼</span>}
         </div>
       )}
     </div>
   );
+}
+
+/** The text's direction by its first letter outside the winners' names (see `fillWinner`), which dir="auto" would count. */
+function textDir(text: string): "ltr" | "rtl" | "auto" {
+  if (!text.includes("\u2068")) return "auto";
+  const first = text.replace(/\u2068[^\u2069]*\u2069/g, "").match(/\p{L}/u)?.[0];
+  return !first ? "auto" : /[\u0590-\u08ff\ufb1d-\ufefc]/.test(first) ? "rtl" : "ltr";
 }
 
 /** Types the text out; the part not typed yet is there but transparent, so the bubble doesn't grow. */

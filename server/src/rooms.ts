@@ -8,6 +8,8 @@ import {
   mascotHoldsAnswers,
   playableScripts,
   topPick,
+  correctRateOf,
+  type GameOutcome,
   DEFAULT_MASCOT,
   type MascotReaction,
   answerTextColor,
@@ -939,6 +941,7 @@ export class Room {
       answerCounts: showResults && q ? this.answerCounts() : null,
       reaction: this.reaction(),
       reactionPick: this.reactionPick(),
+      outcome: this.phase === "final" ? this.outcome() : null,
       leaderboard: this.leaderboard(),
       royale: this.royaleState(),
       teams: this.teamsState(),
@@ -1012,6 +1015,22 @@ export class Room {
     if (pick === null) return null;
     const own = this.quiz.questions[this.questionIndex].options[pick].mascot;
     return playableScripts(this.themeAt(this.questionIndex).mascot, own).length ? pick : null;
+  }
+
+  /** How the game went, for the mascot's final lines. In a team game the team standings decide. */
+  private outcome(): GameOutcome {
+    const rate = correctRateOf(this.report());
+    const percent = rate === null ? null : Math.round(rate * 1e6) / 1e4;
+    if (this.solo) return { winners: [], gap: null, percent };
+    const board: { name: string; auto?: TeamStanding["auto"]; score: number; rank: number }[] = this.teamConfig
+      ? this.teamStandings().filter((t) => t.memberIds.length).sort((a, b) => a.rank - b.rank)
+      : this.leaderboard();
+    const winners = board.filter((r) => r.rank === 1);
+    return {
+      winners: winners.map((w) => ({ name: w.name, ...(w.auto ? { auto: w.auto } : {}) })),
+      gap: this.royale || winners.length > 1 || board.length < 2 ? null : board[0].score - board[1].score,
+      percent,
+    };
   }
 
   /** The segment being introduced or played, for the top-bar pill and the title screen. */

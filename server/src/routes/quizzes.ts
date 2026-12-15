@@ -110,6 +110,7 @@ const mascotStepSchema = z.object({
   seconds: z.number().min(ML.seconds.min).max(ML.seconds.max).nullable(),
 });
 const mascotScriptsSchema = z.array(z.array(mascotStepSchema).max(ML.steps)).max(ML.scripts);
+const mascotGapSchema = z.object({ points: z.number().int().min(ML.gap.min).max(ML.gap.max), scripts: mascotScriptsSchema });
 const mascotSchema = z.object({
   on: z.boolean(),
   idleMediaId: z.string().max(64).nullable(),
@@ -122,6 +123,12 @@ const mascotSchema = z.object({
   happyPercent: z.number().int().min(ML.happyPercent.min).max(ML.happyPercent.max),
   answersWait: z.boolean().optional(),
   moments: z.partialRecord(z.enum(MASCOT_MOMENTS), mascotScriptsSchema),
+  finale: z.object({
+    tie: mascotScriptsSchema,
+    close: mascotGapSchema,
+    runaway: mascotGapSchema,
+    ranges: z.array(z.object({ from: z.number().min(0).max(100), scripts: mascotScriptsSchema })).max(ML.ranges),
+  }).partial().optional(),
 });
 const themeSchema = z.object({
   background: color,

@@ -4,7 +4,7 @@ import { RoomRegistry, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
-import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, finaleScripts, type GameOutcome, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -525,6 +525,85 @@ mr.close();
   // The word filter reads them.
   const rude = { ...tv, questions: [{ ...tv.questions[0], options: [options[0], { ...options[1], mascot: [[say("fine")], [say("shit")]] }] }] };
   assert.deepEqual(quizFlags(rude).map((f) => f.where), ["Question 1, answer 2 mascot"]);
+}
+
+// ---------------- mascot: final lines by how the game went ----------------
+{
+  const say = (text: string, mediaId: string | null = null): MascotStep[][] => [[{ text, mediaId, seconds: null }]];
+  const m: Mascot = {
+    ...DEFAULT_MASCOT, moments: { final: say("Bye") },
+    finale: { tie: say("Tie"), close: { points: 100, scripts: say("Close") }, runaway: { points: 900, scripts: say("Runaway") }, ranges: [{ from: 80, scripts: say("80") }, { from: 0, scripts: say("0") }, { from: 50, scripts: say("50") }] },
+  };
+  const A = { name: "Ada" }, B = { name: "Ben" };
+  const plays = (o: Partial<GameOutcome>, mascot: Mascot = m) => finaleScripts(mascot, { winners: [A], gap: null, percent: null, ...o })?.[0][0].text ?? null;
+  assert.equal(plays({ winners: [A, B], percent: 100 }), "Tie", "the winner comes before how well everyone did");
+  assert.equal(plays({ gap: 100, percent: 100 }), "Close");
+  assert.equal(plays({ gap: 101, percent: 80 }), "80");
+  assert.equal(plays({ gap: 900, percent: 100 }), "Runaway");
+  assert.equal(plays({ percent: 79.9 }), "50");
+  assert.equal(plays({ percent: 0 }), "0");
+  assert.equal(plays({}), null, "nothing applies: the general lines");
+  assert.equal(plays({ winners: [A, B], percent: 60 }, { ...m, finale: { ...m.finale, tie: say(" ") } }), "50", "a tie without lines goes on to the score");
+  assert.equal(plays({ percent: 90 }, { ...m, finale: { ranges: [{ from: 80, scripts: [] }, { from: 0, scripts: say("0") }] } }), null, "only the highest range reached counts");
+  assert.equal(plays({ percent: 100 }, { ...m, on: false }), null);
+  assert.equal(finaleScripts(m, null), null);
+
+  const gq = { ...quiz, questions: ["f1", "f2"].map((id) => ({ ...quiz.questions[0], id })) };
+  const toFinal = (r: ReturnType<typeof reg.create>) => { for (let i = 0; r.phase !== "final" && i < 20; i++) r.next(); return r.hostState().outcome!; };
+  const g = reg.create(gq);
+  const [ga, gb] = ["Ada", "Ben"].map((n) => g.addPlayer(n, `fin-${n}`));
+  g.next();
+  g.answer(ga, 1); g.answer(gb, 0);
+  assert.equal(g.hostState().outcome, null, "only on the final screen");
+  const o = toFinal(g); // nobody answers the second question
+  assert.deepEqual(o, { winners: [{ name: "Ada" }], gap: ga.score, percent: 25 });
+  g.close();
+
+  // Nobody right: everyone shares first place.
+  const t = reg.create(gq);
+  ["Ada", "Ben"].forEach((n) => t.addPlayer(n, `ft-${n}`));
+  assert.deepEqual(toFinal(t), { winners: [A, B], gap: null, percent: 0 });
+  t.close();
+
+  // Teams: the team standings decide.
+  const tm = reg.create(gq);
+  const ps = ["A", "B", "C", "D"].map((n) => tm.addPlayer(n, `fm-${n}`));
+  assert.equal(tm.setupTeams({ by: "count", value: 2, assignment: "shuffle", nameStyle: "colors", hidden: false }), null);
+  tm.next();
+  const first = ps[0].teamId;
+  ps.forEach((p) => tm.answer(p, p.teamId === first ? 1 : 0));
+  const to = toFinal(tm);
+  const teams = tm.teamStandings();
+  assert.deepEqual(to.winners.map((w) => w.name), [teams.find((x) => x.id === first)!.name]);
+  assert.equal(to.gap, Math.max(...teams.map((x) => x.score)));
+  tm.close();
+
+  // Battle Royale has no points gap, solo play no winner.
+  const br2 = reg.create({ ...gq, mode: "battle_royale" });
+  const bp = br2.addPlayer("A", "fb-a"); br2.addPlayer("B", "fb-b");
+  br2.next(); br2.answer(bp, 1);
+  const bo = toFinal(br2);
+  assert.deepEqual(bo, { winners: [{ name: "A" }], gap: null, percent: 25 });
+  br2.close();
+  const so = reg.create(gq);
+  so.hostSocketId = "fs";
+  assert.equal(so.startSolo("fs"), null);
+  const sOut = toFinal(so);
+  assert.deepEqual(sOut, { winners: [], gap: null, percent: 0 });
+  so.close();
+
+  // Saving keeps them, drops foreign pictures, and the word filter reads every kind.
+  const pic = { ...m, finale: { tie: say("T", "x"), close: { points: 5, scripts: say("C", "own") }, runaway: { points: 6, scripts: say("R", "x") }, ranges: [{ from: 10, scripts: say("G", "x") }] } };
+  const parsed = quizInputSchema.safeParse({ ...gq, theme: { ...DEFAULT_THEME, mascot: pic } });
+  assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+  const saved = cleanQuiz(parsed.data!, new Map([["own", "image"]]));
+  assert.ok(saved.ok);
+  if (saved.ok) assert.deepEqual(saved.quiz.theme.mascot!.finale, { tie: say("T"), close: { points: 5, scripts: say("C", "own") }, runaway: { points: 6, scripts: say("R") }, ranges: [{ from: 10, scripts: say("G") }] });
+  assert.deepEqual(mascotLines(pic).map((l) => l.moment), ["final", "tie", "close", "runaway", "range"]);
+  const bad = say("shit");
+  for (const finale of [{ tie: bad }, { close: { points: 1, scripts: bad } }, { runaway: { points: 1, scripts: bad } }, { ranges: [{ from: 1, scripts: bad }] }]) {
+    assert.equal(quizFlags({ ...gq, theme: { ...DEFAULT_THEME, mascot: { ...m, finale } } }).length, 1);
+  }
 }
 
 // ---------------- leaving / host away ----------------

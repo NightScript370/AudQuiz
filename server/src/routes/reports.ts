@@ -9,6 +9,7 @@ import type { Room } from "../rooms";
 import { log } from "../log";
 import {
   REPORT_RETENTION_DAYS,
+  correctRateOf,
   type GameReport,
   type GameReportData,
   type QuizMode,
@@ -17,13 +18,6 @@ import {
 } from "../../../shared/types";
 
 const DAY = 86_400_000;
-
-/** Share of right answers across the questions that weren't voided; null when nobody answered. */
-export function correctRateOf(data: GameReportData): number | null {
-  const qs = data.questions.filter((q) => !q.voided);
-  const players = qs.reduce((n, q) => n + q.players, 0);
-  return players ? qs.reduce((n, q) => n + q.correct, 0) / players : null;
-}
 
 /** Saves a finished game's report in the host's account; returns its id. */
 export async function saveReport(room: Room, hostId: string, quizId: string): Promise<string> {

@@ -3,7 +3,7 @@ import Field from "../components/Field";
 import QuestionStage from "../components/QuestionStage";
 import { Final, Leaderboard, Lobby, SegmentIntro } from "../pages/HostGame";
 import { Inspector, ProjectorPeek, StageFrame, sampleHostState, sampleJoin, useNarrow } from "./preview";
-import { MascotCharacter, ScriptsEditor, useMascotPlay } from "./MascotFields";
+import { FinaleFields, MascotCharacter, ScriptsEditor, useMascotPlay } from "./MascotFields";
 import { OPTION_LETTERS } from "../lib";
 import { useT } from "../i18n";
 import { DEFAULT_MASCOT, MASCOT_MOMENTS, type Mascot, type MascotMoment, type MediaInfo, type QuizInput, type Theme } from "../../../shared/types";
@@ -100,7 +100,9 @@ export function MascotTab({ draft, sel, media, upload, setTheme }: {
                   {MASCOT_MOMENTS.map((k) => <option key={k} value={k}>{m.moments[k]}{mascot.moments[k]?.length ? " 💬" : ""}</option>)}
                 </select>
               </Field>
-              <ScriptsEditor
+              {moment === "final" ? (
+                <FinaleFields mascot={mascot} royale={draft.mode === "battle_royale"} media={media} onUpload={upload} onChange={set} onPlay={startPlay} />
+              ) : <ScriptsEditor
                 key={moment}
                 scripts={scripts}
                 mascot={mascot}
@@ -108,8 +110,8 @@ export function MascotTab({ draft, sel, media, upload, setTheme }: {
                 onUpload={upload}
                 onChange={(next) => set({ moments: { ...mascot.moments, [moment]: next } })}
                 onPlay={startPlay}
-              />
-              {!scripts.length && <p className="muted hint">{moment === "noAnswer" ? m.noAnswerFallback : m.silent}</p>}
+              />}
+              {moment !== "final" && !scripts.length && <p className="muted hint">{moment === "noAnswer" ? m.noAnswerFallback : m.silent}</p>}
             </section>
           </>
         )}

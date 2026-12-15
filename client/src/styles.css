@@ -1047,6 +1047,7 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
   font-size: clamp(1.05rem, 2cqw, 1.9rem); font-weight: 700; line-height: 1.35; white-space: pre-line; overflow-wrap: anywhere;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4); animation: pop 0.25s ease-out;
 }
+.aq-mascot-bubble.long { font-size: clamp(0.8rem, 1.3cqw, 1.2rem); max-width: 60cqw; max-height: 80cqh; overflow: hidden; } /* many tied names */
 .aq-mascot-bubble.alone { margin-bottom: 0; }
 .aq-mascot-bubble:not(.alone)::after { content: ""; position: absolute; bottom: 14px; width: 18px; height: 18px; background: inherit; transform: rotate(45deg); }
 .aq-mascot.side-end > .aq-mascot-bubble::after { inset-inline-end: auto; right: -7px; }

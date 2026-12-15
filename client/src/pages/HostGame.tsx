@@ -16,10 +16,10 @@ import Modal from "../components/Modal";
 import LiveRegion from "../components/LiveRegion";
 import Marquee from "../components/Marquee";
 import { ruleText, teamLabel, useT } from "../i18n";
-import { type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
+import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
 import ConnectionNotice from "../components/ConnectionNotice";
 import Vignette from "../components/Vignette";
-import { MascotView, mascotRoom, useMascotPlayer, useMascotScript } from "../components/Mascot";
+import { MascotView, fillWinner, mascotRoom, useMascotPlayer, useMascotScript } from "../components/Mascot";
 
 const SESSION_KEY = (quizId: string) => `audquiz.host.${quizId}`;
 
@@ -196,11 +196,14 @@ function HostStage({
   const moment = state.phase === "reveal" ? state.reaction : state.phase;
   const answerLines = state.question?.options.flatMap((o) => o.mascot ?? []);
   const pickLines = state.reactionPick === null ? null : state.question?.options[state.reactionPick].mascot ?? null;
+  // The final results have lines by how the game went; there {winner} becomes the winners' names.
+  const finalLines = finaleScripts(mascot, state.outcome);
   const mascotKey = `${screenKey}-${pickLines ? `pick${state.reactionPick}` : moment}`;
   const clipKind = state.question?.media?.kind;
   const [clipDone, setClipDone] = useState("");
   const clipFirst = state.phase === "question" && (clipKind === "video" || clipKind === "audio") && clipDone !== screenKey;
-  const mascotPlayer = useMascotPlayer(mascot, useMascotScript(mascot, moment, mascotKey, pickLines), mascotKey, clipFirst, answerLines);
+  const script = useMascotScript(mascot, moment, mascotKey, pickLines ?? finalLines);
+  const mascotPlayer = useMascotPlayer(mascot, state.outcome ? fillWinner(script, state.outcome.winners.map((w) => teamLabel(t, w)), !!solo) : script, mascotKey, clipFirst, answerLines);
   const room = mascotRoom(mascotPlayer);
   /** Key-press mascots: the host's Next goes through the lines first. */
   const pressMascot = mascot?.advance === "key" && mascotPlayer.step ? mascotPlayer.press : null;
