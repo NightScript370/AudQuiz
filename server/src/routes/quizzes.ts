@@ -15,6 +15,8 @@ import type { User, Quiz, MediaFile } from "@prisma/client";
 import {
   DEFAULT_THEME,
   MAX_OPTIONS,
+  cleanScripts,
+  type MascotScript,
   MASCOT_ADVANCE,
   MASCOT_LIMITS,
   MASCOT_MOMENTS,
@@ -107,6 +109,7 @@ const mascotStepSchema = z.object({
   text: z.string().max(ML.textLength),
   seconds: z.number().min(ML.seconds.min).max(ML.seconds.max).nullable(),
 });
+const mascotScriptsSchema = z.array(z.array(mascotStepSchema).max(ML.steps)).max(ML.scripts);
 const mascotSchema = z.object({
   on: z.boolean(),
   idleMediaId: z.string().max(64).nullable(),
@@ -118,7 +121,7 @@ const mascotSchema = z.object({
   advance: z.enum(MASCOT_ADVANCE),
   happyPercent: z.number().int().min(ML.happyPercent.min).max(ML.happyPercent.max),
   answersWait: z.boolean().optional(),
-  moments: z.partialRecord(z.enum(MASCOT_MOMENTS), z.array(z.array(mascotStepSchema).max(ML.steps)).max(ML.scripts)),
+  moments: z.partialRecord(z.enum(MASCOT_MOMENTS), mascotScriptsSchema),
 });
 const themeSchema = z.object({
   background: color,
@@ -202,6 +205,7 @@ export const quizInputSchema = z.object({
               isCorrect: z.boolean(),
               mediaId: z.string().max(64).nullable().optional(),
               pinned: z.boolean().optional(),
+              mascot: mascotScriptsSchema.nullable().optional(),
             }),
           )
           .min(MIN_OPTIONS)
@@ -502,7 +506,10 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
       mediaKind: mediaId ? kinds.get(mediaId) ?? null : null,
       timerStart: q.timerStart ?? "with_question",
       shuffleAnswers: q.shuffleAnswers ?? true,
-      options: q.options.map((o) => ({ id: crypto.randomUUID(), text: o.text, isCorrect: o.isCorrect, mediaId: optionMedia(o.mediaId), pinned: o.pinned ?? false })),
+      options: q.options.map((o) => ({
+        id: crypto.randomUUID(), text: o.text, isCorrect: o.isCorrect, mediaId: optionMedia(o.mediaId), pinned: o.pinned ?? false,
+        ...(o.mascot?.length ? { mascot: cleanScripts(o.mascot, ownImages) } : {}),
+      })),
     };
   });
   return {
@@ -600,7 +607,7 @@ quizzesRouter.put(
             timerStart: q.timerStart,
             shuffleAnswers: q.shuffleAnswers,
             options: {
-              create: q.options.map((o, j) => ({ order: j, text: o.text, isCorrect: o.isCorrect, mediaId: o.mediaId, pinned: o.pinned })),
+              create: q.options.map((o, j) => ({ order: j, text: o.text, isCorrect: o.isCorrect, mediaId: o.mediaId, pinned: o.pinned, mascot: o.mascot as any })),
             },
           },
         });
@@ -752,6 +759,7 @@ export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, me
   const models = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "model").map((m) => m.id));
   const questions = await prisma.question.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
   const segments = await prisma.segment.findMany({ where: { quizId: base.id }, select: { id: true, music: true, theme: true, eliminationType: true } });
+  const options = await prisma.option.findMany({ where: { question: { quizId: base.id }, mascot: { not: Prisma.DbNull } }, select: { id: true, mascot: true } });
   await prisma.$transaction([
     prisma.quiz.update({
       where: { id: base.id },
@@ -779,6 +787,9 @@ export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, me
           },
         }),
       ),
+    ...options.map((o) =>
+      prisma.option.update({ where: { id: o.id }, data: { mascot: cleanScripts(o.mascot as unknown as MascotScript[], images) as any } }),
+    ),
     prisma.mediaFile.delete({ where: { id: media.id } }),
   ]);
   await fs.rm(path.join(config.uploadDir, media.storedName), { force: true });

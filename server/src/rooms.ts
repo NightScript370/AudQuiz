@@ -6,6 +6,8 @@ import { log } from "./log";
 import {
   mergeTheme,
   mascotHoldsAnswers,
+  playableScripts,
+  topPick,
   DEFAULT_MASCOT,
   type MascotReaction,
   answerTextColor,
@@ -917,6 +919,7 @@ export class Room {
           // A voided question shows no right answer.
           isCorrect: (showResults || this.phase === "leaderboard") && !this.voidedAt(this.questionIndex) ? this.correctAt(this.questionIndex)[k] : false,
           mediaUrl: mediaUrl(o.mediaId),
+          mascot: o.mascot ?? null,
         })),
         media: q.mediaId && q.mediaKind && q.mediaKind !== "font" && q.mediaKind !== "model" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
         awaitingMedia: this.awaitingMedia,
@@ -933,10 +936,9 @@ export class Room {
       answeredCount: this.answers.size,
       // Same rule as the early end: only connected, eligible players are waited for.
       eligibleCount: this.phase === "question" ? players.filter((p) => p.socketId && this.isEligible(p)).length : 0,
-      answerCounts: showResults && q
-        ? q.options.map((_, i) => [...this.answers.values()].filter((a) => a.optionIndex === i).length)
-        : null,
+      answerCounts: showResults && q ? this.answerCounts() : null,
       reaction: this.reaction(),
+      reactionPick: this.reactionPick(),
       leaderboard: this.leaderboard(),
       royale: this.royaleState(),
       teams: this.teamsState(),
@@ -994,6 +996,22 @@ export class Room {
     const could = new Set([...(this.beforeScoring?.streakIds ?? []), ...this.answers.keys()]).size;
     const need = this.themeAt(this.questionIndex).mascot?.happyPercent ?? DEFAULT_MASCOT.happyPercent;
     return right * 100 >= need * could ? "right" : "wrong";
+  }
+
+  /** How many picked each of this question's answers. */
+  private answerCounts(): number[] {
+    const counts = this.quiz.questions[this.questionIndex].options.map(() => 0);
+    for (const a of this.answers.values()) counts[a.optionIndex]++;
+    return counts;
+  }
+
+  /** The most-picked answer, if the mascot has lines of its own for it (a tie or a voided question has none). */
+  private reactionPick(): number | null {
+    if (this.phase !== "reveal" || this.voidedAt(this.questionIndex)) return null;
+    const pick = topPick(this.answerCounts());
+    if (pick === null) return null;
+    const own = this.quiz.questions[this.questionIndex].options[pick].mascot;
+    return playableScripts(this.themeAt(this.questionIndex).mascot, own).length ? pick : null;
   }
 
   /** The segment being introduced or played, for the top-bar pill and the title screen. */

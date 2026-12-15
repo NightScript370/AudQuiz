@@ -60,6 +60,7 @@ import {
   SEGMENT_MASCOT_MOMENTS,
   type MascotOverride,
   type ThemeOverride,
+  cleanScripts,
   cleanThemeMedia,
   mediaKindOf,
   autoEliminationPoints,
@@ -325,7 +326,7 @@ export default function Editor() {
           music: qm && Object.keys(qm).length ? qm : null,
           theme: cleanThemeMedia(q.theme, images, fonts, models),
           mediaId: q.mediaId && ids.has(q.mediaId) ? q.mediaId : null,
-          options: q.options.map((o) => ({ ...o, mediaId: o.mediaId && ids.has(o.mediaId) ? o.mediaId : null })),
+          options: q.options.map((o) => ({ ...o, mediaId: o.mediaId && ids.has(o.mediaId) ? o.mediaId : null, mascot: o.mascot && cleanScripts(o.mascot, images) })),
         };
       }),
     });
@@ -816,6 +817,8 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
           base={segTheme.mascot}
           moments={QUESTION_MASCOT_MOMENTS}
           question
+          answers={q.options}
+          onAnswer={(i, mascot) => setOption(i, { mascot })}
           media={media}
           onUpload={upload}
           onChange={(m) => onChange({ theme: withMascot(q.theme, m) })}

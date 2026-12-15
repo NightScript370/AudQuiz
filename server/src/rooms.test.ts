@@ -4,7 +4,7 @@ import { RoomRegistry, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
-import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -459,6 +459,72 @@ mr.close();
     assert.deepEqual(saved.quiz.questions[0].theme!.mascot!.moments!.wrong, [[line("Here")]]);
   }
   assert.ok(!quizInputSchema.safeParse({ ...input, theme: { ...themed.theme, mascot: { ...base, size: 500 } } }).success);
+}
+
+// ---------------- mascot: lines for the most-picked answer ----------------
+{
+  assert.equal(topPick([3, 2, 2, 1]), 0, "the most votes win, even under half");
+  assert.equal(topPick([1, 3, 3]), null, "a tie has no winner");
+  assert.equal(topPick([0, 0]), null, "nobody answered");
+
+  const say = (text: string, mediaId: string | null = null): MascotStep => ({ text, mediaId, seconds: null });
+  const tenna: Mascot = { ...DEFAULT_MASCOT, moments: { right: [[say("Yes!")]], wrong: [[say("No!")]] } };
+  // a, b and d have lines; c has only an empty step.
+  const options = ["a", "b", "c", "d"].map((id, i) => ({ ...opt(i < 2, id), mascot: [[say(id === "c" ? " " : `On ${id}`)]] }));
+  const tv: QuizFull = { ...quiz, theme: { ...DEFAULT_THEME, mascot: tenna }, questions: [{ ...quiz.questions[0], options }] };
+  const play = (picks: number[], q: QuizFull = tv) => {
+    const r = reg.create(q);
+    const ps = picks.map((_, i) => r.addPlayer(`P${i}`, `pick-${i}`));
+    r.next();
+    assert.equal(r.hostState().reactionPick, null, "nothing before the reveal");
+    ps.forEach((p, i) => { if (picks[i] >= 0) assert.equal(r.answer(p, picks[i]), null); });
+    if (r.phase === "question") r.next();
+    return r;
+  };
+  const pickOf = (picks: number[], q?: QuizFull) => {
+    const r = play(picks, q);
+    const { reactionPick } = r.hostState();
+    r.close();
+    return reactionPick;
+  };
+  assert.equal(pickOf([0, 0, 0, 1, 1, 3]), 0);
+  assert.equal(pickOf([1, 1, 0]), 1, "each answer has its own lines");
+  assert.equal(pickOf([3, 3, 0]), 3, "a wrong answer too");
+  assert.equal(pickOf([0, 0, 1, 1]), null, "a tie gets the usual reaction");
+  assert.equal(pickOf([2, 2, 0]), null, "an answer without lines gets the usual reaction");
+  assert.equal(pickOf([-1, -1]), null, "nobody answered");
+  assert.equal(pickOf([3, -1, -1]), 3, "players who didn't answer don't count");
+  assert.equal(pickOf([0], { ...tv, theme: { ...tv.theme, mascot: { ...tenna, on: false } } }), null, "a hidden mascot says nothing");
+
+  // A host fix changes right and wrong, not what was picked; a voided question has no comment.
+  const fr = play([0, 0, 1]);
+  assert.equal(fr.fixQuestion({ correct: [3] }), null);
+  assert.equal(fr.hostState().reaction, "wrong");
+  assert.equal(fr.hostState().reactionPick, 0);
+  assert.equal(fr.fixQuestion({ voided: true }), null);
+  assert.equal(fr.hostState().reactionPick, null);
+  fr.close();
+
+  // Shuffling moves the lines with their answer.
+  const mixed = shuffleForGame({ ...tv, questions: [{ ...tv.questions[0], shuffleAnswers: true }] }, () => 0).questions[0].options;
+  assert.notDeepEqual(mixed.map((o) => o.id), ["a", "b", "c", "d"]);
+  for (const o of mixed) if (o.id !== "c") assert.equal(o.mascot![0][0].text, `On ${o.id}`);
+
+  // Saving keeps the lines, drops foreign pictures, and leaves answers without lines as they were.
+  const withPics = [{ ...options[0], mascot: [[say("Mine", "own"), say("Not mine", "foreign")]] }, { ...options[1], mascot: null }, { ...options[2], mascot: [] }];
+  const parsed = quizInputSchema.safeParse({ ...tv, questions: [{ ...tv.questions[0], options: withPics }] });
+  assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+  const saved = cleanQuiz(parsed.data!, new Map([["own", "image"]]));
+  assert.ok(saved.ok);
+  if (saved.ok) {
+    const [first, ...rest] = saved.quiz.questions[0].options;
+    assert.deepEqual(first.mascot, [[say("Mine", "own"), say("Not mine")]]);
+    assert.ok(rest.every((o) => !("mascot" in o)));
+  }
+
+  // The word filter reads them.
+  const rude = { ...tv, questions: [{ ...tv.questions[0], options: [options[0], { ...options[1], mascot: [[say("fine")], [say("shit")]] }] }] };
+  assert.deepEqual(quizFlags(rude).map((f) => f.where), ["Question 1, answer 2 mascot"]);
 }
 
 // ---------------- leaving / host away ----------------

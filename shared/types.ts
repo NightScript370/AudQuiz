@@ -162,9 +162,21 @@ export function pickAnimation(names: string[], wanted: string | null | undefined
 
 /** What the mascot can play at a moment: empty steps and scripts left out, nothing while it's hidden. */
 export function mascotScripts(mascot: Mascot | null | undefined, moment: MascotMoment): MascotScript[] {
-  if (!mascot?.on) return [];
-  const scripts = (mascot.moments[moment] ?? []).map((s) => s.filter((st) => mascotStepActs(mascot, st))).filter((s) => s.length);
+  const scripts = playableScripts(mascot, mascot?.moments[moment]);
   return !scripts.length && moment === "noAnswer" ? mascotScripts(mascot, "wrong") : scripts;
+}
+
+/** `scripts` without empty steps and versions; none while the mascot is hidden. */
+export function playableScripts(mascot: Mascot | null | undefined, scripts: MascotScript[] | null | undefined): MascotScript[] {
+  if (!mascot?.on) return [];
+  return (scripts ?? []).map((s) => s.filter((st) => mascotStepActs(mascot, st))).filter((s) => s.length);
+}
+
+/** The one answer with the most votes; null on a tie for the most, or when nobody answered. */
+export function topPick(counts: readonly number[]): number | null {
+  const most = Math.max(0, ...counts);
+  const at = counts.indexOf(most);
+  return most > 0 && counts.lastIndexOf(most) === at ? at : null;
 }
 
 /** Answers stay closed until the mascot has finished talking. */
@@ -184,30 +196,33 @@ export function mascotStepSeconds(step: MascotStep): number {
  * per version. Includes a hidden mascot's lines, since a segment or question may show it again.
  */
 export function mascotLines(mascot: MascotOverride | null | undefined): { moment: MascotMoment; lines: string[] }[] {
-  return MASCOT_MOMENTS.flatMap((moment) =>
-    (mascot?.moments?.[moment] ?? [])
-      .map((script) => ({ moment, lines: script.map((s) => s.text.trim()).filter(Boolean) }))
-      .filter((v) => v.lines.length),
-  );
+  return MASCOT_MOMENTS.flatMap((moment) => scriptLines(mascot?.moments?.[moment]).map((lines) => ({ moment, lines })));
 }
 
-/** Every picture a mascot uses (to load them ahead). */
-export function mascotMediaIds(mascot: Mascot | null | undefined): string[] {
+/** The texts of each version that has any, in playing order. */
+export function scriptLines(scripts: MascotScript[] | null | undefined): string[][] {
+  return (scripts ?? []).map((script) => script.map((s) => s.text.trim()).filter(Boolean)).filter((lines) => lines.length);
+}
+
+/** Every picture a mascot uses, with those of `extra` scripts (to load them ahead). */
+export function mascotMediaIds(mascot: Mascot | null | undefined, extra: MascotScript[] = []): string[] {
   if (!mascot?.on) return [];
-  const ids = [mascot.idleMediaId, ...Object.values(mascot.moments).flatMap((scripts) => (scripts ?? []).flat().map((s) => s.mediaId))];
+  const ids = [mascot.idleMediaId, ...[...Object.values(mascot.moments).flatMap((scripts) => scripts ?? []), ...extra].flat().map((s) => s.mediaId)];
   return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+/** Clears pictures that are not among `images` from mascot scripts; their texts stay. */
+export function cleanScripts(scripts: MascotScript[], images: Set<string>): MascotScript[] {
+  return scripts.map((s) => s.map((st) => ({ ...st, mediaId: st.mediaId && images.has(st.mediaId) ? st.mediaId : null })));
 }
 
 /** Clears mascot pictures that are not among `images`, and a model not among `models`; its texts stay. */
 function cleanMascotMedia(m: MascotOverride, images: Set<string>, models?: Set<string>): MascotOverride {
-  const keep = (id: string | null) => (id && images.has(id) ? id : null);
   const out: MascotOverride = { ...m };
-  if (m.idleMediaId !== undefined) out.idleMediaId = keep(m.idleMediaId);
+  if (m.idleMediaId !== undefined) out.idleMediaId = m.idleMediaId && images.has(m.idleMediaId) ? m.idleMediaId : null;
   if (m.modelId && models && !models.has(m.modelId)) out.modelId = null;
   if (m.moments) {
-    out.moments = Object.fromEntries(
-      Object.entries(m.moments).map(([k, scripts]) => [k, (scripts ?? []).map((s) => s.map((st) => ({ ...st, mediaId: keep(st.mediaId) })))]),
-    );
+    out.moments = Object.fromEntries(Object.entries(m.moments).map(([k, scripts]) => [k, cleanScripts(scripts ?? [], images)]));
   }
   return out;
 }
@@ -525,6 +540,8 @@ export interface OptionInput {
   mediaId: string | null;
   /** Keeps its written position when the answers are shuffled (e.g. "All of the above"). */
   pinned: boolean;
+  /** What the mascot does when this is the most-picked answer, instead of its right/wrong reaction; missing/null = that reaction. */
+  mascot?: MascotScript[] | null;
 }
 
 // ---------- Question & answer media ----------
@@ -1079,7 +1096,7 @@ export interface HostState {
   totalQuestions: number;
   question: {
     text: string;
-    options: { id: string; text: string; isCorrect: boolean; mediaUrl: string | null }[];
+    options: { id: string; text: string; isCorrect: boolean; mediaUrl: string | null; mascot: MascotScript[] | null }[];
     timeLimitSec: number;
     media: { url: string; kind: MediaKind } | null;
     /** True while answers are not open yet: the clip plays ("after_media") or the mascot talks. */
@@ -1100,6 +1117,8 @@ export interface HostState {
   answerCounts: number[] | null; // per option, shown at reveal
   /** At the reveal: how the mascot takes it (follows host fixes); null when the question is voided. */
   reaction: MascotReaction | null;
+  /** At the reveal: the most-picked answer, when the mascot has lines of its own for it (they play instead of `reaction`). */
+  reactionPick: number | null;
   leaderboard: LeaderboardEntry[];
   royale: RoyaleState | null; // null in classic mode
   teams: TeamsState | null; // null when the host hasn't set up teams

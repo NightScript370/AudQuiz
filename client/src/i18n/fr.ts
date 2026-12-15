@@ -263,6 +263,8 @@ export const fr: Messages = {
       hiddenHere: "Il n'y a pas de mascotte ici.",
       change: (what: string) => `Changer ici : ${what}`,
       overrideHint: "Ce qui n'est pas coché reste comme pour le quiz (ou le segment).",
+      picks: "Quand une réponse est la plus choisie",
+      picksHint: "Ces répliques remplacent la réaction « bonne » ou « mauvaise réponse » quand cette réponse reçoit le plus de votes. En cas d'égalité, ou pour une réponse sans répliques, la réaction habituelle est jouée. En solo, c'est la réponse choisie qui compte.",
       answers: "Réponses et minuteur",
       answersAlong: "Ouverts pendant que la mascotte parle",
       answersWait: "Ouverts quand la mascotte a fini",

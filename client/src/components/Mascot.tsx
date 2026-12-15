@@ -6,6 +6,7 @@ import {
   mascotMediaIds,
   mascotScripts,
   mascotStepSeconds,
+  playableScripts,
   type Mascot,
   type MascotMoment,
   type MascotScript,
@@ -33,9 +34,10 @@ export interface MascotPlayer {
 
 /**
  * Plays `steps` one after the other, from the start whenever `runKey` changes. `hold` keeps the
- * mascot idle before the first step (a question's clip is still playing).
+ * mascot idle before the first step (a question's clip is still playing). `extra` scripts may play
+ * later: their pictures load ahead too.
  */
-export function useMascotPlayer(mascot: Mascot | null | undefined, steps: MascotScript, runKey: string, hold = false): MascotPlayer {
+export function useMascotPlayer(mascot: Mascot | null | undefined, steps: MascotScript, runKey: string, hold = false, extra?: MascotScript[]): MascotPlayer {
   const [pos, setPos] = useState({ key: runKey, index: 0, full: false });
   // A new run starts at once, without first showing the old run's step.
   const { index, full } = pos.key === runKey ? pos : { index: 0, full: false };
@@ -52,7 +54,7 @@ export function useMascotPlayer(mascot: Mascot | null | undefined, steps: Mascot
   }, [runKey, index, seconds, auto]);
 
   // Load its pictures ahead, so a step never starts with an empty space.
-  const ids = mascotMediaIds(mascot).join(" ");
+  const ids = mascotMediaIds(mascot, extra).join(" ");
   useEffect(() => {
     const loading = ids ? ids.split(" ").map((id) => Object.assign(new Image(), { src: mediaSrc(`/media/${id}`) })) : [];
     return () => { loading.length = 0; };
@@ -66,12 +68,12 @@ export function useMascotPlayer(mascot: Mascot | null | undefined, steps: Mascot
   return { mascot: on ? mascot! : null, steps, runKey, index, step, full, typed, press };
 }
 
-/** Picks one of the moment's scripts for each run, not the same one twice in a row. */
-export function useMascotScript(mascot: Mascot | null | undefined, moment: MascotMoment | null, runKey: string): MascotScript {
+/** Picks one of the moment's scripts (or of `own`, played instead) for each run, not the same one twice in a row. */
+export function useMascotScript(mascot: Mascot | null | undefined, moment: MascotMoment | null, runKey: string, own: MascotScript[] | null = null): MascotScript {
   const picked = useRef<{ key: string; steps: MascotScript } | null>(null);
   const last = useRef(new Map<MascotMoment, string>());
   if (picked.current?.key !== runKey) {
-    const scripts = moment ? mascotScripts(mascot, moment) : [];
+    const scripts = own ? playableScripts(mascot, own) : moment ? mascotScripts(mascot, moment) : [];
     const fresh = scripts.filter((s) => JSON.stringify(s) !== last.current.get(moment!));
     const pool = fresh.length ? fresh : scripts;
     const steps = pool[Math.floor(Math.random() * pool.length)] ?? [];

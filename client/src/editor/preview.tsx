@@ -124,6 +124,7 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
     eligibleCount: 0,
     answerCounts: null,
     reaction: null,
+    reactionPick: null,
     leaderboard: players.map((p, i) => ({
       playerId: p.id, name: p.name, score: SAMPLE_SCORES[i], rank: i + 1, lastPoints: 0,
       eliminated: false, teamId: null, left: false, streak: 0,

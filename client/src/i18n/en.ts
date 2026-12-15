@@ -261,6 +261,8 @@ export const en = {
       hiddenHere: "There is no mascot here.",
       change: (what: string) => `Change here: ${what}`,
       overrideHint: "Anything not ticked stays as set for the quiz (or the segment).",
+      picks: "When an answer is picked most",
+      picksHint: "These lines play instead of the right or wrong reaction when that answer gets the most votes. On a tie, or for an answer with no lines, the usual reaction plays. In solo play it's the answer that was picked.",
       answers: "Answers and timer",
       answersAlong: "Open while the mascot talks",
       answersWait: "Open when the mascot finishes",

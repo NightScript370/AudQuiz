@@ -3,7 +3,7 @@ import MascotModel from "../components/MascotModel";
 import { Link } from "react-router-dom";
 import { TopBar, megabytes } from "./Home";
 import { api, useMe, type AdminQuizPayload, type AdminUserPatch, type AdminMediaLookup } from "../lib";
-import { mascotLines, type AdminQuizRow, type AdminUsersResponse, type AdminUserRow, type AdminStatus, type MascotMoment, type MascotOverride, type ReviewStatus } from "../../../shared/types";
+import { mascotLines, scriptLines, type AdminQuizRow, type AdminUsersResponse, type AdminUserRow, type AdminStatus, type MascotMoment, type MascotOverride, type ReviewStatus } from "../../../shared/types";
 import Field from "../components/Field";
 
 type Tab = ReviewStatus | "files" | "accounts" | "status";
@@ -168,6 +168,7 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
                     {o.isCorrect ? "✔ " : ""}
                     {o.text}
                     {o.mediaId && <MediaPreview id={o.mediaId} kind="image" />}
+                    <ScriptLines title="Mascot when most picked" versions={scriptLines(o.mascot).map((lines) => ({ lines }))} />
                   </li>
                 ))}
               </ul>
@@ -230,7 +231,11 @@ const MOMENT_NAMES: Record<MascotMoment, string> = {
 
 /** What the mascot says, in order; each version of a moment on its own row. */
 function MascotLines({ title, mascot }: { title: string; mascot: MascotOverride | null | undefined }) {
-  const versions = mascotLines(mascot);
+  return <ScriptLines title={title} versions={mascotLines(mascot).map((v) => ({ name: MOMENT_NAMES[v.moment], lines: v.lines }))} />;
+}
+
+/** The mascot's lines, one item per version; nothing when there are none. */
+function ScriptLines({ title, versions }: { title: string; versions: { name?: string; lines: string[] }[] }) {
   if (!versions.length) return null;
   return (
     <div className="admin-mascot">
@@ -238,7 +243,7 @@ function MascotLines({ title, mascot }: { title: string; mascot: MascotOverride 
       <ul>
         {versions.map((v, i) => (
           <li key={i}>
-            <span className="muted">{MOMENT_NAMES[v.moment]}:</span> {v.lines.map((line, j) => <span key={j}>{j > 0 && " → "}<bdi>{line}</bdi></span>)}
+            {v.name && <span className="muted">{v.name}: </span>}{v.lines.map((line, j) => <span key={j}>{j > 0 && " → "}<bdi>{line}</bdi></span>)}
           </li>
         ))}
       </ul>

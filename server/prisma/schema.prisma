@@ -169,6 +169,8 @@ model Option {
   /// Picture shown on this answer (projector only)
   mediaId    String?
   media      MediaFile? @relation("OptionMedia", fields: [mediaId], references: [id], onDelete: SetNull)
+  /// What the mascot does when this is the most-picked answer (see shared/types.ts MascotScript[]), null = its usual reaction
+  mascot     Json?
 
   @@index([questionId, order])
 }

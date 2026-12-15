@@ -190,14 +190,17 @@ function HostStage({
   useUploadedFont(theme.fontMediaId);
 
   // The mascot: each screen is a moment, and the reveal is one of its reactions (a host fix that
-  // changes the reaction plays the new one). It stays idle while a question's clip plays.
+  // changes the reaction plays the new one). The most-picked answer's own lines, if it has any, play
+  // instead of the reaction. It stays idle while a question's clip plays.
   const mascot = (state.phase === "elimination" && seg ? seg.theme : theme).mascot;
   const moment = state.phase === "reveal" ? state.reaction : state.phase;
-  const mascotKey = `${screenKey}-${moment}`;
+  const answerLines = state.question?.options.flatMap((o) => o.mascot ?? []);
+  const pickLines = state.reactionPick === null ? null : state.question?.options[state.reactionPick].mascot ?? null;
+  const mascotKey = `${screenKey}-${pickLines ? `pick${state.reactionPick}` : moment}`;
   const clipKind = state.question?.media?.kind;
   const [clipDone, setClipDone] = useState("");
   const clipFirst = state.phase === "question" && (clipKind === "video" || clipKind === "audio") && clipDone !== screenKey;
-  const mascotPlayer = useMascotPlayer(mascot, useMascotScript(mascot, moment, mascotKey), mascotKey, clipFirst);
+  const mascotPlayer = useMascotPlayer(mascot, useMascotScript(mascot, moment, mascotKey, pickLines), mascotKey, clipFirst, answerLines);
   const room = mascotRoom(mascotPlayer);
   /** Key-press mascots: the host's Next goes through the lines first. */
   const pressMascot = mascot?.advance === "key" && mascotPlayer.step ? mascotPlayer.press : null;

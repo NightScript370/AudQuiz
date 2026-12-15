@@ -1065,6 +1065,7 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 .model-thumb canvas { left: 0; width: 100%; height: 100%; }
 
 /* mascot editor */
+.mascot-answer { overflow-wrap: anywhere; }
 .mascot-script { border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 .mascot-script-head { display: flex; align-items: center; gap: 8px; }
 .mascot-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }

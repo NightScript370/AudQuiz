@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import { prisma, quizInclude, toQuizFull } from "./db";
 import { badWords } from "./wordFilter";
-import { mascotLines, type QuizFull, type QuizReview, type ReviewStatus, type ThemeOverride } from "../../shared/types";
+import { mascotLines, scriptLines, type QuizFull, type QuizReview, type ReviewStatus, type ThemeOverride } from "../../shared/types";
 import { log } from "./log";
 
 /** Keys left out of the content hash: ids are new on every save, and timestamps change anyway. */
@@ -36,7 +36,10 @@ export function quizFlags(quiz: QuizFull): { where: string; words: string[] }[] 
   quiz.questions.forEach((q, i) => {
     check(`Question ${i + 1}`, q.text);
     mascot(`Question ${i + 1}`, q.theme);
-    q.options.forEach((o, j) => check(`Question ${i + 1}, answer ${j + 1}`, o.text));
+    q.options.forEach((o, j) => {
+      check(`Question ${i + 1}, answer ${j + 1}`, o.text);
+      check(`Question ${i + 1}, answer ${j + 1} mascot`, scriptLines(o.mascot).flat().join("\n"));
+    });
   });
   return out;
 }

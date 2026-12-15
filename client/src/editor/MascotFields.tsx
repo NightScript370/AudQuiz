@@ -5,6 +5,7 @@ import { MediaMenu } from "./MediaMenu";
 import type { MascotPlay } from "./preview";
 import { useModelAnimations, type ModelAnimation } from "./glb";
 import { useT } from "../i18n";
+import { OPTION_LETTERS } from "../lib";
 import {
   DEFAULT_MASCOT,
   MASCOT_ADVANCE,
@@ -21,6 +22,7 @@ import {
   type MascotSide,
   type MascotStep,
   type MediaInfo,
+  type OptionInput,
 } from "../../../shared/types";
 
 type Upload = (file: File) => Promise<MediaInfo>;
@@ -240,13 +242,16 @@ export function MascotCharacter({ value, base, media, onUpload, onChange }: {
 }
 
 /** A segment's or question's mascot: folded away, inheriting everything that isn't switched on here. */
-export function MascotOverrideFields({ value, base, moments, question = false, media, onUpload, onChange, onPlay }: {
+export function MascotOverrideFields({ value, base, moments, question = false, answers = [], onAnswer, media, onUpload, onChange, onPlay }: {
   value: MascotOverride | null | undefined;
   /** The mascot this segment or question would have without its own changes. */
   base: Mascot | null | undefined;
   moments: readonly MascotMoment[];
   /** Also offers when the answers open. */
   question?: boolean;
+  /** The question's answers: each can have its own lines for when it's the most picked. */
+  answers?: OptionInput[];
+  onAnswer?: (i: number, scripts: MascotScript[] | null) => void;
   media: MediaInfo[];
   onUpload: Upload;
   onChange: (m: MascotOverride | null) => void;
@@ -266,7 +271,7 @@ export function MascotOverrideFields({ value, base, moments, question = false, m
     const { [k]: _, ...rest } = own.moments ?? {};
     set({ ...own, moments: scripts ? { ...rest, [k]: scripts } : rest });
   };
-  const changed = Object.keys(own).length > 0;
+  const changed = Object.keys(own).length > 0 || answers.some((a) => a.mascot?.length);
   return (
     <details className="more-options" open={changed || undefined}>
       <summary>
@@ -336,6 +341,18 @@ export function MascotOverrideFields({ value, base, moments, question = false, m
               );
             })}
           </section>
+          {onAnswer && (
+            <section className="panel-section">
+              <h3>{m.picks}</h3>
+              <p className="muted hint">{m.picksHint}</p>
+              {answers.map((a, i) => (
+                <div key={i} className="stack" style={{ gap: 8 }} role="group" aria-label={`${OPTION_LETTERS[i]}. ${a.text}`}>
+                  <strong className="mascot-answer">{OPTION_LETTERS[i]}. <bdi>{a.text}</bdi>{!a.text && a.mediaId && "🖼"}</strong>
+                  <ScriptsEditor scripts={a.mascot ?? []} mascot={now} media={media} onUpload={onUpload} onChange={(s) => onAnswer(i, s.length ? s : null)} onPlay={onPlay} />
+                </div>
+              ))}
+            </section>
+          )}
           <section className="panel-section">
             <h3>{m.character}</h3>
             <MascotCharacter value={own} base={from} media={media} onUpload={onUpload} onChange={set} />
