@@ -1187,18 +1187,15 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 .preset { border-radius: var(--r-m); }
 .split-button > button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
 
-/* Quiet reveal (reveal.ts sets --rx/--ry): a faint light along the borders near the pointer. */
-[data-reveal] > * { position: relative; }
+/* Quiet reveal (reveal.ts marks what's near and sets --rx/--ry): a faint light along the borders near the pointer. */
 :where([data-lit]) { position: relative; }
 label.field.float { border-radius: var(--r-s); }
-[data-reveal] > *::after, [data-lit]::after {
+[data-lit]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
   background: radial-gradient(80px circle at var(--rx, -200px) var(--ry, -200px), rgba(165, 180, 252, 0.32), transparent 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
-  opacity: 0; transition: opacity 0.25s;
 }
-[data-reveal]:hover > *::after, [data-lit]:hover::after { opacity: 1; }
-@media (hover: none), (prefers-reduced-motion: reduce) { [data-reveal] > *::after, [data-lit]::after { display: none; } }
+@media (hover: none), (prefers-reduced-motion: reduce) { [data-lit]::after { display: none; } }
 
 /* ---------- site navigation ---------- */
 /* The blur sits on ::before: on the bar itself it would trap the phone's fixed bottom bar and dim menus. */
@@ -1214,7 +1211,10 @@ label.field.float { border-radius: var(--r-s); }
 .site-nav a[aria-current="page"] { background: var(--glass-sheen), rgba(99, 102, 241, 0.3); box-shadow: var(--glass-edge); }
 .nav-icon { display: none; }
 @media (max-width: 760px) {
-  .topbar { padding-inline-start: 14px; flex-wrap: wrap; }
+  .topbar { padding-inline-start: 14px; flex-wrap: wrap; gap: 8px; }
+  /* The avatar alone (its button is still named for screen readers), so the bar stays one line. */
+  .account-chip > span:not(.account-initial) { display: none; }
+  .account-chip { padding-inline-end: 4px; }
   .site-nav {
     position: fixed; inset-inline: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); margin: 0; z-index: 45;
     justify-content: space-around; padding: 6px; border-radius: var(--r-xl);
