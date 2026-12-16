@@ -5,35 +5,15 @@ import { KIND_ICON } from "./fields";
 import { useT } from "../i18n";
 
 /**
- * A button on the stage that opens a menu to pick a file from the library, upload one,
- * or remove the current one. Files can also be dropped onto the button.
- * The menu renders outside the (scaled-down) stage so it stays full size.
+ * A menu opened by a button and rendered at the page root: placed under the button inside the window,
+ * closed by Escape or a click outside, arrow keys move between its buttons. Returns its position.
+ * `content` changes when the menu's size may have.
  */
-export function MediaMenu({
-  value, media, kinds, accept, onChange, onUpload, className = "", label, children,
-}: {
-  value: string | null;
-  media: MediaInfo[];
-  kinds: MediaKind[];
-  accept: string;
-  onChange: (id: string | null) => void;
-  onUpload: (file: File) => Promise<MediaInfo>;
-  className?: string;
-  /** Accessible name of the button. */
-  label: string;
-  children: React.ReactNode;
-}) {
-  const f = useT().editor.fields;
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
+export function useButtonMenu(
+  button: React.RefObject<HTMLButtonElement | null>, menu: React.RefObject<HTMLDivElement | null>,
+  open: boolean, setOpen: (open: boolean) => void, content = "",
+) {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [over, setOver] = useState(false);
-  const choices = media.filter((m) => kinds.includes(mediaKindOf(m.mimeType)!));
-
   // Place the menu under the button, kept inside the window.
   useLayoutEffect(() => {
     if (!open || !button.current) return;
@@ -43,7 +23,7 @@ export function MediaMenu({
     let top = r.bottom + 6;
     if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
     setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)), top });
-  }, [open, choices.length, error]);
+  }, [open, content]);
 
   useEffect(() => {
     if (!open) return;
@@ -75,6 +55,39 @@ export function MediaMenu({
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
+  return pos;
+}
+
+/**
+ * A button on the stage that opens a menu to pick a file from the library, upload one,
+ * or remove the current one. Files can also be dropped onto the button.
+ * The menu renders outside the (scaled-down) stage so it stays full size.
+ */
+export function MediaMenu({
+  value, media, kinds, accept, onChange, onUpload, className = "", label, children,
+}: {
+  value: string | null;
+  media: MediaInfo[];
+  kinds: MediaKind[];
+  accept: string;
+  onChange: (id: string | null) => void;
+  onUpload: (file: File) => Promise<MediaInfo>;
+  className?: string;
+  /** Accessible name of the button. */
+  label: string;
+  children: React.ReactNode;
+}) {
+  const f = useT().editor.fields;
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [over, setOver] = useState(false);
+  const choices = media.filter((m) => kinds.includes(mediaKindOf(m.mimeType)!));
+
+  const pos = useButtonMenu(button, menu, open, setOpen, `${choices.length} ${error}`);
 
   async function upload(file: File) {
     setBusy(true);

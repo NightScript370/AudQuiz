@@ -40,6 +40,7 @@ import {
   ungroup,
 } from "../editor/segments";
 import { Inspector, PhoneFrame, ProjectorPeek, StageFrame, sampleHostState, sampleJoin, samplePlayerState, useNarrow } from "../editor/preview";
+import { DemoButton, QuestionDemo } from "../editor/Demo";
 import { MascotTab } from "../editor/MascotTab";
 import { FinaleFields, MascotOverrideFields, ScriptsEditor, useMascotPlay } from "../editor/MascotFields";
 import { THEME_PRESETS, applyPreset } from "../editor/presets";
@@ -86,6 +87,7 @@ import {
   type MediaRemovalInfo,
   type Theme,
   type Transition,
+  type DemoCrowd,
 } from "../../../shared/types";
 
 function newQuestion(timeLimitSec = 20): QuestionInput {
@@ -609,6 +611,15 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   const [replay, setReplay] = useState(0);
   const [peek, setPeek] = useState(false);
   const [play, startPlay, stopPlay] = useMascotPlay();
+  /** The open demo of this question, with CPU players or (null) without. */
+  const [demo, setDemo] = useState<{ crowd: DemoCrowd | null } | null>(null);
+  const demoProblem = isBlankQuestion(q) ? e.problems.noText : questionProblem(t, q);
+  const openDemo = (crowd: DemoCrowd | null) => {
+    // Anything the editor is playing would talk over the demo.
+    stopPlay();
+    document.querySelectorAll<HTMLMediaElement>("audio, video").forEach((m) => m.pause());
+    setDemo({ crowd });
+  };
   useEffect(stopPlay, [sel]); // another question: don't go on with this one's lines
   const si = segmentOf(draft.segments, sel);
   const seg = si >= 0 ? draft.segments[si] : null;
@@ -666,10 +677,16 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
           value={view}
           onChange={setView}
           onPeek={() => setPeek(true)}
-          extra={view === "projector" && transition !== "none" && (
-            <button onClick={() => setReplay((k) => k + 1)} title={e.replayHint}>{e.replay}</button>
-          )}
+          extra={
+            <>
+              {view === "projector" && transition !== "none" && (
+                <button onClick={() => setReplay((k) => k + 1)} title={e.replayHint}>{e.replay}</button>
+              )}
+              <DemoButton problem={demoProblem} onStart={openDemo} />
+            </>
+          }
         />
+        {demo && <QuestionDemo draft={draft} index={sel} media={media} crowd={demo.crowd} onClose={() => setDemo(null)} />}
         {view === "projector" ? (
           <>
             <StageFrame

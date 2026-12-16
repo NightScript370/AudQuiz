@@ -1160,6 +1160,12 @@ export interface RoyaleState {
 }
 
 /** What the projector (host) sees. Includes question text and correct answers. */
+/** How the CPU players of the editor's demo answer ("mine" = the presenter's own pick). */
+export const DEMO_CROWDS = ["mine", "notMine", "right", "wrong", "mostRight", "mostWrong", "random", "tie", "nobody"] as const;
+export type DemoCrowd = (typeof DEMO_CROWDS)[number];
+/** CPU players in such a demo: 10 with the presenter, so every vote is 10%. */
+export const DEMO_CPUS = 9;
+
 export interface HostState {
   code: string;
   phase: Phase;
@@ -1217,6 +1223,8 @@ export interface HostState {
       next: { kind: "segment"; name: string } | { kind: "question"; number: number } | { kind: "final" };
     } | null;
   } | null;
+  /** The editor's demo of one question: it stops at the answer reveal. */
+  demo: boolean;
   /**
    * On the answer reveal: the host's fix for this game only (question.options already show
    * the fixed correct answers). original = the quiz's own correct answers.

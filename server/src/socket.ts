@@ -11,10 +11,21 @@ import { canHost, cleanQuiz, quizInputSchema, type MediaKinds } from "./routes/q
 import { RoomRegistry, type Room, type RoomStore } from "./rooms";
 import { log } from "./log";
 import type { SavedGame } from "./store";
-import { MAX_NAME_LENGTH, mediaKindOf, type Ack, type QuizFull } from "../../shared/types";
+import { DEMO_CROWDS, MAX_NAME_LENGTH, mediaKindOf, type Ack, type QuizFull } from "../../shared/types";
 
 /** Ids of media kept on the host's device (device-only quizzes): "local-" and a random id. */
 const LOCAL_MEDIA_ID = /^local-[A-Za-z0-9_-]{1,58}$/;
+/** Any media id, on the server or the device: the editor's demo may use both. */
+const ANY_MEDIA_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The media a client says its quiz uses: ids of the given form and their kinds. */
+function mediaKindsOf(media: unknown, idForm: RegExp): MediaKinds {
+  const kinds: MediaKinds = new Map();
+  for (const m of Array.isArray(media) ? media.slice(0, 1000) : []) {
+    if (m && typeof m.id === "string" && idForm.test(m.id) && typeof m.mimeType === "string") kinds.set(m.id, mediaKindOf(m.mimeType));
+  }
+  return kinds;
+}
 
 type Reply = (ack: Ack<any>) => void;
 
@@ -32,9 +43,9 @@ const savingReports = new WeakMap<Room, Promise<string | null>>();
 
 let registry: RoomRegistry | null = null;
 
-/** The live games (for the Status panel and the restart). */
+/** The live games (for the Status panel and the restart), without the editor's demos. */
 export function liveRooms(): Room[] {
-  return [...(registry?.all() ?? [])];
+  return [...(registry?.all() ?? [])].filter((r) => !r.demo);
 }
 
 /** Live games of each account (for the admin page). */
@@ -100,7 +111,16 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
   }
 
   function hostRoomOf(socket: Socket): Room | undefined {
+    // This tab may also have left a game open on its host page: an open demo is the one on screen.
+    const demo = demoRoomOf(socket);
+    if (demo) return demo;
     for (const r of rooms.all()) if (r.hostSocketId === socket.id) return r;
+    return undefined;
+  }
+
+  /** The editor's demo running on this screen (one at most). */
+  function demoRoomOf(socket: Socket): Room | undefined {
+    for (const r of rooms.all()) if (r.demo && r.hostSocketId === socket.id) return r;
     return undefined;
   }
 
@@ -137,11 +157,7 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
         const issue = parsed.error.issues[0];
         return reply({ ok: false, ...msg("cantPlayYet", { detail: `${issue?.path.join(".")} ${issue?.message}` }) });
       }
-      const kinds: MediaKinds = new Map();
-      for (const m of Array.isArray(media) ? media.slice(0, 1000) : []) {
-        if (m && typeof m.id === "string" && LOCAL_MEDIA_ID.test(m.id) && typeof m.mimeType === "string") kinds.set(m.id, mediaKindOf(m.mimeType));
-      }
-      const cleaned = cleanQuiz(parsed.data, kinds);
+      const cleaned = cleanQuiz(parsed.data, mediaKindsOf(media, LOCAL_MEDIA_ID));
       if (!cleaned.ok) return reply({ ok: false, ...cleaned.error });
       if (cleaned.quiz.questions.length === 0) return reply({ ok: false, ...msg("noQuestions") });
       const user = await userFromCookie(socket.handshake.headers.cookie);
@@ -150,6 +166,32 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
       const now = new Date().toISOString();
       // Not saved (it stays off the server), but a signed-in host may print its report at the end.
       openRoom({ ...cleaned.quiz, isPublic: false, id: "local", createdAt: now, updatedAt: now }, live.runner, reply, null, !!user);
+    });
+
+    // The editor's "try this question": the question as it stands there (maybe not saved yet), alone in
+    // a quiz, played solo up to its answer. Not a live game: it isn't saved or counted in the limit, and
+    // a new one replaces the one before. `crowd`: adds CPU players who answer that way.
+    on(socket, "host:demo", ({ quiz: raw, media, crowd }, reply) => {
+      const parsed = quizInputSchema.safeParse(raw);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        return reply({ ok: false, ...msg("cantPlayYet", { detail: `${issue?.path.join(".")} ${issue?.message}` }) });
+      }
+      if (parsed.data.questions.length !== 1) return reply({ ok: false, ...msg("noQuestion") });
+      const cleaned = cleanQuiz(parsed.data, mediaKindsOf(media, ANY_MEDIA_ID));
+      if (!cleaned.ok) return reply({ ok: false, ...cleaned.error });
+      demoRoomOf(socket)?.close();
+      const now = new Date().toISOString();
+      const room = rooms.create({ ...cleaned.quiz, isPublic: false, id: "demo", createdAt: now, updatedAt: now });
+      room.startDemo(socket.id, DEMO_CROWDS.includes(crowd) ? crowd : null);
+      room.hostSocketId = socket.id; // set after the start, so the screen never sees the lobby
+      reply({ ok: true, data: { code: room.code, hostToken: room.hostToken } });
+      room.broadcast();
+    });
+
+    on(socket, "host:demoEnd", (_p, reply) => {
+      demoRoomOf(socket)?.close();
+      reply({ ok: true });
     });
 
     /** `save`: the signed-in host and the quiz, to save the report when the game finishes. */

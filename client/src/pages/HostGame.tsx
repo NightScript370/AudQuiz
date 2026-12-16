@@ -16,7 +16,7 @@ import Modal from "../components/Modal";
 import LiveRegion from "../components/LiveRegion";
 import Marquee from "../components/Marquee";
 import { ruleText, teamLabel, useT } from "../i18n";
-import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode } from "../../../shared/types";
+import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode, type DemoCrowd } from "../../../shared/types";
 import ConnectionNotice from "../components/ConnectionNotice";
 import Vignette from "../components/Vignette";
 import { MascotView, fillWinner, mascotRoom, useMascotPlayer, useMascotScript } from "../components/Mascot";
@@ -59,7 +59,7 @@ export default function HostGame() {
       api.summary(id, key).then(setSummary).catch((e) => setError(e.message));
     }
     const socket = getSocket();
-    const onState = (s: HostState) => setState(s);
+    const onState = (s: HostState) => { if (!s.demo) setState(s); };
     socket.on("host:state", onState);
 
     const resume = async () => {
@@ -141,9 +141,20 @@ export default function HostGame() {
   return <HostStage state={state} onNext={() => emit("host:next")} onEnd={endGame} onTeamsWindow={openTeamsWindow} />;
 }
 
-function HostStage({
-  state, onNext, onEnd, onTeamsWindow,
-}: { state: HostState; onNext: () => void; onEnd: () => void; onTeamsWindow: (hidden: boolean) => void }) {
+/** The editor's demo of one question: its place in the whole quiz (the room holds only that question). */
+export interface DemoStage {
+  index: number;
+  total: number;
+  /** Its place in its segment, if it is in one. */
+  segment: { position: number; count: number } | null;
+  /** How its CPU players answer; null = there are none. */
+  crowd: DemoCrowd | null;
+  onReplay: () => void;
+}
+
+export function HostStage({
+  state, onNext, onEnd, onTeamsWindow, demo,
+}: { state: HostState; onNext: () => void; onEnd: () => void; onTeamsWindow: (hidden: boolean) => void; demo?: DemoStage }) {
   const t = useT();
   const h = t.host;
   const secondsLeft = useCountdown(state.endsAt, state.serverNow);
@@ -151,7 +162,7 @@ function HostStage({
     state.phase === "intro" && state.segment ? state.segment.theme
     : state.question && ["question", "reveal", "leaderboard"].includes(state.phase) ? state.question.theme
     : state.quizTheme;
-  const seg = state.segment;
+  const seg = state.segment && { ...state.segment, ...demo?.segment };
   const royale = state.royale;
   const transition = state.question?.transition ?? "fade";
   // A question and its answer reveal are one screen: the reveal changes it in place (answers dim, the
@@ -178,6 +189,10 @@ function HostStage({
   /** Between questions: jump to a question or segment, or straight to the final results. */
   const [jumpOpen, setJumpOpen] = useState(false);
   const solo = state.solo;
+  /** The question's number in the quiz, for showing only (a demo's room has just the one question). */
+  const place = demo
+    ? { index: demo.index, total: demo.total, results: Array.from({ length: demo.total }, (_, i) => (i === demo.index ? solo?.results[0] ?? null : null)) }
+    : { index: state.questionIndex, total: state.totalQuestions, results: solo?.results };
   const fix = state.phase === "reveal" ? state.fix : null;
   useEffect(() => { if (state.phase !== "reveal") setFixOpen(false); }, [state.phase]);
   useEffect(() => { if (!state.jump) setJumpOpen(false); }, [state.jump]);
@@ -237,7 +252,8 @@ function HostStage({
   };
   const advanceRef = useRef(advance);
   advanceRef.current = advance;
-  const canAdvance = state.phase !== "final" || !!pressMascot;
+  // A demo stops at its answer.
+  const canAdvance = (state.phase !== "final" && !(demo && state.phase === "reveal")) || !!pressMascot;
 
   // Space / Enter / → advance the game (handy with a presentation clicker).
   useEffect(() => {
@@ -274,7 +290,7 @@ function HostStage({
 
   // Spoken by screen readers when the screen changes (the projector's host may use one).
   const spoken =
-    state.phase === "question" ? h.announceQuestion(state.questionIndex + 1, state.totalQuestions)
+    state.phase === "question" ? h.announceQuestion(place.index + 1, place.total)
     : state.phase === "reveal" ? h.announceReveal
     : state.phase === "leaderboard" ? h.leaderboardTitle
     : state.phase === "elimination" ? h.elimination
@@ -296,23 +312,26 @@ function HostStage({
         <div className="spacer" />
         {!solo && <JoinPill joinUrl={joinUrl} code={state.code} />}
         {/* Progress and the solo score, which also open the game menu (Jump, End game). */}
-        <GameMenu
+        {demo?.crowd && <span className="pill"><span aria-hidden="true">🤖 </span>{t.editor.demo.crowds[demo.crowd]}</span>}
+        {demo ? <ProgressCounter style={theme.progress} {...place} /> : <GameMenu
           items={[
             ...(state.jump ? [{ label: <><span aria-hidden="true">⤳ </span>{h.jump}</>, onClick: () => setJumpOpen(true) }] : []),
             { label: h.endGame, onClick: onEnd },
           ]}
         >
           {state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro" && (
-            <ProgressCounter style={theme.progress} index={state.questionIndex} total={state.totalQuestions} results={state.solo?.results} />
+            <ProgressCounter style={theme.progress} {...place} />
           )}
           {solo && <span>🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span>}
-        </GameMenu>
+        </GameMenu>}
         <Music track={state.music} paused={clipPlaying} />
         <div className="host-controls" role="group" aria-label={h.controls}>
           {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
           {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
-          {state.phase === "reveal" && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
+          {demo && <button onClick={onEnd}>{h.backToEditor}</button>}
+          {state.phase === "reveal" && !demo && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
           {canAdvance && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
+          {demo && state.phase === "reveal" && !pressMascot && <button className="primary" onClick={demo.onReplay}>{h.playAgain}</button>}
           {state.phase === "final" && !solo && <FinalReportButton />}
         </div>
       </div>
@@ -328,7 +347,7 @@ function HostStage({
             options={state.question.options}
             secondsLeft={state.phase === "question" ? secondsLeft : null}
             totalSeconds={state.question.timeLimitSec}
-            reveal={state.phase === "reveal" ? { counts: solo ? null : state.answerCounts } : null}
+            reveal={state.phase === "reveal" ? { counts: solo && !demo?.crowd ? null : state.answerCounts } : null}
             onPick={solo && state.phase === "question" && !awaitingMedia ? (i) => emit("host:answer", { optionIndex: i }) : undefined}
             picked={solo && state.phase === "reveal" ? soloPick?.optionIndex ?? null : null}
             media={

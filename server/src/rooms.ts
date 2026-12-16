@@ -44,6 +44,8 @@ import {
   type ReportQuestion,
   type ReportElimination,
   type SoloResult,
+  DEMO_CPUS,
+  type DemoCrowd,
   type GameReportData,
 } from "../../shared/types";
 
@@ -165,6 +167,38 @@ export class Room {
    * teams and Battle Royale are off, and the leaderboard screens are skipped.
    */
   solo: { playerId: string; picks: ({ optionIndex: number; points: number } | null)[] } | null = null;
+
+  /** The editor's "try this question": solo play of one question that stops at its answer. Never saved. */
+  demo = false;
+
+  /** The demo's CPU players and how they answer; null = only the presenter plays. */
+  private cpus: { crowd: DemoCrowd; ids: string[] } | null = null;
+
+  /** Starts the demo: straight to the question, without its segment's title screen. */
+  startDemo(socketId: string, crowd: DemoCrowd | null = null): ServerMessage | null {
+    this.demo = true;
+    const err = this.startSolo(socketId);
+    if (err || !crowd) return err;
+    // Without a socket the question never waits for them, but they count among those who could answer.
+    const ids = Array.from({ length: DEMO_CPUS }, (_, i) => {
+      const p = this.addPlayer(`CPU ${i + 1}`, "");
+      p.socketId = null;
+      p.joinedAt = 0;
+      return p.id;
+    });
+    this.cpus = { crowd, ids };
+    return null;
+  }
+
+  /** The CPU players answer as the question ends, when the presenter's own pick is known. */
+  private cpuAnswers() {
+    if (!this.cpus) return;
+    const { crowd, ids } = this.cpus;
+    const elapsedMs = Math.max(0, Date.now() - this.questionStartedAt);
+    cpuPicks(crowd, this.correctAt(this.questionIndex), this.answers.get(this.solo!.playerId)?.optionIndex ?? null).forEach((optionIndex, i) => {
+      if (optionIndex !== null) this.answers.set(ids[i], { optionIndex, elapsedMs, correct: false, points: 0 }); // scored with the rest
+    });
+  }
 
   /** Starts solo play from an empty lobby; the player is bound to the host's socket. */
   startSolo(socketId: string): ServerMessage | null {
@@ -330,7 +364,7 @@ export class Room {
       return;
     }
     const seg = this.segmentAt(index);
-    if (seg && seg.showIntro && this.segmentAt(this.questionIndex) !== seg) {
+    if (seg && seg.showIntro && !this.demo && this.segmentAt(this.questionIndex) !== seg) {
       this.clearTimer();
       this.introAt = index;
       this.phase = "intro";
@@ -506,6 +540,7 @@ export class Room {
         else this.endQuestion();
         return; // both broadcast
       case "reveal":
+        if (this.demo) return; // a demo never goes past its question
         // Solo play: a results screen for the segment that just ended (the last one too).
         if (this.solo && this.segmentEndsAt(this.questionIndex)) this.phase = "leaderboard";
         else if (!hasMore) this.phase = "final";
@@ -592,7 +627,7 @@ export class Room {
    * elimination jumped over happens before the jump; the others jumped over are dropped.
    */
   jumpTo(target: { question: number } | { segment: number } | { final: true }): ServerMessage | null {
-    if (!["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)) {
+    if (this.demo || !["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)) {
       return msg("jumpBetween");
     }
     let index: number;
@@ -655,7 +690,7 @@ export class Room {
     this.asked += 1;
     if (this.startedAt === null) {
       this.startedAt = Date.now();
-      log.info("game.started", { code: this.code, players: this.players.size, solo: !!this.solo, mode: this.quiz.mode });
+      log.info("game.started", { code: this.code, players: this.players.size, solo: !!this.solo, demo: this.demo, mode: this.quiz.mode });
     }
     // A replayed question moves to its new place in the order of play (its stats are redone when scored).
     this.playOrder = this.playOrder.filter((i) => i !== index);
@@ -693,6 +728,7 @@ export class Room {
     if (this.phase !== "question") return;
     this.clearTimer();
     this.awaitingMedia = false;
+    this.cpuAnswers();
     // Everyone who could answer this question keeps or loses their streak; a missed question counts as wrong.
     const streakIds = new Set(
       [...this.players.values()]
@@ -782,7 +818,7 @@ export class Room {
    * question. null undoes the fix. Scores, streaks and phones update at once.
    */
   fixQuestion(fix: QuestionFix | null): ServerMessage | null {
-    if (this.phase !== "reveal" || !this.beforeScoring) return msg("fixOnReveal");
+    if (this.demo || this.phase !== "reveal" || !this.beforeScoring) return msg("fixOnReveal");
     const q = this.quiz.questions[this.questionIndex];
     if (fix && "correct" in fix) {
       const c = fix.correct;
@@ -837,7 +873,7 @@ export class Room {
   }
 
   close() {
-    log.info("game.closed", { code: this.code, phase: this.phase });
+    log.info("game.closed", { code: this.code, phase: this.phase, demo: this.demo });
     this.clearTimer();
     this.onClose(this);
   }
@@ -948,8 +984,9 @@ export class Room {
       streaks: this.streaks,
       segment: this.segmentState(),
       solo: this.solo && this.soloState(),
+      demo: this.demo,
       lastQuestion: this.questionIndex >= 0 && this.nextIndex() === null,
-      jump: ["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)
+      jump: !this.demo && ["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)
         ? {
             questions: this.quiz.questions.map((qq, i) => ({
               text: qq.text,
@@ -964,7 +1001,7 @@ export class Room {
             })),
           }
         : null,
-      fix: this.phase === "reveal" && this.questionIndex >= 0
+      fix: !this.demo && this.phase === "reveal" && this.questionIndex >= 0
         ? {
             voided: this.voidedAt(this.questionIndex),
             changed: this.fixes.has(this.questionIndex),
@@ -1217,6 +1254,34 @@ export class Room {
   }
 }
 
+/** What each CPU player of a demo picks (null = no answer); `mine` = the presenter's pick, if any. */
+export function cpuPicks(crowd: DemoCrowd, correct: boolean[], mine: number | null): (number | null)[] {
+  const all = correct.map((_, i) => i);
+  const right = all.filter((i) => correct[i]);
+  const wrong = all.filter((i) => !correct[i]);
+  const one = (from: number[]) => (from.length ? from[crypto.randomInt(from.length)] : null);
+  const votes = (n: number, pick: () => number | null) => Array.from({ length: n }, pick);
+  const same = (n: number, option: number | null) => votes(n, () => option);
+  const most = 7; // of the 9
+  switch (crowd) {
+    case "mine": return same(DEMO_CPUS, mine);
+    case "notMine": return same(DEMO_CPUS, mine === null ? null : one(all.filter((i) => i !== mine)));
+    case "right": return votes(DEMO_CPUS, () => one(right));
+    case "wrong": return votes(DEMO_CPUS, () => one(wrong));
+    case "mostRight": return [...votes(most, () => one(right)), ...votes(DEMO_CPUS - most, () => one(wrong))];
+    case "mostWrong": return [...votes(most, () => one(wrong)), ...votes(DEMO_CPUS - most, () => one(right))];
+    case "random": return votes(DEMO_CPUS, () => one(all));
+    case "tie": {
+      // Two answers level: the presenter's and another one; without a pick, one CPU sits it out.
+      const a = mine ?? one(all)!;
+      const half = Math.floor(DEMO_CPUS / 2);
+      const b = one(all.filter((i) => i !== a));
+      return [...same(half, a), ...same(half, b), mine === null ? null : b];
+    }
+    case "nobody": return same(DEMO_CPUS, null);
+  }
+}
+
 /** Average, median, top and a few even score ranges (sorted ascending scores in). */
 export function scoreSpread(sorted: number[]): GameReportData["scores"] {
   const n = sorted.length;
@@ -1279,7 +1344,7 @@ export class RoomRegistry {
   };
 
   private adopt(room: Room) {
-    room.onChange = (r) => this.store?.changed(r);
+    room.onChange = (r) => { if (!r.demo) this.store?.changed(r); };
     this.rooms.set(room.code, room);
   }
 

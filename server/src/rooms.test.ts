@@ -1,6 +1,6 @@
 // Engine test without a database: npx tsx src/rooms.test.ts
 import assert from "node:assert/strict";
-import { RoomRegistry, standingOf } from "./rooms";
+import { RoomRegistry, cpuPicks, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
@@ -823,6 +823,68 @@ mr.close();
   busy.addPlayer("Zed", "z1");
   assert.match(busy.startSolo("h2")!.error, /already joined/);
   busy.close();
+}
+
+// ---- the editor's demo of one question: straight to it, and never past its answer ----
+{
+  const dr = reg.create({ ...brQuiz, questions: [brq("d1")], segments: [{ ...seg(0, 1), showIntro: true }] });
+  assert.equal(dr.startDemo("h-demo"), null);
+  dr.hostSocketId = "h-demo";
+  assert.equal(dr.phase, "question", "no segment title screen");
+  assert.equal(dr.hostState().demo, true);
+  assert.equal(dr.answer(dr.soloPlayer()!, 0), null);
+  assert.equal(dr.phase, "reveal");
+  dr.next();
+  assert.equal(dr.phase, "reveal", "Next doesn't leave the answer");
+  assert.ok(dr.jumpTo({ final: true }), "no jump");
+  assert.ok(dr.fixQuestion({ voided: true }), "no fix");
+  assert.equal(dr.hostState().jump, null);
+  assert.equal(dr.hostState().fix, null);
+  dr.close();
+}
+
+// ---- the demo's CPU players ----
+{
+  const right = [false, true, false, false];
+  const count = (picks: (number | null)[]) => [0, 1, 2, 3].map((i) => picks.filter((p) => p === i).length);
+  for (let n = 0; n < 30; n++) {
+    assert.deepEqual(count(cpuPicks("mine", right, 2)), [0, 0, 9, 0]);
+    const other = count(cpuPicks("notMine", right, 2));
+    assert.equal(other[2], 0);
+    assert.equal(Math.max(...other), 9, "all on the same other answer");
+    for (const c of ["mine", "notMine", "nobody"] as const) assert.ok(cpuPicks(c, right, null).every((p) => p === null));
+    assert.equal(count(cpuPicks("right", right, 0))[1], 9);
+    assert.equal(count(cpuPicks("wrong", right, 1))[1], 0);
+    assert.equal(count(cpuPicks("mostRight", right, 0))[1], 7);
+    assert.equal(count(cpuPicks("mostWrong", right, 0))[1], 2);
+    const tie = count(cpuPicks("tie", right, 3));
+    tie[3]++; // the presenter's own vote
+    assert.deepEqual([...tie].sort(), [0, 0, 5, 5]);
+    assert.deepEqual(count(cpuPicks("tie", right, null)).sort(), [0, 0, 4, 4]);
+  }
+  assert.ok(cpuPicks("wrong", [true, true], 0).every((p) => p === null), "no wrong answer to pick");
+
+  // In a game: your answer ends the question at once, and the mascot reacts to everyone.
+  const play = (crowd: Parameters<typeof cpuPicks>[0], pickRight: boolean | null) => {
+    const r = reg.create({ ...quiz, questions: [brq("c1")], segments: [] });
+    r.startDemo("h-cpu", crowd);
+    r.hostSocketId = "h-cpu";
+    if (pickRight === null) r.next();
+    else assert.equal(r.answer(r.soloPlayer()!, r.quiz.questions[0].options.findIndex((o) => o.isCorrect === pickRight)), null);
+    assert.equal(r.phase, "reveal");
+    const s = r.hostState();
+    r.close();
+    return { reaction: s.reaction, votes: s.answerCounts!.reduce((a, b) => a + b, 0), solo: s.solo! };
+  };
+  const wrongCrowd = play("wrong", true);
+  assert.equal(wrongCrowd.reaction, "wrong", "you were right, the crowd wasn't");
+  assert.equal(wrongCrowd.votes, 10);
+  assert.ok(wrongCrowd.solo.pick!.points > 0);
+  assert.equal(play("mostRight", false).reaction, "right");
+  assert.equal(play("right", null).votes, 9);
+  assert.equal(play("mine", null).reaction, "noAnswer");
+  assert.equal(play("nobody", true).votes, 1);
+  assert.equal(play("nobody", true).reaction, "wrong", "1 of 10 right");
 }
 
 // Solo without segments (or a loose question) goes straight on; "up next" can be a loose question.
