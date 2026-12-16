@@ -26,6 +26,7 @@ export const en = {
     copied: "Copied!",
     retry: "Try again",
     skipToContent: "Skip to content",
+    mainNav: "Main",
     megabytes: (mb: string) => `${mb} MB`,
     questions: (n: number) => plural(n, "question", "questions"),
     players: (n: number) => plural(n, "player", "players"),
@@ -390,7 +391,7 @@ export const en = {
     quizLook: (ownQuestion: number | null) => `The quiz's look${ownQuestion !== null ? ` (question ${ownQuestion} has its own changes, not shown here)` : ""}`,
     themeSettings: "🎨 Theme settings",
     presetTitle: "Start from a preset",
-    presetHint: "Replaces colors, font, background effects, counter, highlight, and the question screen’s frame, floor, boxes and wrong-answer marks. Your vignette, lobby greeting and celebration stay.",
+    presetHint: "Replaces colors, font, background effects, counter, highlight, surfaces, and the question screen’s frame, floor, boxes and wrong-answer marks. Your vignette, lobby greeting and celebration stay.",
     presets: {
       classic: "Classic",
       neon: "Neon night",
@@ -549,6 +550,7 @@ export const en = {
       override: "Override the quiz default",
       overrideOf: (what: string) => `Change ${what} here`,
       themeKeys: {
+        surfaces: "Surfaces",
         background: "Background",
         surface: "Panels",
         text: "Text",
@@ -569,6 +571,7 @@ export const en = {
       setColor: (name: string) => `${name}: color`,
       boxStyles: { rounded: "Rounded", double: "Square, double border" },
       wrongKinds: { dim: "Faded", crosses: "An X for each pick" },
+      surfaceKinds: { glass: "Glass and shading", flat: "Flat" },
       fonts: { system: "System", serif: "Serif", rounded: "Rounded", typewriter: "Typewriter", impact: "Impact", readable: "Readable (Atkinson Hyperlegible)", pixel: "Pixel" },
       answerColor: (letter: string) => `Answer ${letter} color`,
       answerTextButton: (letter: string) => `Answer ${letter} text color`,

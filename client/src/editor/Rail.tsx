@@ -192,7 +192,7 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
   // Dropping below the last item puts the question at the end, outside segments.
   return (
     <nav className="rail" aria-label={tr.editor.tabs.questions}>
-      <ol className="rail-list">
+      <ol className="rail-list" data-reveal="">
         {rows}
         <li className={`rail-end ${lineCls("end")}`} {...target("end", questions.length, null, "before")} />
       </ol>

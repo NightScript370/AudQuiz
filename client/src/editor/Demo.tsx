@@ -42,7 +42,7 @@ export function DemoButton({ problem, onStart }: {
         <span aria-hidden="true">▾</span>
       </button>
       {open && createPortal(
-        <div ref={menu} className="media-menu demo-menu" role="group" aria-label={e.demo.withCpus(DEMO_CPUS)} style={pos ?? { visibility: "hidden" }}>
+        <div ref={menu} className="media-menu demo-menu" data-reveal="" role="group" aria-label={e.demo.withCpus(DEMO_CPUS)} style={pos ?? { visibility: "hidden" }}>
           <p className="muted hint"><span aria-hidden="true">🤖 </span>{e.demo.withCpus(DEMO_CPUS)}</p>
           {DEMO_CROWDS.map((c) => (
             <button

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Field from "../components/Field";
+import QuizCard from "../components/QuizCard";
 import { Link, useNavigate } from "react-router-dom";
 import { TopBar } from "./Home";
 import { api, parseQuizLink, useMe } from "../lib";
@@ -36,8 +37,8 @@ export default function HostSelect() {
   return (
     <div className="page">
       <TopBar />
-      <h1 className="sr-only">{t.home.host}</h1>
       <div className="stack" style={{ gap: 24 }}>
+        <h1 className="page-title">{t.home.host}</h1>
         <div className="card stack">
           <h2>{hs.private}</h2>
           <div className="row">
@@ -49,49 +50,33 @@ export default function HostSelect() {
           {error && <div className="error" role="alert">{error}</div>}
         </div>
 
-        {mine.length > 0 && (
-          <div className="stack">
-            <h2>{hs.yours}</h2>
-            <div className="grid-cards">
-              {mine.map((q) => (
-                <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
-                  <h3 dir="auto">{q.title}</h3>
-                  <span className="muted">{t.common.questions(q.questionCount)} · {hs.hostArrow}</span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {locals.length > 0 && (
-          <div className="stack">
-            <h2>{hs.device}</h2>
-            <div className="grid-cards">
-              {locals.map((q) => (
-                <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
-                  <h3 dir="auto">{q.title}</h3>
-                  <span className="muted">{t.common.questions(q.questionCount)} · {hs.hostArrow}</span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="stack">
-          <h2>{hs.public}</h2>
+        {mine.length > 0 && <HostSection title={hs.yours} quizzes={mine} />}
+        {locals.length > 0 && <HostSection title={hs.device} quizzes={locals} />}
+        <HostSection title={hs.public} quizzes={publicQuizzes ?? []}>
           {publicQuizzes === null && !error && <p className="muted">{t.common.loading}</p>}
           {publicQuizzes?.length === 0 && <p className="muted">{hs.noPublic}</p>}
-          <div className="grid-cards">
-            {publicQuizzes?.map((q) => (
-              <Link key={q.id} className="card" style={{ textDecoration: "none", color: "inherit" }} to={`/host/${q.id}`}>
-                <h3 dir="auto">{q.title}</h3>
-                {q.description && <p className="muted" dir="auto">{q.description}</p>}
-                <span className="muted">{t.common.questions(q.questionCount)}</span>
-              </Link>
-            ))}
-          </div>
-        </div>
+        </HostSection>
       </div>
     </div>
+  );
+}
+
+type Hostable = { id: string; title: string; questionCount: number; description?: string };
+
+/** One group of quizzes to run a game from: the only action is Host. */
+function HostSection({ title, quizzes, children }: { title: string; quizzes: Hostable[]; children?: React.ReactNode }) {
+  const t = useT();
+  return (
+    <section className="stack">
+      <h2 className="section-head">{title}</h2>
+      {children}
+      <div className="quiz-grid">
+        {quizzes.map((q) => (
+          <QuizCard key={q.id} title={q.title} meta={t.common.questions(q.questionCount)} description={q.description}>
+            <Link className="btn primary" to={`/host/${q.id}`} aria-label={t.create.actionOn(t.common.host, q.title)}>{t.common.host}</Link>
+          </QuizCard>
+        ))}
+      </div>
+    </section>
   );
 }

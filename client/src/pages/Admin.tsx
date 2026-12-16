@@ -34,7 +34,7 @@ export default function Admin() {
     <div className="page admin-page ltr-page" lang="en" dir="ltr">
       <TopBar />
       <h1>Admin</h1>
-      <nav className="tabs" role="tablist">
+      <nav className="tabs" role="tablist" data-reveal="">
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
             {t.label}

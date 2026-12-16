@@ -16,11 +16,12 @@ export interface ThemePreset {
 export const THEME_PRESETS: ThemePreset[] = [
   {
     name: "classic",
-    theme: { ...DEFAULT_THEME, fontMediaId: null, backdrop: null, progress: null, reveal: null },
+    theme: { ...DEFAULT_THEME, surfaces: "glass", fontMediaId: null, backdrop: null, progress: null, reveal: null },
   },
   {
     name: "neon",
     theme: {
+      surfaces: "glass",
       background: "#05010f", surface: "#1a0b3b", text: "#f5f3ff", accent: "#22d3ee",
       fontFamily: "'Trebuchet MS', sans-serif", fontMediaId: null,
       optionColors: ["#ec4899", "#8b5cf6", "#06b6d4", "#84cc16", "#f97316", "#eab308"],
@@ -32,6 +33,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     name: "chalkboard",
     theme: {
+      surfaces: "flat",
       background: "#1f3b2d", surface: "#2c4f3d", text: "#f8fafc", accent: "#fde68a",
       fontFamily: "'Courier New', monospace", fontMediaId: null,
       optionColors: ["#b45309", "#1d4ed8", "#7e22ce", "#be123c", "#0f766e", "#4d7c0f"],
@@ -43,6 +45,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     name: "pastel",
     theme: {
+      surfaces: "glass",
       background: "#fef3c7", surface: "#fde68a", text: "#1f2937", accent: "#f97316",
       fontFamily: "'Trebuchet MS', sans-serif", fontMediaId: null,
       optionColors: ["#f43f5e", "#3b82f6", "#a855f7", "#10b981", "#f59e0b", "#06b6d4"],
@@ -54,6 +57,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     name: "festival",
     theme: {
+      surfaces: "glass",
       background: "#0b1d4a", surface: "#13306e", text: "#ffffff", accent: "#fbbf24",
       fontFamily: "Georgia, serif", fontMediaId: null,
       optionColors: ["#2563eb", "#0369a1", "#a16207", "#7c3aed", "#0f766e", "#db2777"],
@@ -65,6 +69,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     name: "campfire",
     theme: {
+      surfaces: "glass",
       background: "#1c0a00", surface: "#3b1606", text: "#fff7ed", accent: "#fb923c",
       fontFamily: "Impact, 'Arial Black', sans-serif", fontMediaId: null,
       optionColors: ["#ef4444", "#ea580c", "#ca8a04", "#65a30d", "#0891b2", "#a855f7"],
@@ -76,6 +81,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     name: "highContrast",
     theme: {
+      surfaces: "flat",
       background: "#000000", surface: "#1f1f1f", text: "#ffffff", accent: "#ffff00",
       fontFamily: "system-ui, sans-serif", fontMediaId: null,
       optionColors: ["#d10000", "#0047ff", "#a05a00", "#007a1f", "#7a00cc", "#cc4400"],
@@ -88,6 +94,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     // A pixel-art TV game show: a set on a wooden stage in front of a starry blue curtain.
     name: "quizVortex",
     theme: {
+      surfaces: "flat",
       background: "#0d1670", surface: "#0a5cb8", text: "#ffffff", accent: "#ffe14d",
       fontFamily: "'Pixelify Sans', system-ui, sans-serif", fontMediaId: null,
       optionColors: ["#c2185b", "#00695c", "#4d6b00", "#6a1b9a", "#b23c00", "#8e1b1b"],

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Field from "../components/Field";
+import QuizCard from "../components/QuizCard";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { TopBar, SignInTerms } from "./Home";
 import { api, getMyQuizzes, forgetMyQuiz, parseQuizLink, refreshMe, signInUrl, useMe, type MyQuiz } from "../lib";
@@ -64,8 +65,8 @@ export default function Create() {
   return (
     <div className="page">
       <TopBar />
-      <h1 className="sr-only">{t.account.myQuizzes}</h1>
       <div className="stack" style={{ gap: 24 }}>
+        <h1 className="page-title">{t.account.myQuizzes}</h1>
         <div className="card stack">
           <h2>{c.newQuiz}</h2>
           <div className="row">
@@ -99,34 +100,33 @@ export default function Create() {
         )}
 
         {user && (
-          <div className="card stack">
-            <h2>
+          <div className="stack">
+            <h2 className="section-head">
               {c.yours} <span className="muted">({user.quizLimit === null ? user.quizCount : c.countOf(user.quizCount, user.quizLimit)})</span>
             </h2>
             {mine === null && <p className="muted">{t.common.loading}</p>}
             {mine?.length === 0 && <p className="muted">{c.noneYet}</p>}
-            {mine?.map((q) => (
-              <div key={q.id} className="quiz-list-row">
-                <span>
-                  <strong dir="auto">{q.title}</strong> <span className="muted meta">{t.common.questions(q.questionCount)}{q.isPublic ? ` · ${publicLabel(t, q)}` : ""}</span>
-                </span>
-                <div className="row">
-                  <Link className="btn" to={`/edit/${q.id}`} aria-label={c.actionOn(t.common.edit, q.title)}>{t.common.edit}</Link>
+            <div className="quiz-grid">
+              {mine?.map((q) => (
+                <QuizCard key={q.id} title={q.title} meta={`${t.common.questions(q.questionCount)}${q.isPublic ? ` · ${publicLabel(t, q)}` : ""}`}>
+                  <Link className="btn primary" to={`/edit/${q.id}`} aria-label={c.actionOn(t.common.edit, q.title)}>{t.common.edit}</Link>
                   <Link className="btn" to={`/host/${q.id}`} aria-label={c.actionOn(t.common.host, q.title)}>{t.common.host}</Link>
                   <Link className="btn" to={`/reports?quiz=${q.id}`} aria-label={c.actionOn(t.account.reports, q.title)}>{t.account.reports}</Link>
-                </div>
-              </div>
-            ))}
+                </QuizCard>
+              ))}
+            </div>
           </div>
         )}
 
         {locals.length > 0 && (
-          <div className="card stack">
-            <h2>{t.hostSelect.device}</h2>
+          <div className="stack">
+            <h2 className="section-head">{t.hostSelect.device}</h2>
             <p className="muted flush">{c.deviceHelp}</p>
-            {locals.map((q) => (
-              <LocalRow key={q.id} q={q} canMove={!!user && room > 0} onChange={reload} />
-            ))}
+            <div className="quiz-grid">
+              {locals.map((q) => (
+                <LocalRow key={q.id} q={q} canMove={!!user && room > 0} onChange={reload} />
+              ))}
+            </div>
           </div>
         )}
 
@@ -169,13 +169,8 @@ function LocalRow({ q, canMove, onChange }: { q: LocalQuizMeta; canMove: boolean
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   return (
-    <div className="stack" style={{ gap: 4 }}>
-      <div className="quiz-list-row">
-        <span>
-          <strong dir="auto">{q.title}</strong> <span className="muted meta">{t.common.questions(q.questionCount)}</span>
-        </span>
-        <div className="row">
-          <Link className="btn" to={`/edit/${q.id}`} aria-label={t.create.actionOn(t.common.edit, q.title)}>{t.common.edit}</Link>
+    <QuizCard title={q.title} meta={t.common.questions(q.questionCount)} error={error}>
+          <Link className="btn primary" to={`/edit/${q.id}`} aria-label={t.create.actionOn(t.common.edit, q.title)}>{t.common.edit}</Link>
           <Link className="btn" to={`/host/${q.id}`} aria-label={t.create.actionOn(t.common.host, q.title)}>{t.common.host}</Link>
           {canMove && (
             <button
@@ -208,10 +203,7 @@ function LocalRow({ q, canMove, onChange }: { q: LocalQuizMeta; canMove: boolean
           >
             {t.common.delete}
           </button>
-        </div>
-      </div>
-      {error && <div className="error" role="alert">{error}</div>}
-    </div>
+    </QuizCard>
   );
 }
 

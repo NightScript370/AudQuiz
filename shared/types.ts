@@ -60,6 +60,8 @@ export interface Theme {
   boxes?: BoxStyle | null;
   /** How wrong answers look at the reveal; missing = "dim". */
   wrongMarks?: WrongMarks | null;
+  /** Material shading with glass controls, or flat; missing = "flat" (quizzes made before this setting). */
+  surfaces?: SurfaceStyle | null;
   /** Quiz-wide only (ignored in question overrides): greeting on the lobby screen. */
   lobby?: LobbyGreeting | null;
   /** Quiz-wide only (ignored in question overrides): pictures that pour down on the final results. */
@@ -84,6 +86,10 @@ export const DEFAULT_FLOOR: Floor = { kind: "none", color: "#c98a45" };
 /** "double": square corners with a double border in the theme's text color. */
 export const BOX_STYLES = ["rounded", "double"] as const;
 export type BoxStyle = (typeof BOX_STYLES)[number];
+
+/** "glass": raised content boxes and glass controls (the site's design language). */
+export const SURFACE_STYLES = ["glass", "flat"] as const;
+export type SurfaceStyle = (typeof SURFACE_STYLES)[number];
 
 /** "crosses": one X for each player who picked a wrong answer, up to CROSS_LIMIT, then the number. */
 export const WRONG_MARKS = ["dim", "crosses"] as const;
@@ -509,7 +515,7 @@ export const DEFAULT_THEME: Theme = {
  * The look of a brand-new quiz: the default theme with a subtle vignette. (Not part of DEFAULT_THEME,
  * which fills in missing fields of saved quizzes: quizzes made before the vignette keep none.)
  */
-export const NEW_QUIZ_THEME: Theme = { ...DEFAULT_THEME, vignette: "subtle" };
+export const NEW_QUIZ_THEME: Theme = { ...DEFAULT_THEME, surfaces: "glass", vignette: "subtle" };
 
 /** A question-level theme overrides only the fields it sets. */
 export type ThemeOverride = Partial<Omit<Theme, "mascot">> & { mascot?: MascotOverride | null };

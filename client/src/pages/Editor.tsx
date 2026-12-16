@@ -431,7 +431,7 @@ export default function Editor() {
           dir="auto"
           onChange={(ev) => update({ title: ev.target.value })}
         />
-        <nav className="tabs editor-tabs" aria-label={e.sections}>
+        <nav className="tabs editor-tabs" aria-label={e.sections} data-reveal="">
           {TABS.map((x) => (
             <button key={x.id} aria-current={tab === x.id ? "page" : undefined} className={tab === x.id ? "active" : ""} onClick={() => setTab(x.id)}>
               <span className="tab-icon" aria-hidden>{x.icon}</span>

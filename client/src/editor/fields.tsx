@@ -23,6 +23,8 @@ import {
   DEFAULT_FRAME,
   DEFAULT_FLOOR,
   type BoxStyle,
+  SURFACE_STYLES,
+  type SurfaceStyle,
   type WrongMarks,
   DEFAULT_FALLING,
   type Backdrop as BackdropConfig,
@@ -305,6 +307,7 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
           // Unset on the quiz means "off": the override starts from that.
           if (k === "frame") return set(k, value(k) ?? DEFAULT_FRAME);
           if (k === "floor") return set(k, value(k) ?? DEFAULT_FLOOR);
+          if (k === "surfaces") return set(k, value(k) ?? "flat");
           if (k === "boxes") return set(k, value(k) ?? "rounded");
           if (k === "wrongMarks") return set(k, value(k) ?? "dim");
           set(k, value(k));
@@ -450,6 +453,14 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
           </div>
         );
       })}
+      <div className="row theme-font backdrop-fields">
+        <OverrideToggle k="surfaces" />
+        <Field label={f.themeKeys.surfaces}>
+          <select value={value("surfaces") ?? "flat"} disabled={isOverride && theme.surfaces === undefined} onChange={(e) => set("surfaces", e.target.value as SurfaceStyle)}>
+            {SURFACE_STYLES.map((k) => <option key={k} value={k}>{f.surfaceKinds[k]}</option>)}
+          </select>
+        </Field>
+      </div>
       <div className="row theme-font backdrop-fields">
         <OverrideToggle k="boxes" />
         <Field label={f.themeKeys.boxes}>

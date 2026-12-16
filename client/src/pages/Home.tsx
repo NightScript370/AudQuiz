@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Field from "../components/Field";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { signInUrl, signOut, useMe } from "../lib";
 import LandingDemo from "../components/LandingDemo";
 import { LanguageMenu, useT } from "../i18n";
@@ -21,11 +21,34 @@ export function TopBar({ children }: { children?: React.ReactNode }) {
       <Link to="/" className="logo" aria-label="AudQuiz">
         Aud<span>Quiz</span>
       </Link>
+      <SiteNav />
       <div className="spacer" />
       {children}
       <LanguageMenu />
       <AccountChip />
     </header>
+  );
+}
+
+/** The main places, in the top bar; a bottom bar on phones. */
+function SiteNav() {
+  const t = useT();
+  const me = useMe();
+  const items = [
+    { to: "/play", icon: "🎮", label: t.common.join },
+    { to: "/host", icon: "📽️", label: t.common.host },
+    { to: "/create", icon: "📚", label: t.account.myQuizzes },
+    ...(me?.user ? [{ to: "/reports", icon: "📊", label: t.account.reports }] : []),
+  ];
+  return (
+    <nav className="site-nav" aria-label={t.common.mainNav} data-reveal="">
+      {items.map((x) => (
+        <NavLink key={x.to} to={x.to}>
+          <span className="nav-icon" aria-hidden="true">{x.icon}</span>
+          {x.label}
+        </NavLink>
+      ))}
+    </nav>
   );
 }
 
@@ -79,14 +102,12 @@ function AccountChip() {
         <span>{user.login}</span>
       </button>
       {open && (
-        <div className="account-menu">
+        <div className="account-menu" data-reveal="">
           <div className="muted">
             {t.account.quizCount(user.quizCount, user.quizLimit)}
             <br />
             {t.account.storage(megabytes(user.storageUsed), user.storageLimit === null ? null : megabytes(user.storageLimit))}
           </div>
-          <Link to="/create" onClick={() => setOpen(false)}>{t.account.myQuizzes}</Link>
-          <Link to="/reports" onClick={() => setOpen(false)}>{t.account.reports}</Link>
           {user.isAdmin && <Link to="/admin" onClick={() => setOpen(false)}>{t.account.admin}</Link>}
           <button
             onClick={async () => {
@@ -141,17 +162,13 @@ function JoinBox() {
   );
 }
 
-function Cards({ items, className }: { items: { icon: string; title: string; text: string }[]; className: string }) {
+function Item({ icon, title, text }: { icon: string; title: string; text: string }) {
   return (
-    <ul className={className}>
-      {items.map((x) => (
-        <li key={x.title} className="card">
-          <span className="landing-icon" aria-hidden="true">{x.icon}</span>
-          <h3>{x.title}</h3>
-          <p className="muted">{x.text}</p>
-        </li>
-      ))}
-    </ul>
+    <li>
+      <span className="landing-icon" aria-hidden="true">{icon}</span>
+      <h3>{title}</h3>
+      <p className="muted">{text}</p>
+    </li>
   );
 }
 
@@ -166,35 +183,27 @@ export default function Home() {
           <p className="landing-lead">{t.heroLead}</p>
           <JoinBox />
           <div className="row landing-ctas">
-            <Link to="/create" className="btn primary big">{t.create}</Link>
             <Link to="/host" className="btn big">{t.host}</Link>
+            <Link to="/create" className="btn big">{t.create}</Link>
           </div>
         </div>
         <LandingDemo />
       </section>
 
-      <section aria-labelledby="how">
-        <h2 id="how">{t.howItWorks}</h2>
-        <ol className="landing-steps">
-          {t.steps.map((s, i) => (
-            <li key={s.title} className="card">
-              <span className="landing-step-number" aria-hidden="true">{i + 1}</span>
-              <span className="landing-icon" aria-hidden="true">{s.icon}</span>
-              <h3>{s.title}</h3>
-              <p className="muted">{s.text}</p>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <section aria-labelledby="features">
+      <section className="landing-overview card" aria-labelledby="features">
         <h2 id="features">{t.whatsInIt}</h2>
-        <Cards items={t.features} className="landing-grid" />
-      </section>
-
-      <section aria-labelledby="uses">
-        <h2 id="uses">{t.madeFor}</h2>
-        <Cards items={t.uses} className="landing-grid" />
+        <ol className="landing-steps" aria-label={t.howItWorks}>
+          {t.steps.map((s) => <Item key={s.title} {...s} />)}
+        </ol>
+        <ul className="landing-grid">
+          {t.features.map((f) => <Item key={f.title} {...f} />)}
+        </ul>
+        <div className="landing-uses">
+          <strong>{t.madeFor}</strong>
+          <ul className="landing-uses">
+            {t.uses.map((u) => <li key={u.title} title={u.text}>{u.icon} {u.title}</li>)}
+          </ul>
+        </div>
       </section>
 
       <section className="landing-cta card">

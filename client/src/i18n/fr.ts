@@ -28,6 +28,7 @@ export const fr: Messages = {
     copied: "Copié !",
     retry: "Réessayer",
     skipToContent: "Aller au contenu",
+    mainNav: "Principale",
     megabytes: (mb: string) => `${mb} Mo`,
     questions: (n: number) => plural(n, "question", "questions"),
     players: (n: number) => plural(n, "joueur", "joueurs"),
@@ -392,7 +393,7 @@ export const fr: Messages = {
     quizLook: (ownQuestion: number | null) => `Le style du quiz${ownQuestion !== null ? ` (la question ${ownQuestion} a ses propres modifications, non affichées ici)` : ""}`,
     themeSettings: "🎨 Réglages du thème",
     presetTitle: "Partir d'un préréglage",
-    presetHint: "Remplace les couleurs, la police, les effets d'arrière-plan, le compteur, la mise en évidence, ainsi que le cadre, le sol, les cases et les marques des mauvaises réponses. Votre vignettage, votre message d'accueil et votre célébration restent.",
+    presetHint: "Remplace les couleurs, la police, les effets d'arrière-plan, le compteur, la mise en évidence, les surfaces, ainsi que le cadre, le sol, les cases et les marques des mauvaises réponses. Votre vignettage, votre message d'accueil et votre célébration restent.",
     presets: {
       classic: "Classique",
       neon: "Nuit néon",
@@ -551,6 +552,7 @@ export const fr: Messages = {
       override: "Remplacer la valeur par défaut du quiz",
       overrideOf: (what: string) => `Modifier ${what} ici`,
       themeKeys: {
+        surfaces: "Surfaces",
         background: "Arrière-plan",
         surface: "Panneaux",
         text: "Texte",
@@ -571,6 +573,7 @@ export const fr: Messages = {
       setColor: (name: string) => `${name} : couleur`,
       boxStyles: { rounded: "Arrondies", double: "Carrées, double bordure" },
       wrongKinds: { dim: "Estompées", crosses: "Un X par vote" },
+      surfaceKinds: { glass: "Verre et ombres", flat: "À plat" },
       fonts: { system: "Système", serif: "Avec empattements", rounded: "Arrondie", typewriter: "Machine à écrire", impact: "Impact", readable: "Lisible (Atkinson Hyperlegible)", pixel: "Pixel" },
       answerColor: (letter: string) => `Couleur de la réponse ${letter}`,
       answerTextButton: (letter: string) => `Couleur du texte de la réponse ${letter}`,

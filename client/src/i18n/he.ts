@@ -26,6 +26,7 @@ export const he: Messages = {
     copied: "הועתק!",
     retry: "לנסות שוב",
     skipToContent: "דילוג לתוכן",
+    mainNav: "ראשי",
     megabytes: (mb: string) => `${mb} MB`,
     questions: (n: number) => pl(n, "שאלה אחת", "שאלות"),
     players: (n: number) => pl(n, "שחקן אחד", "שחקנים"),
@@ -390,7 +391,7 @@ export const he: Messages = {
     quizLook: (ownQuestion: number | null) => `העיצוב של החידון${ownQuestion !== null ? ` (לשאלה ${ownQuestion} יש שינויים משלה, שלא מוצגים כאן)` : ""}`,
     themeSettings: "🎨 הגדרות עיצוב",
     presetTitle: "התחילו מערכת עיצוב מוכנה",
-    presetHint: "מחליף צבעים, גופן, אפקטי רקע, מונה, הדגשה, מסגרת, רצפה, צורת תיבות וסימון תשובות שגויות. הכהיית השוליים, ברכת הלובי והחגיגה נשארות.",
+    presetHint: "מחליף צבעים, גופן, אפקטי רקע, מונה, הדגשה, משטחים, מסגרת, רצפה, צורת תיבות וסימון תשובות שגויות. הכהיית השוליים, ברכת הלובי והחגיגה נשארות.",
     presets: {
       classic: "קלאסי",
       neon: "לילה בניאון",
@@ -549,6 +550,7 @@ export const he: Messages = {
       override: "עקיפת ברירת המחדל של החידון",
       overrideOf: (what: string) => `שינוי ${what} כאן`,
       themeKeys: {
+        surfaces: "משטחים",
         background: "רקע",
         surface: "לוחות",
         text: "טקסט",
@@ -569,6 +571,7 @@ export const he: Messages = {
       setColor: (name: string) => `${name}: צבע`,
       boxStyles: { rounded: "מעוגלות", double: "מרובעות, מסגרת כפולה" },
       wrongKinds: { dim: "מעומעמות", crosses: "איקס על כל בחירה" },
+      surfaceKinds: { glass: "זכוכית והצללה", flat: "שטוחים" },
       fonts: { system: "מערכת", serif: "עם סריפים", rounded: "מעוגל", typewriter: "מכונת כתיבה", impact: "עבה", readable: "קריא (Atkinson Hyperlegible)", pixel: "פיקסלים" },
       answerColor: (letter: string) => `צבע תשובה ${letter}`,
       answerTextButton: (letter: string) => `צבע הטקסט של תשובה ${letter}`,
