@@ -115,7 +115,7 @@ export function MediaMenu({
       <button
         ref={button}
         type="button"
-        className={`media-menu-btn ${over ? "over" : ""} ${className}`} data-reveal=""
+        className={`media-menu-btn ${over ? "over" : ""} ${className}`}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -135,7 +135,7 @@ export function MediaMenu({
           upload(file);
         }}
       >
-        {busy ? <span className="media-menu-busy" data-reveal="">{f.uploading}</span> : children}
+        {busy ? <span className="media-menu-busy">{f.uploading}</span> : children}
       </button>
       <input ref={input} type="file" accept={accept} hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
       {open &&
@@ -149,7 +149,7 @@ export function MediaMenu({
                 ✕ {f.remove}
               </button>
             )}
-            {choices.length > 0 && <div className="media-menu-label" data-reveal="" aria-hidden="true">{f.fromLibrary}</div>}
+            {choices.length > 0 && <div className="media-menu-label" aria-hidden="true">{f.fromLibrary}</div>}
             <div className="media-menu-grid">
               {choices.map((m) => {
                 const kind = mediaKindOf(m.mimeType)!;
@@ -163,8 +163,8 @@ export function MediaMenu({
                     title={m.originalName}
                     onClick={() => { onChange(m.id); setOpen(false); }}
                   >
-                    {kind === "image" ? <img src={m.url} alt="" /> : <span className="media-menu-icon" data-reveal="">{KIND_ICON[kind]}</span>}
-                    <span className="media-menu-name" data-reveal="" dir="auto">{m.originalName}</span>
+                    {kind === "image" ? <img src={m.url} alt="" /> : <span className="media-menu-icon">{KIND_ICON[kind]}</span>}
+                    <span className="media-menu-name" dir="auto">{m.originalName}</span>
                   </button>
                 );
               })}

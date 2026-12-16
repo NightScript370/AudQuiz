@@ -422,15 +422,15 @@ export default function Editor() {
     <div className="editor-shell">
       <header className="editor-top">
         <Link to="/" className="logo" aria-label="AudQuiz">Aud<span>Quiz</span></Link>
-        <input
-          className="editor-title"
-          value={draft.title}
-          maxLength={200}
-          placeholder={t.create.quizTitle}
-          aria-label={t.create.quizTitle}
-          dir="auto"
-          onChange={(ev) => update({ title: ev.target.value })}
-        />
+        <Field label={t.create.quizTitle} className="editor-title-field">
+          <input
+            className="editor-title"
+            value={draft.title}
+            maxLength={200}
+            dir="auto"
+            onChange={(ev) => update({ title: ev.target.value })}
+          />
+        </Field>
         <div className="spacer" />
         <span className={`save-state ${error ? "error" : "muted"}`} role="status">{error || status || (dirty ? e.unsaved : "")}</span>
         <button className="hide-narrow" onClick={host} disabled={dirty} title={dirty ? e.saveFirst : ""}>
@@ -506,7 +506,7 @@ function ViewSwitch({ value, onChange, extra, onPeek }: {
   const e = useT().editor;
   return (
     <div className="stage-toolbar">
-      <div className="segmented" role="group" aria-label={e.preview}>
+      <div className="segmented" data-reveal="" role="group" aria-label={e.preview}>
         <button aria-pressed={value === "projector"} className={value === "projector" ? "active" : ""} onClick={() => onChange("projector")}><span aria-hidden="true">🖥 </span>{e.projector}</button>
         <button aria-pressed={value === "phone"} className={value === "phone" ? "active" : ""} onClick={() => onChange("phone")}><span aria-hidden="true">📱 </span>{e.phone}</button>
       </div>
@@ -1204,7 +1204,7 @@ function ScreensTab({ draft, media, upload, update }: {
           onPeek={() => setPeek(true)}
           extra={
             <>
-              <div className="segmented" role="group" aria-label={e.screen}>
+              <div className="segmented" data-reveal="" role="group" aria-label={e.screen}>
                 <button aria-pressed={screen === "lobby"} className={screen === "lobby" ? "active" : ""} onClick={() => setScreen("lobby")}>{e.lobby}</button>
                 <button aria-pressed={screen === "final"} className={screen === "final" ? "active" : ""} onClick={() => setScreen("final")}>{e.finalResults}</button>
               </div>
@@ -1312,7 +1312,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
     <div className="editor-body no-rail">
       <main className="editor-center">
         <div className="stage-toolbar">
-          <div className="segmented" role="group" aria-label={e.show}>
+          <div className="segmented" data-reveal="" role="group" aria-label={e.show}>
             <button aria-pressed={!reveal} className={!reveal ? "active" : ""} onClick={() => setReveal(false)}>{e.question}</button>
             <button aria-pressed={reveal} className={reveal ? "active" : ""} onClick={() => setReveal(true)}>{e.answerReveal}</button>
           </div>

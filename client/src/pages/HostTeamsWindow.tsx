@@ -3,6 +3,7 @@ import { TeamsDialog } from "../components/Teams";
 import { emit, getSocket } from "../lib";
 import type { HostState } from "../../../shared/types";
 import { useT } from "../i18n";
+import { useLiveGame } from "../reveal";
 import ConnectionNotice from "../components/ConnectionNotice";
 
 /**
@@ -14,6 +15,7 @@ export default function HostTeamsWindow() {
   const t = useT();
   const [state, setState] = useState<HostState | null>(null);
   const [error, setError] = useState<"closed" | string>("");
+  useLiveGame(true);
 
   useEffect(() => {
     document.title = `AudQuiz · ${t.host.teams}`;

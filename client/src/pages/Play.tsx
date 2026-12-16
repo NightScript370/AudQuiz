@@ -6,6 +6,7 @@ import { answerTextSide, MAX_NAME_LENGTH, ROOM_CODE_LENGTH, type PlayerState } f
 import { LanguageMenu, ruleText, teamLabel, useT } from "../i18n";
 import { DisplayButton, displayClass, usePlayerDisplay } from "../components/PlayerDisplay";
 import LiveRegion from "../components/LiveRegion";
+import { useLiveGame } from "../reveal";
 import ConnectionNotice from "../components/ConnectionNotice";
 
 const SESSION = "audquiz.player";
@@ -25,6 +26,7 @@ export default function Play() {
   const [state, setState] = useState<PlayerState | null>(null);
   /** Shown on the join page after the host removed this player. */
   const [kicked, setKicked] = useState(false);
+  useLiveGame(state !== null);
 
   useEffect(() => {
     const socket = getSocket();

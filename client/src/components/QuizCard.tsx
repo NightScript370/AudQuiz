@@ -14,7 +14,7 @@ export default function QuizCard({ title, meta, description, error, children }: 
       <h3 dir="auto">{title}</h3>
       {description && <p className="muted" dir="auto">{description}</p>}
       <span className="muted small">{meta}</span>
-      <div className="row">{children}</div>
+      <div className="row" data-reveal="">{children}</div>
       {error && <div className="error" role="alert">{error}</div>}
     </div>
   );

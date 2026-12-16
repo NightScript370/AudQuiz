@@ -17,6 +17,7 @@ import Modal from "../components/Modal";
 import LiveRegion from "../components/LiveRegion";
 import Marquee from "../components/Marquee";
 import { ruleText, teamLabel, useT } from "../i18n";
+import { useLiveGame } from "../reveal";
 import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode, type DemoCrowd } from "../../../shared/types";
 import ConnectionNotice from "../components/ConnectionNotice";
 import Vignette from "../components/Vignette";
@@ -42,6 +43,7 @@ export default function HostGame() {
   const key = useMemo(keyFromHash, []);
   const [summary, setSummary] = useState<QuizSummary | null>(null);
   const [state, setState] = useState<HostState | null>(null);
+  useLiveGame(state !== null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const local = isLocalId(id);

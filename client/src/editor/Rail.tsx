@@ -196,7 +196,7 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
         {rows}
         <li className={`rail-end ${lineCls("end")}`} {...target("end", questions.length, null, "before")} />
       </ol>
-      <div className="rail-adds">
+      <div className="rail-adds" data-reveal="">
         <button type="button" className="rail-add" onClick={onAdd}>＋ {tr.editor.question}</button>
         <button type="button" className="rail-add" onClick={onAddSegment}>＋ {tr.editor.segment}</button>
       </div>

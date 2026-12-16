@@ -546,6 +546,9 @@ input.narrow { width: 90px; }
 .editor-shell { height: 100vh; display: flex; flex-direction: column; }
 .editor-top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
 .editor-title { font-weight: 700; font-size: var(--fs-m); background: transparent; border-color: transparent; min-width: 0; width: 260px; }
+.editor-title-field { min-width: 0; }
+.editor-top .editor-title-field.field.float { margin-top: 0; }
+.editor-title-field .editor-title { border-color: var(--border); }
 .editor-title:hover, .editor-title:focus { border-color: var(--border); background: #0b1222; }
 .editor-tabs { border-bottom: none; }
 .editor-tabs button { border-radius: var(--r-s); border: 1px solid transparent; }
@@ -760,7 +763,8 @@ html:has(.question-demo) { overflow: hidden; }
   .editor-shell { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   .editor-top { flex-wrap: nowrap; gap: 8px; padding: 8px 10px; position: sticky; top: 0; z-index: 30; }
   .editor-top .logo { display: none; }
-  .editor-title { flex: 1; width: auto; }
+  .editor-top .editor-title-field { flex: 1; }
+  .editor-title { width: 100%; }
   .editor-top .save-state { font-size: var(--fs-xs); max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .editor-top .spacer { display: none; }
   /* tabs become an app-style bar at the bottom */
@@ -1173,8 +1177,10 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 .tabs button, .segmented button, .rail-thumb, .rail-seg-head, .editor-title, .media-menu-btn, .answer, .phone-btn, .jump-q, .game-menu-list button { box-shadow: none; }
 .segmented { border-radius: var(--r-full); padding: 2px; gap: 2px; }
 .segmented button { border-radius: var(--r-full); }
-.tabs button { border-radius: var(--r-s) var(--r-s) 0 0; background: transparent; }
-.tabs button.active { background: var(--panel-2); box-shadow: inset 0 -2px 0 var(--accent-text); }
+/* Tabs outside the editor (Admin, Teams) look like the segmented switches. */
+.tabs:not(.editor-tabs) { width: fit-content; max-width: 100%; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-xl); }
+.tabs:not(.editor-tabs) button { border: 0; border-radius: var(--r-full); }
+.tabs:not(.editor-tabs) button.active { background: var(--brand); color: #fff; }
 .editor-tabs button { border-radius: var(--r-full); }
 .editor-tabs button.active { background: var(--glass-sheen), var(--panel-2); box-shadow: var(--glass-edge); }
 .editor-top, .sheet-handle { background: var(--glass-sheen), var(--panel); }
@@ -1183,14 +1189,16 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 
 /* Quiet reveal (reveal.ts sets --rx/--ry): a faint light along the borders near the pointer. */
 [data-reveal] > * { position: relative; }
-[data-reveal] > *::after {
+:where([data-lit]) { position: relative; }
+label.field.float { border-radius: var(--r-s); }
+[data-reveal] > *::after, [data-lit]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
   background: radial-gradient(80px circle at var(--rx, -200px) var(--ry, -200px), rgba(165, 180, 252, 0.32), transparent 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
   opacity: 0; transition: opacity 0.25s;
 }
-[data-reveal]:hover > *::after { opacity: 1; }
-@media (hover: none), (prefers-reduced-motion: reduce) { [data-reveal] > *::after { display: none; } }
+[data-reveal]:hover > *::after, [data-lit]:hover::after { opacity: 1; }
+@media (hover: none), (prefers-reduced-motion: reduce) { [data-reveal] > *::after, [data-lit]::after { display: none; } }
 
 /* ---------- site navigation ---------- */
 /* The blur sits on ::before: on the bar itself it would trap the phone's fixed bottom bar and dim menus. */
@@ -1287,7 +1295,7 @@ button.answer, button.phone-btn { background-image: none; }
 .editor-columns { flex: 1; min-height: 0; display: flex; }
 .editor-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .editor-top { flex-wrap: nowrap; }
-.editor-top .editor-title { flex: 0 1 260px; }
+.editor-top .editor-title-field { flex: 0 1 260px; }
 .editor-top .save-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .editor-top > :is(a, button) { flex: none; white-space: nowrap; }
 @media (min-width: 701px) {
@@ -1319,7 +1327,7 @@ button.answer, button.phone-btn { background-image: none; }
 .report-list li:first-child { border-top: 0; }
 @media screen and (min-width: 900px) {
   .report { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 24px; align-items: start; }
-  .report-summary { position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow-y: auto; }
+  .report-summary { position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow-y: auto; padding-inline-end: 8px; }
   .report-summary .report-cards { grid-template-columns: 1fr 1fr; }
   .report-main > h2 { margin-top: 0; }
 }

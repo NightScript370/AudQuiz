@@ -182,7 +182,7 @@ export default function Home() {
           <h1>{t.heroTitle}</h1>
           <p className="landing-lead">{t.heroLead}</p>
           <JoinBox />
-          <div className="row landing-ctas">
+          <div className="row landing-ctas" data-reveal="">
             <Link to="/host" className="btn big">{t.host}</Link>
             <Link to="/create" className="btn big">{t.create}</Link>
           </div>
@@ -208,7 +208,7 @@ export default function Home() {
 
       <section className="landing-cta card">
         <h2>{t.ready}</h2>
-        <div className="row">
+        <div className="row" data-reveal="">
           <Link to="/create" className="btn primary big">{t.create}</Link>
           <Link to="/host" className="btn big">{t.host}</Link>
           <Link to="/play" className="btn big">{t.join}</Link>
