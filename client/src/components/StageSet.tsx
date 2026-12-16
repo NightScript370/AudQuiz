@@ -1,9 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { Floor, Theme } from "../../../shared/types";
+import { answerTextSide, type Floor, type Theme } from "../../../shared/types";
 
 /** The stage's theme-driven classes: reveal highlight, box shape and surfaces. */
 export function themeClasses(theme: Theme): string {
-  return `reveal-${theme.reveal?.kind ?? "outline"} ${theme.boxes === "double" ? "boxes-double" : ""} ${theme.surfaces === "glass" ? "surfaces-glass" : ""}`;
+  return `reveal-${theme.reveal?.kind ?? "outline"} ${theme.boxes === "double" ? "boxes-double" : ""} ${theme.surfaces === "glass" ? `surfaces-glass answers-${answerTextSide(theme.optionColors)}` : ""}`;
 }
 
 /**

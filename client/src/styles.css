@@ -491,7 +491,11 @@ button.player-chip:hover { outline: 2px solid var(--aq-accent); }
 .chip.active { border-color: var(--brand); background: #312e81; }
 input.narrow { width: 90px; }
 .narrow-field { max-width: 420px; }
-.open-room { max-width: 560px; margin: 40px auto; text-align: center; }
+.open-room { max-width: 480px; margin: 40px auto; }
+.open-room > a { display: inline-block; margin-bottom: 12px; }
+.open-room h1, .open-room p { margin: 0; }
+.open-room-fact { display: inline-block; padding: 4px 12px; border-radius: var(--r-full); border: 1px solid var(--border); font-size: var(--fs-s); }
+.open-room-go { justify-content: center; width: 100%; margin-top: 8px; }
 
 /* ---------- game-screen text (was inline) ---------- */
 .stage-title { text-align: center; font-size: 3.5rem; margin-bottom: 0; }
@@ -1244,6 +1248,17 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 /* Content boxes are raised; answers keep their exact color behind the text. */
 .stage.surfaces-glass :is(.question-text, .lb-row, .solo-review-row, .podium .block, .answer:not(.answer-add)) { box-shadow: var(--shadow-2); }
 .stage.surfaces-glass .answer:not(.answer-add):not(.marked) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), var(--shadow-2); }
+/* Answers are their own color only: not the site button's sheen. */
+button.answer, button.phone-btn { background-image: none; }
+/* Answer buttons: a glass gradient over the answer's own color. It only moves away from the text
+   color below the top rim (darker under light text, lighter under dark), so contrast holds. */
+.stage.surfaces-glass.answers-light .answer:not(.answer-add), .phone-btn.glass.answers-light {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 12%, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.28));
+}
+.stage.surfaces-glass.answers-dark .answer:not(.answer-add), .phone-btn.glass.answers-dark {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0) 65%);
+}
+.phone-btn.glass { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), var(--shadow-2); }
 /* Controls and floating pieces are glass. */
 .stage.surfaces-glass :is(.stage-bar .pill, button.pill, .host-controls button:not(.primary), .player-chip, .side-pill, .streak-toggle, .game-menu-list, .corner-qr) {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02)), color-mix(in srgb, var(--aq-surface) 86%, transparent);

@@ -151,7 +151,7 @@ export function sampleHostState(quiz: QuizInput, phase: "lobby" | "final"): Host
 }
 
 /** A made-up player for the phone preview. */
-export function samplePlayerState(phase: PlayerState["phase"], opts: { questionIndex: number; total: number; optionColors: string[]; optionTextColors?: (string | null)[] | null; optionCount: number }): PlayerState {
+export function samplePlayerState(phase: PlayerState["phase"], opts: { questionIndex: number; total: number; optionColors: string[]; optionTextColors?: (string | null)[] | null; surfaces?: Theme["surfaces"]; optionCount: number }): PlayerState {
   return {
     code: SAMPLE_CODE,
     phase,
@@ -162,6 +162,7 @@ export function samplePlayerState(phase: PlayerState["phase"], opts: { questionI
     optionCount: opts.optionCount,
     optionColors: opts.optionColors,
     optionTextColors: opts.optionColors.map((_, i) => answerTextColor(opts, i)),
+    surfaces: opts.surfaces ?? "flat",
     endsAt: null,
     serverNow: Date.now(),
     canAnswer: phase === "question",

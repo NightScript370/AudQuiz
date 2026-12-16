@@ -1302,6 +1302,8 @@ export interface PlayerState {
   optionColors: string[];
   /** Each answer's text color, already made readable on its answer color. */
   optionTextColors: string[];
+  /** The theme's surfaces: the answer buttons get the glass gradient too. */
+  surfaces: SurfaceStyle;
   endsAt: number | null;
   serverNow: number;
   canAnswer: boolean; // false if joined mid-question or already answered

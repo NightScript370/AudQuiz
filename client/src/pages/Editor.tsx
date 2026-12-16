@@ -755,7 +755,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
         ) : (
           <PhoneFrame
             state={samplePlayerState("question", {
-              questionIndex: sel, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, optionCount: q.options.length,
+              questionIndex: sel, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, surfaces: theme.surfaces, optionCount: q.options.length,
             })}
           />
         )}
@@ -988,7 +988,7 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
         ) : (
           <PhoneFrame
             state={{
-              ...samplePlayerState("intro", { questionIndex: seg.start, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, optionCount: 4 }),
+              ...samplePlayerState("intro", { questionIndex: seg.start, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, surfaces: theme.surfaces, optionCount: 4 }),
               segment: { name: seg.name || e.segmentName, description: seg.description, pointsMultiplier: seg.pointsMultiplier },
             }}
           />

@@ -184,7 +184,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
               key={i}
               {...(onPick ? { type: "button" as const, onClick: () => onPick(i) } : {})}
               className={`answer ${cls} ${crosses && !o.isCorrect ? "crossed" : ""} ${onPick ? "pickable" : ""} ${picked === i ? "picked" : ""}`}
-              style={{ background: `var(--aq-option-${i + 1})`, color: `var(--aq-option-${i + 1}-text)` }}
+              style={{ backgroundColor: `var(--aq-option-${i + 1})`, color: `var(--aq-option-${i + 1}-text)` }}
             >
               <span className="shape" aria-hidden>{OPTION_SHAPES[i]}</span>
               {edit ? edit.optionPicture(i) : o.mediaUrl && <img className="answer-img" src={mediaSrc(o.mediaUrl)} alt="" />}

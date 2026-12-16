@@ -108,21 +108,23 @@ export default function HostGame() {
     return (
       <div className="page">
         <TopBar />
-        <div className="card stack open-room">
-          {summary ? (
-            <>
-              <h1 dir="auto">{summary.title}</h1>
-              {summary.description && <p className="muted" dir="auto">{summary.description}</p>}
-              <p className="muted">{t.common.questions(summary.questionCount)}</p>
-              <button className="primary big" onClick={openRoom} disabled={busy || summary.questionCount === 0}>
-                {t.host.openRoom}
-              </button>
-            </>
-          ) : (
-            !error && <p className="muted">{t.common.loading}</p>
-          )}
-          {error && <p className="error" role="alert">{error}</p>}
+        <div className="open-room">
           <Link to="/host">{t.host.chooseAnother}</Link>
+          <div className="card stack">
+            {summary ? (
+              <>
+                <h1 dir="auto">{summary.title}</h1>
+                {summary.description && <p className="muted" dir="auto">{summary.description}</p>}
+                <p><span className="open-room-fact">{t.common.questions(summary.questionCount)}</span></p>
+                <button className="primary big open-room-go" onClick={openRoom} disabled={busy || summary.questionCount === 0}>
+                  {t.host.openRoom}
+                </button>
+              </>
+            ) : (
+              !error && <p className="muted">{t.common.loading}</p>
+            )}
+            {error && <p className="error" role="alert">{error}</p>}
+          </div>
         </div>
       </div>
     );

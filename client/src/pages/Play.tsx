@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Field from "../components/Field";
 import { Link, useSearchParams } from "react-router-dom";
 import { emit, getSocket, useCountdown, OPTION_LETTERS, OPTION_SHAPES } from "../lib";
-import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH, type PlayerState } from "../../../shared/types";
+import { answerTextSide, MAX_NAME_LENGTH, ROOM_CODE_LENGTH, type PlayerState } from "../../../shared/types";
 import { LanguageMenu, ruleText, teamLabel, useT } from "../i18n";
 import { DisplayButton, displayClass, usePlayerDisplay } from "../components/PlayerDisplay";
 import LiveRegion from "../components/LiveRegion";
@@ -435,12 +435,13 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
       );
 
     case "question": {
+      const glass = state.surfaces === "glass" ? `glass answers-${answerTextSide(state.optionColors)}` : "";
       const words = display.showText ? state.text : null;
       const questionWords = words && <p className="phone-question" dir="auto">{words.question}</p>;
       if (chosen !== null) {
         return center(
           <>
-            <div className="phone-btn chosen" style={{ background: state.optionColors[chosen], color: state.optionTextColors[chosen] }} aria-hidden="true">{OPTION_SHAPES[chosen]}</div>
+            <div className={`phone-btn chosen ${glass}`} style={{ backgroundColor: state.optionColors[chosen], color: state.optionTextColors[chosen] }} aria-hidden="true">{OPTION_SHAPES[chosen]}</div>
             <h2>{t.play.lockedIn}</h2>
             {words && <p dir="auto">{OPTION_LETTERS[chosen]}. {optionWords(t, words.options[chosen], chosen)}</p>}
             <p className="muted">{t.play.waitingOthers}</p>
@@ -461,8 +462,8 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
             {Array.from({ length: state.optionCount }, (_, i) => (
               <button
                 key={i}
-                className="phone-btn"
-                style={{ background: state.optionColors[i], color: state.optionTextColors[i] }}
+                className={`phone-btn ${glass}`}
+                style={{ backgroundColor: state.optionColors[i], color: state.optionTextColors[i] }}
                 onClick={() => answer(i)}
                 aria-label={words ? `${OPTION_LETTERS[i]}. ${optionWords(t, words.options[i], i)}` : t.play.option(OPTION_LETTERS[i])}
               >

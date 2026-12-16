@@ -6,7 +6,7 @@ import QuestionStage from "./QuestionStage";
 import { StageFrame, PhoneFrame, sampleHostState, samplePlayerState, sampleJoin } from "../editor/preview";
 import { Lobby, Leaderboard } from "../pages/HostGame";
 import { useT } from "../i18n";
-import { DEFAULT_THEME, type QuizInput, type PlayerState } from "../../../shared/types";
+import { NEW_QUIZ_THEME, type QuizInput, type PlayerState } from "../../../shared/types";
 
 /** Answers in the demo; the first is right. */
 const OPTION_COUNT = 4;
@@ -18,7 +18,7 @@ const QUIZ: QuizInput = {
   description: "",
   isPublic: false,
   mode: "classic",
-  theme: DEFAULT_THEME,
+  theme: NEW_QUIZ_THEME,
   music: {},
   transition: "fade",
   shuffleQuestions: false,
@@ -82,7 +82,7 @@ export default function LandingDemo() {
 
   const playerPhase: PlayerState["phase"] = phase;
   const player: PlayerState = {
-    ...samplePlayerState(playerPhase, { questionIndex: phase === "lobby" ? -1 : 3, total: 10, optionColors: DEFAULT_THEME.optionColors, optionCount: OPTION_COUNT }),
+    ...samplePlayerState(playerPhase, { questionIndex: phase === "lobby" ? -1 : 3, total: 10, optionColors: NEW_QUIZ_THEME.optionColors, surfaces: NEW_QUIZ_THEME.surfaces, optionCount: OPTION_COUNT }),
     endsAt: phase === "question" ? startedAt + TIME * 1000 : null,
     serverNow: startedAt,
     canAnswer: phase === "question" && !tapped,
@@ -94,7 +94,7 @@ export default function LandingDemo() {
   return (
     <div className="landing-demo" aria-label={demo.label} role="img">
       <div className="landing-projector" aria-hidden="true" inert>
-        <StageFrame theme={DEFAULT_THEME} quizTitle={quiz.title} progress={phase === "question" || phase === "reveal" ? { index: 3, total: 10 } : undefined} corner={phase !== "lobby"} exact>
+        <StageFrame theme={NEW_QUIZ_THEME} quizTitle={quiz.title} progress={phase === "question" || phase === "reveal" ? { index: 3, total: 10 } : undefined} corner={phase !== "lobby"} exact>
           {phase === "lobby" && <Lobby state={host} joinUrl={joinUrl} qrUrl={qrUrl} />}
           {(phase === "question" || phase === "reveal") && (
             <QuestionStage

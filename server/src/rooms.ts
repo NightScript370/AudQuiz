@@ -1181,6 +1181,7 @@ export class Room {
       optionCount: q ? q.options.length : 0,
       optionColors: theme.optionColors,
       optionTextColors: theme.optionColors.map((_, i) => answerTextColor(theme, i)),
+      surfaces: theme.surfaces ?? "flat",
       endsAt: this.endsAt,
       serverNow: Date.now(),
       canAnswer: this.isEligible(p) && !a,
