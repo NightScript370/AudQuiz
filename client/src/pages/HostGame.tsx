@@ -328,15 +328,6 @@ export function HostStage({
           {solo && <span>🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span>}
         </GameMenu>}
         <Music track={state.music} paused={clipPlaying} />
-        <div className="host-controls" role="group" aria-label={h.controls}>
-          {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
-          {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
-          {demo && <button onClick={onEnd}>{h.backToEditor}</button>}
-          {state.phase === "reveal" && !demo && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
-          {canAdvance && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
-          {demo && state.phase === "reveal" && !pressMascot && <button className="primary" onClick={demo.onReplay}>{h.playAgain}</button>}
-          {state.phase === "final" && !solo && <FinalReportButton />}
-        </div>
       </div>
 
       <StageSet theme={theme} on={onSet}>
@@ -385,6 +376,16 @@ export function HostStage({
         {state.phase === "final" && (solo?.review ? <SoloReview solo={solo} /> : <Final state={state} />)}
       </div>
       </StageSet>
+      {/* The host's buttons float at the bottom; the top bar only informs. */}
+      <div className="host-controls host-dock" role="group" aria-label={h.controls}>
+        {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
+        {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
+        {demo && <button onClick={onEnd}>{h.backToEditor}</button>}
+        {state.phase === "reveal" && !demo && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
+        {canAdvance && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
+        {demo && state.phase === "reveal" && !pressMascot && <button className="primary" onClick={demo.onReplay}>{h.playAgain}</button>}
+        {state.phase === "final" && !solo && <FinalReportButton />}
+      </div>
       {/* Small QR in the corner during the game, for late joiners. */}
       {!solo && state.phase !== "lobby" && state.phase !== "final" && (
         <CornerQr url={qrUrl} code={state.code} />

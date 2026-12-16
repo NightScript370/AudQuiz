@@ -431,14 +431,6 @@ export default function Editor() {
           dir="auto"
           onChange={(ev) => update({ title: ev.target.value })}
         />
-        <nav className="tabs editor-tabs" aria-label={e.sections} data-reveal="">
-          {TABS.map((x) => (
-            <button key={x.id} aria-current={tab === x.id ? "page" : undefined} className={tab === x.id ? "active" : ""} onClick={() => setTab(x.id)}>
-              <span className="tab-icon" aria-hidden>{x.icon}</span>
-              <span>{e.tabs[x.id]}</span>
-            </button>
-          ))}
-        </nav>
         <div className="spacer" />
         <span className={`save-state ${error ? "error" : "muted"}`} role="status">{error || status || (dirty ? e.unsaved : "")}</span>
         <button className="hide-narrow" onClick={host} disabled={dirty} title={dirty ? e.saveFirst : ""}>
@@ -447,43 +439,55 @@ export default function Editor() {
         <button className="primary" onClick={save} disabled={!dirty} title={e.saveShortcut}>{t.common.save}</button>
       </header>
 
-      {tab === "questions" && (
-        <QuestionsTab
-          draft={draft}
-          sel={sel}
-          segSel={segSel}
-          media={media}
-          onSelect={openQuestion}
-          onSelectSegment={setSelSeg}
-          ops={questionOps}
-          segOps={segmentOps}
-          onChange={(patch) => updateQuestion(sel, patch)}
-          upload={upload}
-        />
-      )}
-      {tab === "screens" && <ScreensTab draft={draft} media={media} upload={upload} update={update} />}
-      {tab === "theme" && <ThemeTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
-      {tab === "mascot" && <MascotTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
-      {tab === "settings" && (
-        <SettingsTab
-          draft={draft}
-          update={update}
-          media={media}
-          quizId={id}
-          editKey={editKey}
-          role={role}
-          local={local}
-          sharing={sharing}
-          onSharing={setSharing}
-          review={review}
-          removals={removals}
-          backend={backend}
-          onMedia={onMedia}
-          onDelete={remove}
-          onHost={host}
-          dirty={dirty}
-        />
-      )}
+      <div className="editor-columns">
+        <nav className="tabs editor-tabs" aria-label={e.sections} data-reveal="">
+          {TABS.map((x) => (
+            <button key={x.id} aria-current={tab === x.id ? "page" : undefined} className={tab === x.id ? "active" : ""} onClick={() => setTab(x.id)}>
+              <span className="tab-icon" aria-hidden>{x.icon}</span>
+              <span>{e.tabs[x.id]}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="editor-main">
+          {tab === "questions" && (
+            <QuestionsTab
+              draft={draft}
+              sel={sel}
+              segSel={segSel}
+              media={media}
+              onSelect={openQuestion}
+              onSelectSegment={setSelSeg}
+              ops={questionOps}
+              segOps={segmentOps}
+              onChange={(patch) => updateQuestion(sel, patch)}
+              upload={upload}
+            />
+          )}
+          {tab === "screens" && <ScreensTab draft={draft} media={media} upload={upload} update={update} />}
+          {tab === "theme" && <ThemeTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
+          {tab === "mascot" && <MascotTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
+          {tab === "settings" && (
+            <SettingsTab
+              draft={draft}
+              update={update}
+              media={media}
+              quizId={id}
+              editKey={editKey}
+              role={role}
+              local={local}
+              sharing={sharing}
+              onSharing={setSharing}
+              review={review}
+              removals={removals}
+              backend={backend}
+              onMedia={onMedia}
+              onDelete={remove}
+              onHost={host}
+              dirty={dirty}
+            />
+          )}
+        </div>
+      </div>
     </div>
   );
 }

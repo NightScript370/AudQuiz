@@ -1249,7 +1249,7 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02)), color-mix(in srgb, var(--aq-surface) 86%, transparent);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge), var(--shadow-1);
 }
-.stage.surfaces-glass .game-menu-button .pill { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.stage.surfaces-glass .stage-bar .game-menu-button .pill { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .stage .host-controls button { box-shadow: none; }
 
 /* ---------- no blur, or reduced transparency: solid surfaces ---------- */
@@ -1263,3 +1263,36 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 /* Buttons that are boxes (thumbnails, tiles, menu rows), not pills. */
 .rail-thumb, .rail-seg-head, .mascot-step-pic, .media-menu-grid button, .game-menu-list button, .demo-menu button { border-radius: var(--r-s); }
 .rail-seg-head { border-end-start-radius: 0; }
+
+/* The top bar wraps on mid-sized windows instead of squeezing its pills. */
+.stage .host-controls button { padding-inline: 14px; }
+@container (max-width: 800px) { .stage-bar, .stage .host-controls { flex-wrap: wrap; gap: 8px; } }
+
+/* ---------- editor: tabs in a side rail (phones keep the bottom bar) ---------- */
+.editor-columns { flex: 1; min-height: 0; display: flex; }
+.editor-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.editor-top { flex-wrap: nowrap; }
+.editor-top .editor-title { flex: 0 1 260px; }
+.editor-top .save-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.editor-top > :is(a, button) { flex: none; white-space: nowrap; }
+@media (min-width: 701px) {
+  .editor-tabs { flex: none; width: 92px; flex-direction: column; align-items: stretch; gap: 4px; padding: 10px 6px; border-bottom: 0; border-inline-end: 1px solid var(--border); background: var(--panel); }
+  .editor-tabs button { flex-direction: column; justify-content: center; gap: 4px; padding: 8px 2px; border-radius: var(--r-l); font-size: var(--fs-xs); text-align: center; }
+  .editor-tabs .tab-icon { display: block; font-size: var(--fs-xl); line-height: 1; }
+}
+
+/* ---------- live game: the host's floating dock ---------- */
+.stage .host-controls.host-dock {
+  align-self: center; flex: none; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 24px);
+  margin: 0 0 12px; padding: 6px; gap: 8px; border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--aq-surface) 70%, transparent); box-shadow: var(--shadow-2);
+}
+.stage.surfaces-glass .host-controls.host-dock { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge), var(--shadow-2); }
+/* Glass on the dock, so its buttons are plain tonal ones. */
+.stage.surfaces-glass .host-controls.host-dock button:not(.primary) { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.host-dock:empty { display: none; }
+
+/* The question list is narrow: its two add buttons stay compact. */
+.rail-adds .rail-add { padding-inline: 6px; white-space: nowrap; gap: 3px; min-width: 0; }
+.rail { overflow-x: hidden; }
+@media (max-width: 1100px) { .rail { overflow-x: auto; } }
