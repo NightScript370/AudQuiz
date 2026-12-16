@@ -325,6 +325,9 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
 
   return (
     <div className="stack">
+      <details className="theme-group" open>
+        <summary>{f.groups.colors}</summary>
+        <div className="stack">
       <div className="theme-grid">
         {THEME_COLOR_FIELDS.map((key) => (
           <div key={key} className="row">
@@ -407,52 +410,11 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
           onClose={() => setTextFor(null)}
         />
       )}
-      <div className="stack backdrop-fields">
-        <span className="row" style={{ gap: 6 }}>
-          <OverrideToggle k="progress" /> <strong>{f.themeKeys.progress}</strong>
-        </span>
-        {isOverride && theme.progress === undefined ? (
-          <span className="muted">{f.usesQuizCounter}</span>
-        ) : (
-          <ProgressFields value={value("progress") ?? DEFAULT_PROGRESS} onChange={(p) => set("progress", p)} />
-        )}
-      </div>
-      <div className="stack backdrop-fields">
-        <span className="row" style={{ gap: 6 }}>
-          <OverrideToggle k="reveal" /> <strong>{f.themeKeys.reveal}</strong>
-        </span>
-        {isOverride && theme.reveal === undefined ? (
-          <span className="muted">{f.usesQuizHighlight}</span>
-        ) : (
-          <RevealFields value={value("reveal") ?? DEFAULT_REVEAL} onChange={(r) => set("reveal", r)} />
-        )}
-      </div>
-      <div className="row theme-font backdrop-fields">
-        <OverrideToggle k="vignette" />
-        <Field label={f.themeKeys.vignette}>
-          <select value={value("vignette") ?? "off"} disabled={isOverride && theme.vignette === undefined} onChange={(e) => set("vignette", e.target.value as VignetteKind)}>
-            {VIGNETTE_KINDS.map((k) => <option key={k} value={k}>{f.vignetteKinds[k]}</option>)}
-          </select>
-        </Field>
-      </div>
-      {(["frame", "floor"] as const).map((k) => {
-        const kinds = k === "frame" ? FRAME_KINDS : FLOOR_KINDS;
-        const set_: { kind: string; color: string } = value(k) ?? (k === "frame" ? DEFAULT_FRAME : DEFAULT_FLOOR);
-        const off = isOverride && theme[k] === undefined;
-        return (
-          <div key={k} className="row theme-font backdrop-fields">
-            <OverrideToggle k={k} />
-            <Field label={f.themeKeys[k]}>
-              <select value={set_.kind} disabled={off} onChange={(e) => set(k, { ...set_, kind: e.target.value })}>
-                {kinds.map((kind) => <option key={kind} value={kind}>{f.setKinds[kind]}</option>)}
-              </select>
-            </Field>
-            {set_.kind !== "none" && (
-              <input type="color" aria-label={f.setColor(f.themeKeys[k])} title={f.setColor(f.themeKeys[k])} value={set_.color} disabled={off} onChange={(e) => set(k, { ...set_, color: e.target.value })} />
-            )}
-          </div>
-        );
-      })}
+        </div>
+      </details>
+      <details className="theme-group">
+        <summary>{f.groups.boxes}</summary>
+        <div className="stack">
       <div className="row theme-font backdrop-fields">
         <OverrideToggle k="surfaces" />
         <Field label={f.themeKeys.surfaces}>
@@ -477,6 +439,42 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
           </select>
         </Field>
       </div>
+        </div>
+      </details>
+      <details className="theme-group">
+        <summary>{f.groups.stage}</summary>
+        <div className="stack">
+      {(["frame", "floor"] as const).map((k) => {
+        const kinds = k === "frame" ? FRAME_KINDS : FLOOR_KINDS;
+        const set_: { kind: string; color: string } = value(k) ?? (k === "frame" ? DEFAULT_FRAME : DEFAULT_FLOOR);
+        const off = isOverride && theme[k] === undefined;
+        return (
+          <div key={k} className="row theme-font backdrop-fields">
+            <OverrideToggle k={k} />
+            <Field label={f.themeKeys[k]}>
+              <select value={set_.kind} disabled={off} onChange={(e) => set(k, { ...set_, kind: e.target.value })}>
+                {kinds.map((kind) => <option key={kind} value={kind}>{f.setKinds[kind]}</option>)}
+              </select>
+            </Field>
+            {set_.kind !== "none" && (
+              <input type="color" aria-label={f.setColor(f.themeKeys[k])} title={f.setColor(f.themeKeys[k])} value={set_.color} disabled={off} onChange={(e) => set(k, { ...set_, color: e.target.value })} />
+            )}
+          </div>
+        );
+      })}
+      <div className="row theme-font backdrop-fields">
+        <OverrideToggle k="vignette" />
+        <Field label={f.themeKeys.vignette}>
+          <select value={value("vignette") ?? "off"} disabled={isOverride && theme.vignette === undefined} onChange={(e) => set("vignette", e.target.value as VignetteKind)}>
+            {VIGNETTE_KINDS.map((k) => <option key={k} value={k}>{f.vignetteKinds[k]}</option>)}
+          </select>
+        </Field>
+      </div>
+        </div>
+      </details>
+      <details className="theme-group">
+        <summary>{f.groups.effects}</summary>
+        <div className="stack">
       <div className="stack backdrop-fields">
         <span className="row" style={{ gap: 6 }}>
           <OverrideToggle k="backdrop" /> <strong>{f.themeKeys.backdrop}</strong>
@@ -494,6 +492,28 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
           />
         )}
       </div>
+      <div className="stack backdrop-fields">
+        <span className="row" style={{ gap: 6 }}>
+          <OverrideToggle k="progress" /> <strong>{f.themeKeys.progress}</strong>
+        </span>
+        {isOverride && theme.progress === undefined ? (
+          <span className="muted">{f.usesQuizCounter}</span>
+        ) : (
+          <ProgressFields value={value("progress") ?? DEFAULT_PROGRESS} onChange={(p) => set("progress", p)} />
+        )}
+      </div>
+      <div className="stack backdrop-fields">
+        <span className="row" style={{ gap: 6 }}>
+          <OverrideToggle k="reveal" /> <strong>{f.themeKeys.reveal}</strong>
+        </span>
+        {isOverride && theme.reveal === undefined ? (
+          <span className="muted">{f.usesQuizHighlight}</span>
+        ) : (
+          <RevealFields value={value("reveal") ?? DEFAULT_REVEAL} onChange={(r) => set("reveal", r)} />
+        )}
+      </div>
+        </div>
+      </details>
     </div>
   );
 }

@@ -1296,3 +1296,35 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 .rail-adds .rail-add { padding-inline: 6px; white-space: nowrap; gap: 3px; min-width: 0; }
 .rail { overflow-x: hidden; }
 @media (max-width: 1100px) { .rail { overflow-x: auto; } }
+
+/* ---------- reports: games grouped by quiz; a summary column beside a report ---------- */
+.report-group { margin-bottom: 16px; }
+.report-group h2 { margin: 0; font-size: var(--fs-xl); }
+.report-list li { padding: 10px 8px; border-top: 1px solid var(--border); border-radius: var(--r-s); }
+.report-list li:first-child { border-top: 0; }
+@media screen and (min-width: 900px) {
+  .report { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .report-summary { position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow-y: auto; }
+  .report-summary .report-cards { grid-template-columns: 1fr 1fr; }
+  .report-main > h2 { margin-top: 0; }
+}
+
+/* ---------- theme controls in groups ---------- */
+.theme-group { border: 1px solid var(--border); border-radius: var(--r-m); padding: 0 10px; }
+.theme-group > summary { cursor: pointer; font-weight: 700; padding: 10px 0; }
+.theme-group > .stack { padding-bottom: 12px; }
+.theme-group > .stack > .backdrop-fields:first-child { border-top: 0; padding-top: 0; }
+
+/* ---------- settings: section menu ---------- */
+.editor-settings > .settings-layout { max-width: 1040px; display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 20px; align-items: start; }
+.settings-menu { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-menu button { justify-content: flex-start; text-align: start; background: transparent; border-color: transparent; box-shadow: none; }
+.settings-menu button:hover { background: var(--panel-2); }
+.settings-cards { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.settings-cards [id] { scroll-margin-top: 12px; }
+@media (max-width: 700px) {
+  .editor-settings > .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-menu { position: static; flex-direction: row; overflow-x: auto; }
+  .settings-menu button { flex: none; border-color: var(--border); }
+  .settings-cards [id] { scroll-margin-top: 64px; }
+}

@@ -1421,11 +1421,24 @@ function SettingsTab(props: {
   const canPublish = !local && role !== "editor";
   return (
     <div className="editor-settings">
+      <div className="settings-layout">
+      <SectionMenu
+        label={e.sectionsNav}
+        items={[
+          ["set-details", e.details],
+          ["set-rules", e.gameRules],
+          ["set-music", e.musicPerScreen],
+          ["set-media", e.fields.library],
+          ...(local || role !== "editor" || props.sharing ? [["set-sharing", local ? t.hostSelect.device : e.sharing] as [string, string]] : []),
+          ...(role !== "editor" ? [["set-delete", e.deleteQuiz] as [string, string]] : []),
+        ]}
+      />
+      <div className="settings-cards">
       <div className="card row spread show-narrow">
         <span className="muted">{props.dirty ? e.saveBeforeHosting : e.openRoom}</span>
         <button className="primary" onClick={props.onHost} disabled={props.dirty}>{e.hostThis}</button>
       </div>
-      <div className="card stack">
+      <div className="card stack" id="set-details">
         <h2>{e.details}</h2>
         <Field label={e.title}>
           <input value={draft.title} maxLength={200} dir="auto" onChange={(ev) => update({ title: ev.target.value })} />
@@ -1443,7 +1456,7 @@ function SettingsTab(props: {
         {draft.isPublic && !local && <ReviewNotice review={props.review} dirty={props.dirty} />}
       </div>
 
-      <div className="card stack">
+      <div className="card stack" id="set-rules">
         <h2>{e.gameRules}</h2>
         <Field label={e.gameMode} className="narrow-field">
           <select value={draft.mode} onChange={(ev) => update({ mode: ev.target.value as QuizInput["mode"] })}>
@@ -1476,7 +1489,7 @@ function SettingsTab(props: {
         </Field>
       </div>
 
-      <div className="card stack">
+      <div className="card stack" id="set-music">
         <h2>{e.musicPerScreen}</h2>
         <p className="muted flush">{e.musicPerScreenHint}</p>
         <MusicSlots
@@ -1501,31 +1514,58 @@ function SettingsTab(props: {
           <p className="muted flush">{e.removedSee} <Link to="/copyright">{t.rights.copyrightPolicy}</Link> {e.removedMistake}</p>
         </div>
       )}
-      <MediaManager media={media} onMedia={props.onMedia} upload={props.backend.upload} deleteMedia={props.backend.deleteMedia} />
+      <div id="set-media">
+        <MediaManager media={media} onMedia={props.onMedia} upload={props.backend.upload} deleteMedia={props.backend.deleteMedia} />
+      </div>
 
-      {local && <DeviceOnlyCard quizId={props.quizId} dirty={props.dirty} />}
-      {role === "owner" && !local && (
-        <div className="card row spread">
-          <span><strong>{t.account.reports}</strong> <span className="muted">— {e.reportsHint(REPORT_RETENTION_DAYS)}</span></span>
-          <Link className="btn" to={`/reports?quiz=${props.quizId}`}>{e.openReports}</Link>
-        </div>
-      )}
-      {role === "owner" && !local && props.sharing && <SharingCard quizId={props.quizId} sharing={props.sharing} onSharing={props.onSharing} />}
-      {role === "legacy" && props.sharing && <LegacyCard quizId={props.quizId} editKey={props.editKey} sharing={props.sharing} dirty={props.dirty} />}
-      {role === "editor" && (
-        <div className="card stack">
-          <h2>{e.sharedWithYou}</h2>
-          <p className="muted flush">{e.sharedWithYouHint}</p>
-        </div>
-      )}
+      <div id="set-sharing" className="stack">
+        {local && <DeviceOnlyCard quizId={props.quizId} dirty={props.dirty} />}
+        {role === "owner" && !local && (
+          <div className="card row spread">
+            <span><strong>{t.account.reports}</strong> <span className="muted">— {e.reportsHint(REPORT_RETENTION_DAYS)}</span></span>
+            <Link className="btn" to={`/reports?quiz=${props.quizId}`}>{e.openReports}</Link>
+          </div>
+        )}
+        {role === "owner" && !local && props.sharing && <SharingCard quizId={props.quizId} sharing={props.sharing} onSharing={props.onSharing} />}
+        {role === "legacy" && props.sharing && <LegacyCard quizId={props.quizId} editKey={props.editKey} sharing={props.sharing} dirty={props.dirty} />}
+        {role === "editor" && (
+          <div className="card stack">
+            <h2>{e.sharedWithYou}</h2>
+            <p className="muted flush">{e.sharedWithYouHint}</p>
+          </div>
+        )}
+      </div>
 
       {role !== "editor" && (
-        <div className="card row spread">
+        <div className="card row spread" id="set-delete">
           <span className="muted">{local ? e.deleteAllLocal : e.deleteAll}</span>
           <button className="danger" onClick={props.onDelete}>{e.deleteQuiz}</button>
         </div>
       )}
+      </div>
+      </div>
     </div>
+  );
+}
+
+/** Jumps to a settings card: a list beside them, chips above them on narrow screens. */
+function SectionMenu({ label, items }: { label: string; items: [string, string][] }) {
+  return (
+    <nav className="settings-menu" aria-label={label} data-reveal="">
+      {items.map(([id, name]) => (
+        <button
+          key={id}
+          onClick={() => {
+            const card = document.getElementById(id);
+            card?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+            card?.setAttribute("tabindex", "-1");
+            card?.focus({ preventScroll: true });
+          }}
+        >
+          {name}
+        </button>
+      ))}
+    </nav>
   );
 }
 

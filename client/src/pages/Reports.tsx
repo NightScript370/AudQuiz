@@ -22,17 +22,26 @@ function ReportRow({ r }: { r: ReportSummary }) {
   const t = useT();
   const lang = useLang();
   return (
-    <li className="quiz-list-row card">
+    <li className="quiz-list-row">
       <div>
-        <Link to={`/reports/${r.id}`}><strong dir="auto">{r.quizTitle}</strong></Link>{" "}
+        <Link to={`/reports/${r.id}`}><strong>{new Date(r.playedAt).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" })}</strong></Link>{" "}
         <span className="muted meta">
-          {new Date(r.playedAt).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" })} ·{" "}
           {t.report.rowMeta(t.common.players(r.playerCount), t.common.questions(r.questionCount), r.correctRate === null ? null : Math.round(r.correctRate * 100), !r.hostedByYou)}
         </span>
       </div>
       <Link className="btn" to={`/reports/${r.id}`} aria-label={t.report.viewOf(r.quizTitle)}>{t.report.view}</Link>
     </li>
   );
+}
+
+/** Games of one quiz together, newest first; a deleted quiz's games go by its title. */
+function groupByQuiz(list: ReportSummary[]) {
+  const groups = new Map<string, ReportSummary[]>();
+  for (const r of list) {
+    const key = r.quizId ?? `title:${r.quizTitle}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return [...groups];
 }
 
 /** /reports, or /reports?quiz=<id> for one quiz. */
@@ -80,7 +89,12 @@ export function ReportsList() {
           {list.length === 0 ? (
             <p className="muted">{rt.none}</p>
           ) : (
-            <ul className="stack report-list">{list.map((r) => <ReportRow key={r.id} r={r} />)}</ul>
+            groupByQuiz(list).map(([key, games]) => (
+              <section key={key} className="card report-group">
+                <h2 dir="auto">{games[0].quizTitle}</h2>
+                <ul className="report-list" data-reveal="">{games.map((r) => <ReportRow key={r.id} r={r} />)}</ul>
+              </section>
+            ))
           )}
         </>
       )}

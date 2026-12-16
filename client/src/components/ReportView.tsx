@@ -18,6 +18,7 @@ export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: str
   const maxBucket = Math.max(1, ...scores.buckets.map((b) => b.count));
   return (
     <article className="report">
+      <div className="report-summary">
       <header className="report-head">
         <h1 dir="auto">{quizTitle}</h1>
         <p className="muted">
@@ -68,7 +69,9 @@ export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: str
         </section>
       )}
 
-      <section>
+      </div>
+
+      <section className="report-main">
         <h2>{r.questions}</h2>
         <p className="muted">{r.questionsHelp}</p>
         <ol className="report-questions">
