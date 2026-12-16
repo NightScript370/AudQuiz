@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CROSS_LIMIT, type WrongMarks } from "../../../shared/types";
 import { useT } from "../i18n";
 import { OPTION_LETTERS, OPTION_SHAPES, mediaSrc } from "../lib";
 
@@ -72,6 +73,8 @@ interface Props {
   onPick?: (i: number) => void;
   /** Solo play: the answer the presenter picked, marked at the reveal. */
   picked?: number | null;
+  /** The theme's look for wrong answers at the reveal. */
+  wrongMarks?: WrongMarks | null;
 }
 
 /** A textarea that grows with its text, so it looks like the text it replaces. */
@@ -126,10 +129,13 @@ const COUNT_DELAY_MS = 350;
 const COUNT_MS = 700;
 
 /** The projector view of a question. Colors come from the --aq-* CSS variables. */
-export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked }: Props) {
+export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked, wrongMarks }: Props) {
   // The number is rounded up, so the time really left is between N-1 and N: the bar
   // slides toward N-1 over each second, which keeps it moving smoothly.
-  const t = useT().stage;
+  const strings = useT();
+  const t = strings.stage;
+  // A voided question has no right answer, so nothing is marked wrong.
+  const crosses = !!reveal && wrongMarks === "crosses" && options.some((o) => o.isCorrect);
   const fraction =
     secondsLeft !== null && totalSeconds ? Math.min(1, Math.max(0, (secondsLeft - 1) / totalSeconds)) : null;
   // At the reveal the timer and its bar fade out where they were, so nothing jumps.
@@ -171,11 +177,13 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
         {options.map((o, i) => {
           const cls = reveal ? (o.isCorrect ? "correct" : "dim") : edit && o.isCorrect ? "marked" : "";
           const Tile = onPick ? "button" : "div";
+          // Solo play has no counts: the presenter's own wrong pick gets the one X.
+          const misses = !crosses || o.isCorrect ? 0 : reveal?.counts ? reveal.counts[i] ?? 0 : picked === i ? 1 : 0;
           return (
             <Tile
               key={i}
               {...(onPick ? { type: "button" as const, onClick: () => onPick(i) } : {})}
-              className={`answer ${cls} ${onPick ? "pickable" : ""} ${picked === i ? "picked" : ""}`}
+              className={`answer ${cls} ${crosses && !o.isCorrect ? "crossed" : ""} ${onPick ? "pickable" : ""} ${picked === i ? "picked" : ""}`}
               style={{ background: `var(--aq-option-${i + 1})`, color: `var(--aq-option-${i + 1}-text)` }}
             >
               <span className="shape" aria-hidden>{OPTION_SHAPES[i]}</span>
@@ -199,7 +207,16 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                   {reveal && o.isCorrect && <span className="sr-only"> — {t.correct}</span>}
                 </span>
               )}
-              {reveal?.counts && <span className="count count-in"><CountUp to={reveal.counts[i] ?? 0} /></span>}
+              {misses > 0 && (
+                <span className="crosses count-in">
+                  <span aria-hidden="true">
+                    {"✖".repeat(Math.min(misses, CROSS_LIMIT))}
+                    {misses > CROSS_LIMIT && <small> ×{misses}</small>}
+                  </span>
+                  {reveal?.counts && <span className="sr-only">{strings.host.picked(misses)}</span>}
+                </span>
+              )}
+              {reveal?.counts && !(crosses && !o.isCorrect) && <span className="count count-in"><CountUp to={reveal.counts[i] ?? 0} /></span>}
               {picked === i && <span className="count count-in">{t.yourAnswer}</span>}
               {edit && (
                 <span className="answer-tools">

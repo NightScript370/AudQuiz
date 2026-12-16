@@ -16,6 +16,14 @@ import {
   PATTERN_DIRECTIONS,
   BACKDROP_LIMITS,
   DEFAULT_PATTERN,
+  FRAME_KINDS,
+  FLOOR_KINDS,
+  BOX_STYLES,
+  WRONG_MARKS,
+  DEFAULT_FRAME,
+  DEFAULT_FLOOR,
+  type BoxStyle,
+  type WrongMarks,
   DEFAULT_FALLING,
   type Backdrop as BackdropConfig,
   type PatternKind,
@@ -294,6 +302,11 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
           if (k === "fontFamily") return onChange({ ...theme, fontFamily: value("fontFamily"), fontMediaId: value("fontMediaId") ?? null });
           if (k === "optionColors") return onChange({ ...theme, optionColors: value("optionColors"), optionTextColors: value("optionTextColors") ?? null });
           if (k === "vignette") return set(k, value(k) ?? "off");
+          // Unset on the quiz means "off": the override starts from that.
+          if (k === "frame") return set(k, value(k) ?? DEFAULT_FRAME);
+          if (k === "floor") return set(k, value(k) ?? DEFAULT_FLOOR);
+          if (k === "boxes") return set(k, value(k) ?? "rounded");
+          if (k === "wrongMarks") return set(k, value(k) ?? "dim");
           set(k, value(k));
         }}
       />
@@ -338,6 +351,7 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
             <option value="'Courier New', monospace">{f.fonts.typewriter}</option>
             <option value="Impact, 'Arial Black', sans-serif">{f.fonts.impact}</option>
             <option value="'Atkinson Hyperlegible', system-ui, sans-serif">{f.fonts.readable}</option>
+            <option value="'Pixelify Sans', system-ui, sans-serif">{f.fonts.pixel}</option>
           </select>
           </Field>
         </div>
@@ -415,6 +429,40 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
         <Field label={f.themeKeys.vignette}>
           <select value={value("vignette") ?? "off"} disabled={isOverride && theme.vignette === undefined} onChange={(e) => set("vignette", e.target.value as VignetteKind)}>
             {VIGNETTE_KINDS.map((k) => <option key={k} value={k}>{f.vignetteKinds[k]}</option>)}
+          </select>
+        </Field>
+      </div>
+      {(["frame", "floor"] as const).map((k) => {
+        const kinds = k === "frame" ? FRAME_KINDS : FLOOR_KINDS;
+        const set_: { kind: string; color: string } = value(k) ?? (k === "frame" ? DEFAULT_FRAME : DEFAULT_FLOOR);
+        const off = isOverride && theme[k] === undefined;
+        return (
+          <div key={k} className="row theme-font backdrop-fields">
+            <OverrideToggle k={k} />
+            <Field label={f.themeKeys[k]}>
+              <select value={set_.kind} disabled={off} onChange={(e) => set(k, { ...set_, kind: e.target.value })}>
+                {kinds.map((kind) => <option key={kind} value={kind}>{f.setKinds[kind]}</option>)}
+              </select>
+            </Field>
+            {set_.kind !== "none" && (
+              <input type="color" aria-label={f.setColor(f.themeKeys[k])} title={f.setColor(f.themeKeys[k])} value={set_.color} disabled={off} onChange={(e) => set(k, { ...set_, color: e.target.value })} />
+            )}
+          </div>
+        );
+      })}
+      <div className="row theme-font backdrop-fields">
+        <OverrideToggle k="boxes" />
+        <Field label={f.themeKeys.boxes}>
+          <select value={value("boxes") ?? "rounded"} disabled={isOverride && theme.boxes === undefined} onChange={(e) => set("boxes", e.target.value as BoxStyle)}>
+            {BOX_STYLES.map((k) => <option key={k} value={k}>{f.boxStyles[k]}</option>)}
+          </select>
+        </Field>
+      </div>
+      <div className="row theme-font backdrop-fields">
+        <OverrideToggle k="wrongMarks" />
+        <Field label={f.themeKeys.wrongMarks}>
+          <select value={value("wrongMarks") ?? "dim"} disabled={isOverride && theme.wrongMarks === undefined} onChange={(e) => set("wrongMarks", e.target.value as WrongMarks)}>
+            {WRONG_MARKS.map((k) => <option key={k} value={k}>{f.wrongKinds[k]}</option>)}
           </select>
         </Field>
       </div>

@@ -49,7 +49,7 @@ export function MascotTab({ draft, sel, media, upload, setTheme }: {
         const reveal = moment !== "question";
         const options = q.options.map((o, i) => ({ ...o, text: o.text || (o.mediaId ? "" : e.sampleAnswer(OPTION_LETTERS[i])), mediaUrl: urlOf(o.mediaId) }));
         const counts = options.map((o) => (moment === "noAnswer" ? 0 : o.isCorrect === (moment === "right") ? 4 : 1));
-        return <QuestionStage text={q.text || e.sampleQuestion} options={options} secondsLeft={reveal ? null : 20} totalSeconds={30} reveal={reveal ? { counts } : null} />;
+        return <QuestionStage text={q.text || e.sampleQuestion} options={options} secondsLeft={reveal ? null : 20} totalSeconds={30} reveal={reveal ? { counts } : null} wrongMarks={theme.wrongMarks} />;
       }
     }
   };
@@ -59,6 +59,7 @@ export function MascotTab({ draft, sel, media, upload, setTheme }: {
       quizTitle={draft.title}
       progress={onQuestion ? { index: sel, total: draft.questions.length } : undefined}
       corner={moment !== "lobby" && moment !== "final"}
+      onSet={onQuestion}
       exact={exact}
       play={play}
     >

@@ -9,6 +9,7 @@ import { useFocusTrap } from "../components/Modal";
 import { useT } from "../i18n";
 import { answerTextColor, type HostState, type MascotScript, type PlayerState, type QuizInput, type Theme } from "../../../shared/types";
 import Vignette from "../components/Vignette";
+import { StageFloor, StageSet, themeClasses } from "../components/StageSet";
 import { MascotView, mascotRoom, useMascotPlayer } from "../components/Mascot";
 
 /** The editor draws the projector at this size, then scales it to fit its panel. */
@@ -49,7 +50,7 @@ export interface MascotPlay {
  * its text and buttons stay readable and tappable. `bar` is the top bar, `corner` adds the late-joiner QR,
  * `bodyClass` is added to the stage body (e.g. a transition class).
  */
-export function StageFrame({ theme, quizTitle, progress, segment, royale, corner = false, bodyKey, bodyClass = "", exact = false, play, children }: {
+export function StageFrame({ theme, quizTitle, progress, segment, royale, corner = false, bodyKey, bodyClass = "", onSet = false, exact = false, play, children }: {
   theme: Theme;
   quizTitle: string;
   /** Shows the question counter. */
@@ -60,6 +61,8 @@ export function StageFrame({ theme, quizTitle, progress, segment, royale, corner
   corner?: boolean;
   bodyKey?: string;
   bodyClass?: string;
+  /** A question screen: shows the theme's frame and floor. */
+  onSet?: boolean;
   /** Always the true 16:9 projector look (the phone's "Projector view"). */
   exact?: boolean;
   /** Steps the mascot plays (it stands idle without them). */
@@ -84,11 +87,12 @@ export function StageFrame({ theme, quizTitle, progress, segment, royale, corner
   return (
     <div ref={frame} className={`editor-frame ${fluid ? "fluid" : ""}`}>
       <div
-        className={`stage reveal-${theme.reveal?.kind ?? "outline"} ${fluid ? "fluid" : ""}`}
+        className={`stage ${themeClasses(theme)} ${fluid ? "fluid" : ""}`}
         style={fluid ? themeStyle(theme) : { ...themeStyle(theme), width: STAGE_W, height: STAGE_H, zoom: scale }}
       >
         <Backdrop backdrop={theme.backdrop} />
         <Vignette theme={theme} />
+        {onSet && <StageFloor floor={theme.floor} />}
         <div className="stage-bar">
           <span className="pill" dir="auto">{quizTitle || t.editor.untitled}</span>
           {progress && <ProgressCounter style={theme.progress} index={progress.index} total={progress.total} />}
@@ -97,7 +101,9 @@ export function StageFrame({ theme, quizTitle, progress, segment, royale, corner
           <div className="spacer" />
           <JoinPill joinUrl={joinUrl} code={SAMPLE_CODE} />
         </div>
-        <div key={bodyKey} className={`stage-body ${corner && !fluid ? "has-corner" : ""} ${room.className} ${bodyClass}`} style={room.style}>{children}</div>
+        <StageSet theme={theme} on={onSet}>
+          <div key={bodyKey} className={`stage-body ${corner && !fluid ? "has-corner" : ""} ${room.className} ${bodyClass}`} style={room.style}>{children}</div>
+        </StageSet>
         {corner && !fluid && <CornerQr url={qrUrl} code={SAMPLE_CODE} />}
         <MascotView player={mascot} qr={corner && !fluid} />
       </div>

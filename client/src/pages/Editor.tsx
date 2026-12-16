@@ -696,6 +696,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
               segment={pill}
               royale={royale}
               corner
+              onSet
               bodyKey={`${sel}-${replay}-${transition}`}
               bodyClass={replay ? `aq-enter-${transition}` : ""}
               play={play}
@@ -733,7 +734,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
             </StageFrame>
             {peek && (
               <ProjectorPeek onClose={() => setPeek(false)}>
-                <StageFrame theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} segment={pill} royale={royale} corner exact>
+                <StageFrame theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} segment={pill} royale={royale} corner onSet exact>
                   <QuestionStage
                     text={q.text}
                     options={q.options.map((o) => ({ ...o, mediaUrl: urlOf(o.mediaId) }))}
@@ -1317,7 +1318,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
         {[false, true].map((exact) => {
           if (exact && !peek) return null;
           const stage = (
-            <StageFrame key={String(exact)} theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} corner exact={exact}>
+            <StageFrame key={String(exact)} theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} corner onSet exact={exact}>
               <QuestionStage
                 text={text}
                 options={options}
@@ -1325,6 +1326,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
                 totalSeconds={30}
                 reveal={reveal ? { counts: options.map((_, i) => [7, 2, 1, 0, 3, 1][i]) } : null}
                 sideInfo={reveal ? null : <div className="side-pill"><strong>3 / 8</strong> {t.host.answered}</div>}
+                wrongMarks={theme.wrongMarks}
               />
             </StageFrame>
           );

@@ -41,6 +41,13 @@ function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, co
     }).join(" ");
     return `<polygon points="${tri(0)}" fill="none" stroke-width="${r * 0.14}" stroke-linejoin="round"/><polygon points="${tri(Math.PI)}" fill="none" stroke-width="${r * 0.14}" stroke-linejoin="round"/>`;
   };
+  const fivePoint = (cx: number, cy: number, r: number) => {
+    const points = Array.from({ length: 10 }, (_, i) => {
+      const a = (i * Math.PI) / 5, d = i % 2 ? r * 0.45 : r;
+      return `${(cx + d * Math.sin(a)).toFixed(2)},${(cy - d * Math.cos(a)).toFixed(2)}`;
+    }).join(" ");
+    return `<polygon points="${points}" stroke="none"/>`;
+  };
   // A scattered grid of 0s and 1s; fixed per tile (not random each render) so the tile still repeats seamlessly.
   const binary = (() => {
     const bits = [1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0];
@@ -64,6 +71,7 @@ function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, co
     diamonds: `<polygon points="${h},${s * 0.12} ${s * 0.88},${h} ${h},${s * 0.88} ${s * 0.12},${h}"/>`,
     dots: `<circle cx="${h}" cy="${h}" r="${s * 0.18}"/>`,
     stars: star(s * 0.25, s * 0.27, s * 0.16) + star(s * 0.75, s * 0.77, s * 0.16),
+    fivePointStars: fivePoint(s * 0.25, s * 0.27, s * 0.18) + fivePoint(s * 0.75, s * 0.77, s * 0.12),
     flames: flame(s * 0.25, s * 0.45, s * 0.34, 0) + flame(s * 0.75, s * 0.95, s * 0.34, 0.5),
     matrix: binary,
   };

@@ -5,7 +5,7 @@ import { DEFAULT_THEME, type Theme } from "../../../shared/types";
  * counter and answer highlight; the vignette, lobby greeting, final celebration and mascot stay. Presets
  * carry no pictures, so falling pictures are removed (add your own again afterwards).
  */
-export type PresetName = "classic" | "neon" | "chalkboard" | "pastel" | "festival" | "campfire" | "highContrast";
+export type PresetName = "classic" | "neon" | "chalkboard" | "pastel" | "festival" | "campfire" | "highContrast" | "quizVortex";
 
 export interface ThemePreset {
   /** Key of its translated name (editor.presets). */
@@ -82,6 +82,22 @@ export const THEME_PRESETS: ThemePreset[] = [
       backdrop: null,
       progress: { kind: "text", count: 8, helper: true, color: "#ffff00", baseColor: "#ffffff" },
       reveal: { kind: "outline", color: "#ffff00" },
+    },
+  },
+  {
+    // A pixel-art TV game show: a set on a wooden stage in front of a starry blue curtain.
+    name: "quizVortex",
+    theme: {
+      background: "#0d1670", surface: "#0a5cb8", text: "#ffffff", accent: "#ffe14d",
+      fontFamily: "'Pixelify Sans', system-ui, sans-serif", fontMediaId: null,
+      optionColors: ["#c2185b", "#00695c", "#4d6b00", "#6a1b9a", "#b23c00", "#8e1b1b"],
+      backdrop: { pattern: { kind: "fivePointStars", mediaId: null, size: 150, speed: 8, direction: "down-right", color: "#7d9bff", opacity: 0.18 }, falling: null },
+      progress: { kind: "text", count: 8, helper: true, color: "#ffe14d", baseColor: "#ffffff" },
+      reveal: { kind: "outline", color: "#ffe14d" },
+      frame: { kind: "tv", color: "#7a3b16" },
+      floor: { kind: "stage", color: "#c98a45" },
+      boxes: "double",
+      wrongMarks: "crosses",
     },
   },
 ];

@@ -52,6 +52,14 @@ export interface Theme {
   reveal?: RevealStyle | null;
   /** Darker edges on the projector screen, under everything on it; missing/null = off. */
   vignette?: VignetteKind | null;
+  /** A set drawn around the question and its answers; missing = none. */
+  frame?: Frame | null;
+  /** A floor along the bottom of the question screen; missing = none. */
+  floor?: Floor | null;
+  /** The shape of the boxes on the projector screen (not the top bar); missing = "rounded". */
+  boxes?: BoxStyle | null;
+  /** How wrong answers look at the reveal; missing = "dim". */
+  wrongMarks?: WrongMarks | null;
   /** Quiz-wide only (ignored in question overrides): greeting on the lobby screen. */
   lobby?: LobbyGreeting | null;
   /** Quiz-wide only (ignored in question overrides): pictures that pour down on the final results. */
@@ -59,6 +67,28 @@ export interface Theme {
   /** A character on the projector that reacts and speaks; missing/null = none. Segments and questions override it piece by piece (see `mergeMascot`). */
   mascot?: Mascot | null;
 }
+
+// ---------- Question screen set, box shape, wrong answers ----------
+
+// "none" (rather than a missing value) lets a segment or question switch the quiz's set off.
+export const FRAME_KINDS = ["none", "tv"] as const;
+export type FrameKind = (typeof FRAME_KINDS)[number];
+export interface Frame { kind: FrameKind; color: string }
+export const DEFAULT_FRAME: Frame = { kind: "none", color: "#7a3b16" };
+
+export const FLOOR_KINDS = ["none", "stage"] as const;
+export type FloorKind = (typeof FLOOR_KINDS)[number];
+export interface Floor { kind: FloorKind; color: string }
+export const DEFAULT_FLOOR: Floor = { kind: "none", color: "#c98a45" };
+
+/** "double": square corners with a double border in the theme's text color. */
+export const BOX_STYLES = ["rounded", "double"] as const;
+export type BoxStyle = (typeof BOX_STYLES)[number];
+
+/** "crosses": one X for each player who picked a wrong answer, up to CROSS_LIMIT, then the number. */
+export const WRONG_MARKS = ["dim", "crosses"] as const;
+export type WrongMarks = (typeof WRONG_MARKS)[number];
+export const CROSS_LIMIT = 3;
 
 // ---------- Mascot (projector only) ----------
 
@@ -370,7 +400,7 @@ export function litCandles(count: number, questionIndex: number, total: number):
 
 // ---------- Background effects (projector only) ----------
 
-export const PATTERN_KINDS = ["stripes", "squares", "diamonds", "dots", "stars", "flames", "matrix", "image"] as const;
+export const PATTERN_KINDS = ["stripes", "squares", "diamonds", "dots", "stars", "fivePointStars", "flames", "matrix", "image"] as const;
 export type PatternKind = (typeof PATTERN_KINDS)[number];
 
 export const PATTERN_DIRECTIONS = ["up", "down", "left", "right", "up-left", "up-right", "down-left", "down-right"] as const;

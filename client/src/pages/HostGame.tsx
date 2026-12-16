@@ -4,6 +4,7 @@ import { TopBar } from "./Home";
 import Backdrop from "../components/Backdrop";
 import { Celebration, ProgressCounter, useUploadedFont } from "../components/ThemeExtras";
 import QuestionStage from "../components/QuestionStage";
+import { StageFloor, StageSet, themeClasses } from "../components/StageSet";
 import QuestionMedia from "../components/QuestionMedia";
 import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
 import { PlayersDialog, PlayerActions } from "../components/Players";
@@ -174,6 +175,7 @@ export function HostStage({
     asked.current.phase = state.phase;
   }
   const onQuestion = state.phase === "question" || state.phase === "reveal";
+  const onSet = onQuestion && !!state.question; // the theme's frame and floor
   const screenKey = onQuestion ? `q-${asked.current.n}-${state.questionIndex}` : `${state.phase}-${state.questionIndex}`;
   const origin = usePublicOrigin();
   const joinUrl = `${origin.replace(/^https?:\/\//, "")}/play`;
@@ -299,9 +301,10 @@ export function HostStage({
     : "";
 
   return (
-    <div className={`stage reveal-${theme.reveal?.kind ?? "outline"} ${idle && !dialogOpen ? "idle" : ""}`} style={themeStyle(theme)}>
+    <div className={`stage ${themeClasses(theme)} ${idle && !dialogOpen ? "idle" : ""}`} style={themeStyle(theme)}>
       <Backdrop backdrop={theme.backdrop} />
       <Vignette theme={theme} />
+      {onSet && <StageFloor floor={theme.floor} />}
       <ConnectionNotice />
       {state.phase === "final" && <Celebration config={state.quizTheme.celebration} />}
       <div className="stage-bar">
@@ -336,6 +339,7 @@ export function HostStage({
         </div>
       </div>
 
+      <StageSet theme={theme} on={onSet}>
       <div key={screenKey} className={`stage-body aq-enter-${onQuestion ? transition : "fade"} ${!solo && state.phase !== "lobby" && state.phase !== "final" ? "has-corner" : ""} ${room.className}`} style={room.style}>
         {state.phase === "lobby" && <Lobby state={state} joinUrl={joinUrl} qrUrl={qrUrl} onPlayer={setActionsFor} />}
         {state.phase === "teams" && <TeamReveal state={state} />}
@@ -350,6 +354,7 @@ export function HostStage({
             reveal={state.phase === "reveal" ? { counts: solo && !demo?.crowd ? null : state.answerCounts } : null}
             onPick={solo && state.phase === "question" && !awaitingMedia ? (i) => emit("host:answer", { optionIndex: i }) : undefined}
             picked={solo && state.phase === "reveal" ? soloPick?.optionIndex ?? null : null}
+            wrongMarks={theme.wrongMarks}
             media={
               state.question.media ? (
                 <QuestionMedia
@@ -379,6 +384,7 @@ export function HostStage({
         {state.phase === "elimination" && <Elimination state={state} />}
         {state.phase === "final" && (solo?.review ? <SoloReview solo={solo} /> : <Final state={state} />)}
       </div>
+      </StageSet>
       {/* Small QR in the corner during the game, for late joiners. */}
       {!solo && state.phase !== "lobby" && state.phase !== "final" && (
         <CornerQr url={qrUrl} code={state.code} />
