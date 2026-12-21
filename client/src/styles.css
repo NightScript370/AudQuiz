@@ -1313,8 +1313,7 @@ button.answer, button.phone-btn { background-image: none; }
 .host-dock:empty { display: none; }
 /* Next stays at the end, the same size, whatever else is there: a second click never lands on another button. */
 .host-dock button.primary { margin-inline-start: auto; min-width: 190px; justify-content: center; }
-.host-dock .dock-end { margin-inline-end: 12px; }
-@container (max-width: 800px) { .stage .host-controls.host-dock { width: auto; max-width: calc(100% - 24px); } .host-dock button.primary { flex: 1 0 100%; order: -1; } .host-dock .dock-end { order: 1; margin-inline-end: 0; } }
+@container (max-width: 800px) { .stage .host-controls.host-dock { width: auto; max-width: calc(100% - 24px); } .host-dock button.primary { flex: 1 0 100%; order: -1; } }
 
 /* On a phone-sized host screen the dock takes several rows: the corner QR would cover its buttons (the join code stays in the top bar). */
 @container (max-width: 560px) { .stage > .corner-qr { display: none; } .stage .stage-body.has-corner { padding-inline-end: 12px; } }

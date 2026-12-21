@@ -371,15 +371,16 @@ export function HostStage({
         {state.phase === "final" && (solo?.review ? <SoloReview solo={solo} /> : <Final state={state} />)}
       </div>
       </StageSet>
-      {/* The host's buttons float at the bottom; the top bar only informs. From the start: leaving, the
-          room, this moment, and Next pinned to the end, so it never moves or swaps places with another button. */}
+      {/* The host's buttons float at the bottom; the top bar only informs. From the start: the
+          room, this moment, and Next pinned to the end, so it never moves or swaps places with another button.
+          End game shows only once the game is over; ending early is in the Questions pop-up. */}
       <div className="host-controls host-dock" role="group" aria-label={h.controls}>
-        {!demo && <button className="dock-end" onClick={() => setEndOpen(true)}><span aria-hidden="true">✕ </span>{h.endGame}</button>}
+        {!demo && state.phase === "final" && <button onClick={() => setEndOpen(true)}><span aria-hidden="true">✕ </span>{h.endGame}</button>}
         {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
         {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
         {demo && <button onClick={onEnd}>{h.backToEditor}</button>}
         {state.phase === "reveal" && !demo && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
-        {state.jump && <button onClick={() => setJumpOpen(true)}><span aria-hidden="true">⤳ </span>{h.jump}</button>}
+        {state.jump && <button onClick={() => setJumpOpen(true)}><span aria-hidden="true">📋 </span>{h.jump}</button>}
         {canAdvance && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
         {demo && state.phase === "reveal" && !pressMascot && <button className="primary" onClick={demo.onReplay}>{h.playAgain}</button>}
         {state.phase === "final" && !solo && <FinalReportButton />}
@@ -415,7 +416,7 @@ export function HostStage({
           </div>
         </Modal>
       )}
-      {jumpOpen && state.jump && <JumpDialog state={state} jump={state.jump} onClose={() => setJumpOpen(false)} />}
+      {jumpOpen && state.jump && <JumpDialog state={state} jump={state.jump} onClose={() => setJumpOpen(false)} onEnd={() => { setJumpOpen(false); setEndOpen(true); }} />}
       {fixOpen && state.question && fix && <FixDialog state={state} fix={fix} onClose={() => setFixOpen(false)} />}
       {playersOpen && <PlayersDialog state={state} onClose={() => setPlayersOpen(false)} />}
       {actionsFor && <PlayerActions state={state} playerId={actionsFor} onClose={() => setActionsFor(null)} />}
@@ -488,7 +489,7 @@ interface JumpChoice { target: JumpTarget; label: string; note?: string }
  * to a segment (a partly played one asks what to play), or straight to the final results.
  * Questions jumped over come back after the end of the quiz.
  */
-function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNullable<HostState["jump"]>; onClose: () => void }) {
+function JumpDialog({ state, jump, onClose, onEnd }: { state: HostState; jump: NonNullable<HostState["jump"]>; onClose: () => void; onEnd: () => void }) {
   const t = useT();
   const h = t.host;
   /** The second step: a jump that takes something back or drops something, or a partly played segment's choices. */
@@ -578,7 +579,7 @@ function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNulla
   }
   return (
     <Modal key="list" onClose={onClose} labelledBy="jump-title" className="jump-dialog">
-      <h2 id="jump-title" style={{ margin: 0 }}><span aria-hidden="true">⤳ </span>{h.jumpTitle}</h2>
+      <h2 id="jump-title" style={{ margin: 0 }}><span aria-hidden="true">📋 </span>{h.jumpTitle}</h2>
       <p className="muted" style={{ margin: 0 }}>
         {h.jumpHelp}
         {state.royale && h.jumpRoyale}
@@ -618,6 +619,7 @@ function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNulla
         >
           {h.finalNow}
         </button>
+        <button className="danger" disabled={busy} onClick={onEnd}>{h.endGame}</button>
         <div className="spacer" />
         <button onClick={onClose}>{t.common.cancel}</button>
       </div>

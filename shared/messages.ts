@@ -48,7 +48,7 @@ export const SERVER_MESSAGES = {
   notHosting: () => "Not hosting a room",
   notFinished: () => "The game hasn't finished",
   invalidFix: () => "Invalid fix",
-  invalidJump: () => "Invalid jump",
+  invalidJump: () => "That question or segment can't be played",
   notSolo: () => "Not playing solo",
   roomNotFound: () => "Room not found",
 
@@ -81,7 +81,7 @@ export const SERVER_MESSAGES = {
   teamsByHost: () => "Teams are assigned by the host",
   haveTeam: () => "You already have a team",
   teamFull: () => "That team is full",
-  jumpBetween: () => "You can jump between questions only",
+  jumpBetween: () => "You can choose what plays next only between questions",
   noSegment: () => "No such segment",
   segmentPlayed: () => "Every question of this segment has been played",
   noQuestion: () => "No such question",

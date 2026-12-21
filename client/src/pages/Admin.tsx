@@ -76,7 +76,7 @@ function ReviewList({ status }: { status: ReviewStatus }) {
               {q.note && <div className="muted">Note to the owner: <em>{q.note}</em></div>}
             </div>
             <button onClick={() => setOpen(open === q.id ? null : q.id)} aria-expanded={open === q.id}>
-              {open === q.id ? "Close" : "Read it"}
+              {open === q.id ? "Close" : "Review"}
             </button>
           </div>
           {q.flags.length > 0 && <Flags flags={q.flags} />}

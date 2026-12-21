@@ -1075,7 +1075,7 @@ mr.close();
   assert.equal(jr.jumpTo({ question: 4 }), null);
   assert.equal(jr.phase, "question");
   assert.equal(jr.questionIndex, 4);
-  assert.equal(jr.jumpTo({ question: 0 })?.error, "You can jump between questions only");
+  assert.equal(jr.jumpTo({ question: 0 })?.error, "You can choose what plays next only between questions");
   play(0, 1);
   assert.equal(jr.hostState().lastQuestion, false);
   jr.next(); jr.next(); // leaderboard -> j5
