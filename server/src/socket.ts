@@ -11,7 +11,7 @@ import { canHost, cleanQuiz, quizInputSchema, type MediaKinds } from "./routes/q
 import { RoomRegistry, type Room, type RoomStore } from "./rooms";
 import { log } from "./log";
 import type { SavedGame } from "./store";
-import { DEMO_CROWDS, MAX_NAME_LENGTH, mediaKindOf, type Ack, type QuizFull } from "../../shared/types";
+import { DEMO_CROWDS, MAX_NAME_LENGTH, SEGMENT_PLAYS, mediaKindOf, type Ack, type QuizFull, type SegmentPlay } from "../../shared/types";
 
 /** Ids of media kept on the host's device (device-only quizzes): "local-" and a random id. */
 const LOCAL_MEDIA_ID = /^local-[A-Za-z0-9_-]{1,58}$/;
@@ -124,6 +124,23 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
     return undefined;
   }
 
+  /** The room's host screen is gone: phones say so, and the room closes unless the host comes back in time. */
+  function hostLeft(room: Room) {
+    room.hostSocketId = null;
+    room.hostLeftAt = Date.now();
+    room.broadcast();
+  }
+
+  /**
+   * Makes this screen the host of `room`. A game it still held (left open by going to another quiz)
+   * is let go: one screen hosts one game, or its commands would reach the wrong one.
+   */
+  function hostWith(socket: Socket, room: Room) {
+    for (const r of rooms.all()) if (r !== room && !r.demo && r.hostSocketId === socket.id) hostLeft(r);
+    room.hostSocketId = socket.id;
+    room.hostLeftAt = null;
+  }
+
   /** The main host screen or a separate Teams window of the room. */
   function teamControllerRoomOf(socket: Socket): Room | undefined {
     for (const r of rooms.all()) if (r.hostSocketId === socket.id || r.controllerSockets.has(socket.id)) return r;
@@ -200,7 +217,7 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
       room.meta = { runner, save, printOnly, reportId: null };
       saveReportOnFinish(room);
       log.info("game.created", { code: room.code, signedIn: runner.startsWith("user:"), local: quiz.id === "local", questions: quiz.questions.length });
-      room.hostSocketId = socket.id;
+      hostWith(socket, room);
       reply({ ok: true, data: { code: room.code, hostToken: room.hostToken } });
       room.broadcast();
       return room;
@@ -225,8 +242,7 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
       if (!room || typeof hostToken !== "string" || !keyMatches(hostToken, room.hostToken)) {
         return reply({ ok: false, ...msg("roomNotFound") });
       }
-      room.hostSocketId = socket.id;
-      room.hostLeftAt = null;
+      hostWith(socket, room);
       room.soloPlayer(socket.id); // solo play: the player is this screen
       reply({ ok: true, data: { code: room.code } });
       room.broadcast();
@@ -264,13 +280,13 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
       reply(err ? { ok: false, ...err } : { ok: true });
     });
 
-    // Between questions: jump to a question, a segment's first unplayed question, or the final results.
+    // Between questions: jump to a question, a segment (`play`: which of its questions), or the final results.
     on(socket, "host:jump", (payload, reply) => {
       const room = hostRoomOf(socket);
       if (!room) return reply({ ok: false, ...msg("notHosting") });
       const target =
         payload.final === true ? { final: true as const }
-        : typeof payload.segment === "number" ? { segment: payload.segment }
+        : typeof payload.segment === "number" ? { segment: payload.segment, play: SEGMENT_PLAYS.includes(payload.play) ? (payload.play as SegmentPlay) : undefined }
         : typeof payload.question === "number" ? { question: payload.question }
         : null;
       if (!target) return reply({ ok: false, ...msg("invalidJump") });
@@ -434,11 +450,7 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
     socket.on("disconnect", () => {
       for (const room of rooms.all()) {
         room.controllerSockets.delete(socket.id);
-        if (room.hostSocketId === socket.id) {
-          room.hostSocketId = null;
-          room.hostLeftAt = Date.now();
-          room.broadcast(); // phones show "the host disconnected"
-        }
+        if (room.hostSocketId === socket.id) hostLeft(room);
         const player = room.findPlayerBySocket(socket.id);
         if (player) {
           player.socketId = null;

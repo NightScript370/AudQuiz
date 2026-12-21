@@ -321,8 +321,19 @@ button.answer { border: none; font-family: inherit; text-align: start; }
 .modal-body { overflow-y: auto; min-height: 0; }
 .fix-dialog { width: min(640px, 100%); }
 .jump-dialog { width: min(720px, 100%); }
-.jump-list { display: flex; flex-direction: column; gap: 4px; }
-.jump-seg { display: flex; align-items: center; gap: 10px; padding: 10px 4px 4px; }
+.jump-list { display: flex; flex-direction: column; gap: 4px; padding: 2px; }
+.jump-group { display: flex; flex-direction: column; gap: 4px; }
+.jump-seg { display: flex; align-items: center; gap: 10px; padding: 4px; }
+.jump-seg > button { flex: none; }
+.jump-seg > .jump-seg-name { flex: 1; min-width: 0; justify-content: flex-start; text-align: start; gap: 10px; background: transparent; border-color: transparent; box-shadow: none; }
+.jump-seg-name .caret { transition: transform 0.15s; }
+.jump-seg-name[aria-expanded="true"] .caret { transform: rotate(90deg); }
+[dir="rtl"] .jump-seg-name[aria-expanded="false"] .caret { transform: rotate(180deg); }
+.jump-choices { display: flex; flex-direction: column; gap: 8px; padding: 2px; }
+.jump-choices button { flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 16px; border-radius: var(--r-m); text-align: start; white-space: normal; }
+.jump-choices .muted { font-weight: 400; font-size: var(--fs-s); }
+.ask-dialog { width: min(460px, 100%); }
+.confirm-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .jump-q {
   display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: start;
   padding: 8px 12px; border-radius: var(--r-s); background: var(--panel-2);
@@ -993,19 +1004,6 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 .answer-text-field canvas:focus-visible { outline: 3px solid var(--brand-2); outline-offset: 3px; }
 .answer-text-marker { position: absolute; width: 20px; height: 20px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px #000, 0 1px 4px rgba(0, 0, 0, 0.5); transform: translate(-50%, -50%); pointer-events: none; }
 
-/* Game menu: the progress / score pill opens Jump and End game. */
-.game-menu { position: relative; }
-.stage-bar button.game-menu-button { display: inline-flex; align-items: center; gap: 10px; font: inherit; font-weight: 700; cursor: pointer; }
-.game-menu-button .pill { background: none; padding: 0; }
-.game-menu-caret { opacity: 0.7; font-size: 0.8em; }
-.game-menu-list {
-  position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 20; min-width: 100%;
-  display: flex; flex-direction: column; padding: 6px; gap: 2px; border-radius: var(--r-m);
-  background: var(--aq-surface); color: var(--aq-text); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-}
-.game-menu-list button { background: transparent; border: 0; color: inherit; justify-content: flex-start; white-space: nowrap; }
-.game-menu-list button:hover, .game-menu-list button:focus-visible { background: color-mix(in srgb, currentColor 14%, transparent); filter: none; }
-
 /* The quiz title in the stage bar: one line, scrolling back and forth when it doesn't fit. */
 .stage-bar .marquee { flex: 0 1 auto; min-width: 6em; max-width: 34%; overflow: hidden; white-space: nowrap; }
 .marquee > span { display: inline-block; }
@@ -1174,7 +1172,7 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 }
 .account-menu > a, .account-menu > button, .media-menu > button { border-radius: var(--r-s); box-shadow: none; }
 /* Flat things that are buttons underneath. */
-.tabs button, .segmented button, .rail-thumb, .rail-seg-head, .editor-title, .media-menu-btn, .answer, .phone-btn, .jump-q, .game-menu-list button { box-shadow: none; }
+.tabs button, .segmented button, .rail-thumb, .rail-seg-head, .editor-title, .media-menu-btn, .answer, .phone-btn, .jump-q { box-shadow: none; }
 .segmented { border-radius: var(--r-full); padding: 2px; gap: 2px; }
 .segmented button { border-radius: var(--r-full); }
 /* Tabs outside the editor (Admin, Teams) look like the segmented switches. */
@@ -1268,23 +1266,22 @@ button.answer, button.phone-btn { background-image: none; }
 }
 .phone-btn.glass { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), var(--shadow-2); }
 /* Controls and floating pieces are glass. */
-.stage.surfaces-glass :is(.stage-bar .pill, button.pill, .host-controls button:not(.primary), .player-chip, .side-pill, .streak-toggle, .game-menu-list, .corner-qr) {
+.stage.surfaces-glass :is(.stage-bar .pill, button.pill, .host-controls button:not(.primary), .player-chip, .side-pill, .streak-toggle, .corner-qr) {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02)), color-mix(in srgb, var(--aq-surface) 86%, transparent);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge), var(--shadow-1);
 }
-.stage.surfaces-glass .stage-bar .game-menu-button .pill { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .stage .host-controls button { box-shadow: none; }
 
 /* ---------- no blur, or reduced transparency: solid surfaces ---------- */
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass-float: #1e293b; --glass-blur: none; --glass-sheen: linear-gradient(transparent, transparent); }
-  .stage.surfaces-glass :is(.stage-bar .pill, button.pill, .host-controls button:not(.primary), .player-chip, .side-pill, .streak-toggle, .game-menu-list, .corner-qr) { background: var(--aq-surface); }
+  .stage.surfaces-glass :is(.stage-bar .pill, button.pill, .host-controls button:not(.primary), .player-chip, .side-pill, .streak-toggle, .corner-qr) { background: var(--aq-surface); }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass-float: #1e293b; } }
 @media print { .site-nav { display: none !important; } }
 
 /* Buttons that are boxes (thumbnails, tiles, menu rows), not pills. */
-.rail-thumb, .rail-seg-head, .mascot-step-pic, .media-menu-grid button, .game-menu-list button, .demo-menu button { border-radius: var(--r-s); }
+.rail-thumb, .rail-seg-head, .mascot-step-pic, .media-menu-grid button, .demo-menu button { border-radius: var(--r-s); }
 .rail-seg-head { border-end-start-radius: 0; }
 
 /* The top bar wraps on mid-sized windows instead of squeezing its pills. */
@@ -1306,7 +1303,7 @@ button.answer, button.phone-btn { background-image: none; }
 
 /* ---------- live game: the host's floating dock ---------- */
 .stage .host-controls.host-dock {
-  align-self: center; flex: none; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 24px);
+  align-self: center; flex: none; flex-wrap: wrap; justify-content: flex-start; width: min(900px, 100% - 24px);
   margin: 0 0 12px; padding: 6px; gap: 8px; border-radius: var(--r-xl);
   background: color-mix(in srgb, var(--aq-surface) 70%, transparent); box-shadow: var(--shadow-2);
 }
@@ -1314,6 +1311,13 @@ button.answer, button.phone-btn { background-image: none; }
 /* Glass on the dock, so its buttons are plain tonal ones. */
 .stage.surfaces-glass .host-controls.host-dock button:not(.primary) { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
 .host-dock:empty { display: none; }
+/* Next stays at the end, the same size, whatever else is there: a second click never lands on another button. */
+.host-dock button.primary { margin-inline-start: auto; min-width: 190px; justify-content: center; }
+.host-dock .dock-end { margin-inline-end: 12px; }
+@container (max-width: 800px) { .stage .host-controls.host-dock { width: auto; max-width: calc(100% - 24px); } .host-dock button.primary { flex: 1 0 100%; order: -1; } .host-dock .dock-end { order: 1; margin-inline-end: 0; } }
+
+/* On a phone-sized host screen the dock takes several rows: the corner QR would cover its buttons (the join code stays in the top bar). */
+@container (max-width: 560px) { .stage > .corner-qr { display: none; } .stage .stage-body.has-corner { padding-inline-end: 12px; } }
 
 /* The question list is narrow: its two add buttons stay compact. */
 .rail-adds .rail-add { padding-inline: 6px; white-space: nowrap; gap: 3px; min-width: 0; }

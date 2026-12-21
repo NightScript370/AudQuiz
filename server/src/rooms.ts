@@ -43,6 +43,7 @@ import {
   type TeamAutoName,
   type ReportQuestion,
   type ReportElimination,
+  type SegmentPlay,
   type SoloResult,
   DEMO_CPUS,
   type DemoCrowd,
@@ -147,6 +148,12 @@ export class Room {
   private earned = new Map<number, Map<string, { points: number; correctTimeMs: number }>>();
   /** Battle Royale: elimination points (by question index) already done, or dropped by a jump. */
   private eliminationsDone = new Set<number>();
+  /** Eliminations that happened, by question index: undone when their segment is replayed. */
+  private eliminations = new Map<number, { rule: EliminationRule; ids: string[]; log: ReportElimination }>();
+  /** Eliminations to run again after a segment replay: the replay's question they follow -> what to redo (`from` = their own question). */
+  private redo = new Map<number, { rule: EliminationRule; from: number }>();
+  /** Unplayed questions left for the very end: their segment was replayed for its played questions only. */
+  private deferred = new Set<number>();
   /** After an elimination done at a jump: the question to go to next. */
   private jumpTarget: number | null = null;
   /** Report: anonymous stats of each played question (by index), and the order they were played in. */
@@ -314,13 +321,18 @@ export class Room {
    * after a segment's last question; a quiz without them can spread automatic ones evenly.
    */
   currentRule(): EliminationRule | null {
-    if (this.questionIndex < 0 || this.nextIndex() === null) return null; // the game ends after the last question
+    if (this.questionIndex < 0 || this.phase === "intro") return null;
+    // The game ends after the last question; only an elimination undone by a replay still happens there.
+    if (this.nextIndex() === null && !this.redo.has(this.questionIndex)) return null;
     return this.ruleAt(this.questionIndex);
   }
 
   /** The elimination after question qi, if one is planned there and hasn't been done or dropped. */
   private ruleAt(qi: number): EliminationRule | null {
-    if (!this.royale || qi < 0 || this.eliminationsDone.has(qi)) return null;
+    if (!this.royale || qi < 0) return null;
+    const redo = this.redo.get(qi);
+    if (redo) return redo.rule;
+    if (this.eliminationsDone.has(qi)) return null;
     const total = this.quiz.questions.length;
     if (qi >= total - 1) return null;
     if (this.quiz.segments.some((sg) => sg.eliminationAfter && sg.count > 0)) {
@@ -346,17 +358,22 @@ export class Room {
 
   /**
    * The question to play after the current one: the next unplayed one after it, else the first
-   * unplayed one (questions skipped by a jump come back at the end); null = nothing left.
+   * unplayed one (questions skipped by a jump come back at the end), else a deferred one; null = nothing left.
    */
   nextIndex(from = this.questionIndex): number | null {
     const total = this.quiz.questions.length;
-    for (let i = from + 1; i < total; i++) if (!this.played.has(i)) return i;
-    for (let i = 0; i < from; i++) if (!this.played.has(i)) return i;
+    const open = (i: number) => !this.played.has(i) && i !== from;
+    for (let i = from + 1; i < total; i++) if (open(i) && !this.deferred.has(i)) return i;
+    for (let i = 0; i < from; i++) if (open(i) && !this.deferred.has(i)) return i;
+    for (let i = 0; i < total; i++) if (open(i)) return i;
     return null;
   }
 
-  /** Goes to question `index` (or the final results), through its segment's title screen when entering a segment. */
-  private goTo(index: number | null) {
+  /**
+   * Goes to question `index` (or the final results), through its segment's title screen when entering
+   * a segment (`anew`: also when the segment being played starts over).
+   */
+  private goTo(index: number | null, anew = false) {
     if (index === null) {
       this.clearTimer();
       this.phase = "final";
@@ -364,7 +381,7 @@ export class Room {
       return;
     }
     const seg = this.segmentAt(index);
-    if (seg && seg.showIntro && !this.demo && this.segmentAt(this.questionIndex) !== seg) {
+    if (seg && seg.showIntro && !this.demo && (anew || this.segmentAt(this.questionIndex) !== seg)) {
       this.clearTimer();
       this.introAt = index;
       this.phase = "intro";
@@ -543,7 +560,7 @@ export class Room {
         if (this.demo) return; // a demo never goes past its question
         // Solo play: a results screen for the segment that just ended (the last one too).
         if (this.solo && this.segmentEndsAt(this.questionIndex)) this.phase = "leaderboard";
-        else if (!hasMore) this.phase = "final";
+        else if (!hasMore && !this.currentRule()) this.phase = "final";
         // Solo play skips the one-person leaderboard; a voided question skips the leaderboard and any elimination.
         else if (this.solo || this.voidedAt(this.questionIndex)) this.goTo(next);
         else {
@@ -581,11 +598,69 @@ export class Room {
 
   private applyElimination(qi: number) {
     const rule = this.ruleAt(qi)!;
-    this.eliminationsDone.add(qi);
+    // A redone elimination still belongs to its own question.
+    const from = this.redo.get(qi)?.from ?? qi;
+    this.redo.delete(qi);
+    this.eliminationsDone.add(from);
     const out = selectEliminated(this.alivePlayers(), rule);
     for (const p of out) p.eliminatedAfter = this.asked;
     this.lastElimination = { rule, ids: out.map((p) => p.id) };
-    this.eliminationLog.push({ afterQuestion: this.playOrder.length, rule, eliminated: out.length, remaining: this.alivePlayers().length });
+    const log = { afterQuestion: this.playOrder.length, rule, eliminated: out.length, remaining: this.alivePlayers().length };
+    this.eliminationLog.push(log);
+    this.eliminations.set(from, { rule, ids: this.lastElimination.ids, log });
+  }
+
+  /** Takes a question out of the order of play; the report's later eliminations move up with it. */
+  private unlist(index: number) {
+    const at = this.playOrder.indexOf(index);
+    if (at < 0) return;
+    this.playOrder.splice(at, 1);
+    const logs = new Set([...this.eliminationLog, ...[...this.eliminations.values()].map((e) => e.log)]);
+    for (const e of logs) if (e.afterQuestion > at) e.afterQuestion--;
+  }
+
+  /** A question to be asked again: takes back what everyone earned on it, and it counts as not played. */
+  private unplay(index: number) {
+    for (const [id, e] of this.earned.get(index) ?? []) {
+      const p = this.players.get(id);
+      if (p) { p.score -= e.points; p.correctTimeMs -= e.correctTimeMs; }
+    }
+    this.earned.delete(index);
+    this.played.delete(index);
+    this.unlist(index);
+    if (this.solo) this.solo.picks[index] = null;
+  }
+
+  /**
+   * Prepares questions of a segment to be replayed: their points are taken back at once, and an
+   * elimination that already happened in the segment is undone (its players are back in) and runs
+   * again after the replay reaches it.
+   */
+  private replaySegment(seg: SavedSegment, indexes: number[]) {
+    const within = (i: number) => i >= seg.start && i < seg.start + seg.count;
+    const again: { rule: EliminationRule; from: number }[] = [];
+    for (const [after, r] of [...this.redo]) {
+      if (!within(r.from)) continue;
+      this.redo.delete(after);
+      again.push(r);
+    }
+    for (const [from, e] of [...this.eliminations]) {
+      if (!within(from)) continue;
+      for (const id of e.ids) {
+        const p = this.players.get(id);
+        if (p) p.eliminatedAfter = null;
+      }
+      const key = JSON.stringify(e.log); // compared by content: a restored game has copies
+      const k = this.eliminationLog.findIndex((l) => JSON.stringify(l) === key);
+      if (k >= 0) this.eliminationLog.splice(k, 1);
+      this.eliminations.delete(from);
+      again.push({ rule: e.rule, from });
+    }
+    for (const r of again) {
+      const before = indexes.filter((i) => i <= r.from);
+      this.redo.set(before.length ? before[before.length - 1] : indexes[indexes.length - 1], r);
+    }
+    for (const i of indexes) this.unplay(i);
   }
 
   // ---------- report (anonymous; see GameReportData) ----------
@@ -622,15 +697,17 @@ export class Room {
   }
   /**
    * Host jump, between questions only: to a question (an already-played one is replayed, its
-   * points taken back first), to a segment's first unplayed question, or to the final results.
+   * points taken back first), to a segment, or to the final results. A segment goes on with its
+   * unplayed questions, or replays its played ones or all of them (see replaySegment).
    * Questions jumped over come back after the end of the quiz. In Battle Royale, the first
    * elimination jumped over happens before the jump; the others jumped over are dropped.
    */
-  jumpTo(target: { question: number } | { segment: number } | { final: true }): ServerMessage | null {
+  jumpTo(target: { question: number } | { segment: number; play?: SegmentPlay } | { final: true }): ServerMessage | null {
     if (this.demo || !["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)) {
       return msg("jumpBetween");
     }
     let index: number;
+    let replay: { seg: SavedSegment; indexes: number[] } | null = null;
     if ("final" in target) {
       this.jumpTarget = null;
       this.goTo(null);
@@ -639,9 +716,16 @@ export class Room {
     } else if ("segment" in target) {
       const seg = this.quiz.segments[target.segment];
       if (!Number.isInteger(target.segment) || !seg) return msg("noSegment");
-      const first = Array.from({ length: seg.count }, (_, k) => seg.start + k).find((i) => !this.played.has(i));
-      if (first === undefined) return msg("segmentPlayed");
-      index = first;
+      const play = target.play ?? "unplayed";
+      const all = Array.from({ length: seg.count }, (_, k) => seg.start + k);
+      const indexes = play === "all" ? all : all.filter((i) => this.played.has(i) === (play === "played"));
+      if (!indexes.length) return msg(play === "unplayed" ? "segmentPlayed" : "invalidJump");
+      for (const i of all) {
+        if (play === "played" && !this.played.has(i)) this.deferred.add(i);
+        else this.deferred.delete(i);
+      }
+      index = indexes[0];
+      if (play !== "unplayed") replay = { seg, indexes };
     } else {
       index = target.question;
       if (!Number.isInteger(index) || index < 0 || index >= this.quiz.questions.length) return msg("noQuestion");
@@ -657,14 +741,19 @@ export class Room {
     this.jumpTarget = null;
     if (over.length) {
       this.applyElimination(over[0]);
-      for (const i of over.slice(1)) this.eliminationsDone.add(i);
+      for (const i of over.slice(1)) {
+        this.eliminationsDone.add(i);
+        this.redo.delete(i);
+      }
+      if (replay) this.replaySegment(replay.seg, replay.indexes);
       this.phase = "elimination";
       this.jumpTarget = index;
       this.endsAt = null;
     } else {
       // Jumping away from a segment title screen: leave it as if it was never entered.
       if (this.phase === "intro") this.introAt = -1;
-      this.goTo(index);
+      if (replay) this.replaySegment(replay.seg, replay.indexes);
+      this.goTo(index, !!replay);
     }
     this.broadcast();
     return null;
@@ -676,15 +765,8 @@ export class Room {
     // Players still without a team are dropped into the smallest teams.
     this.fillUnassigned();
     // A replayed question: take back what everyone earned on it the first time.
-    const earned = this.earned.get(index);
-    if (earned) {
-      for (const [id, e] of earned) {
-        const p = this.players.get(id);
-        if (p) { p.score -= e.points; p.correctTimeMs -= e.correctTimeMs; }
-      }
-      this.earned.delete(index);
-      this.played.delete(index);
-    }
+    if (this.earned.has(index)) this.unplay(index);
+    this.deferred.delete(index);
     this.phase = "question";
     this.questionIndex = index;
     this.asked += 1;
@@ -693,7 +775,7 @@ export class Room {
       log.info("game.started", { code: this.code, players: this.players.size, solo: !!this.solo, demo: this.demo, mode: this.quiz.mode });
     }
     // A replayed question moves to its new place in the order of play (its stats are redone when scored).
-    this.playOrder = this.playOrder.filter((i) => i !== index);
+    this.unlist(index);
     this.playOrder.push(index);
     this.answers.clear();
     for (const p of this.players.values()) p.lastPoints = 0;
@@ -985,7 +1067,7 @@ export class Room {
       segment: this.segmentState(),
       solo: this.solo && this.soloState(),
       demo: this.demo,
-      lastQuestion: this.questionIndex >= 0 && this.nextIndex() === null,
+      lastQuestion: this.questionIndex >= 0 && this.nextIndex() === null && !this.currentRule() && this.jumpTarget === null,
       jump: !this.demo && ["lobby", "teams", "intro", "reveal", "leaderboard", "elimination"].includes(this.phase)
         ? {
             questions: this.quiz.questions.map((qq, i) => ({
@@ -998,6 +1080,7 @@ export class Room {
               start: sg.start,
               count: sg.count,
               unplayed: Array.from({ length: sg.count }, (_, k) => sg.start + k).filter((i) => !this.played.has(i)).length,
+              eliminated: [...this.eliminations].some(([i]) => i >= sg.start && i < sg.start + sg.count),
             })),
           }
         : null,

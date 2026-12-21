@@ -1271,9 +1271,14 @@ export interface HostState {
   /** Between questions: the outline the host can jump to (null while a question is open or at the end). */
   jump: {
     questions: { text: string; segment: number | null; played: boolean }[];
-    segments: { name: string; start: number; count: number; unplayed: number }[];
+    /** eliminated: an elimination already happened in it; replaying the segment undoes it and runs it again. */
+    segments: { name: string; start: number; count: number; unplayed: number; eliminated: boolean }[];
   } | null;
 }
+
+/** What a jump to a segment plays: its questions not played yet, those already played (again), or all of them. */
+export const SEGMENT_PLAYS = ["unplayed", "played", "all"] as const;
+export type SegmentPlay = (typeof SEGMENT_PLAYS)[number];
 
 export interface SoloReviewItem {
   text: string;

@@ -1,6 +1,6 @@
 // Engine test without a database: npx tsx src/rooms.test.ts
 import assert from "node:assert/strict";
-import { RoomRegistry, cpuPicks, standingOf } from "./rooms";
+import { Room, RoomRegistry, cpuPicks, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
@@ -1157,6 +1157,98 @@ mr.close();
   assert.equal(kr.hostState().royale!.nextRule, null, "the second jumped-over elimination was dropped");
   assert.equal(kr.hostState().royale!.aliveCount, 3);
   kr.close();
+}
+
+// ---------------- Segment replays ----------------
+{
+  const sq: QuizFull = {
+    ...quiz, mode: "classic",
+    questions: ["s0", "s1", "s2", "s3", "s4", "s5"].map((id) => brq(id)),
+    segments: [seg(0, 3, { showIntro: true }), seg(3, 3)],
+  };
+  const sr = reg.create(sq);
+  const p = sr.addPlayer("SP", "sp");
+  const at = (i: number, why = `question ${i}`) => { assert.equal(sr.phase, "question", why); assert.equal(sr.questionIndex, i, why); };
+  const segOf = (k: number) => sr.hostState().jump!.segments[k];
+  const go = () => { sr.next(); if (sr.phase === "leaderboard") sr.next(); };
+  sr.next(); sr.next(); at(0); sr.answer(p, 0);
+  go(); at(1); sr.answer(p, 0);
+  assert.equal(segOf(0).unplayed, 1);
+  // Partly played, whole segment: every point is taken back at once, title screen included.
+  assert.ok(p.score > 0);
+  assert.equal(sr.jumpTo({ segment: 0, play: "all" }), null);
+  assert.equal(p.score, 0, "the points are taken back at once");
+  assert.equal(sr.phase, "intro", "a replayed segment starts at its title screen, even from inside it");
+  assert.equal(segOf(0).unplayed, 3);
+  assert.equal(sr.report().questions.length, 0);
+  sr.next(); at(0); sr.answer(p, 0); go(); at(1); sr.answer(p, 0);
+  // Played ones only: s0 and s1 again, s2 (never played) waits for the very end.
+  assert.equal(sr.jumpTo({ segment: 0, play: "played" }), null);
+  sr.next(); at(0); sr.answer(p, 0);
+  go(); at(1); sr.answer(p, 0);
+  go(); at(3, "the segment's unplayed question is left for the end"); sr.answer(p, 0);
+  // The unplayed ones only keep the points earned.
+  const kept = p.score;
+  assert.equal(sr.jumpTo({ segment: 0 }), null);
+  assert.equal(p.score, kept);
+  sr.next(); at(2); sr.answer(p, 0);
+  assert.equal(sr.jumpTo({ segment: 0, play: "unplayed" })?.error, "Every question of this segment has been played");
+  assert.equal(sr.jumpTo({ segment: 1, play: "played" }), null);
+  at(3); sr.answer(p, 0);
+  assert.equal(sr.hostState().jump!.segments[1].unplayed, 2);
+  go(); at(4, "after the replay, the segment's deferred questions come at the end"); sr.answer(p, 0);
+  // Fully played, left halfway: the rest of the replay comes back at the end.
+  assert.equal(sr.jumpTo({ segment: 0, play: "all" }), null);
+  sr.next(); at(0); sr.answer(p, 0);
+  assert.equal(sr.jumpTo({ question: 5 }), null);
+  at(5); sr.answer(p, 0);
+  go(); assert.equal(sr.phase, "intro"); sr.next(); at(1); sr.answer(p, 0);
+  go(); at(2); sr.answer(p, 0);
+  assert.equal(sr.hostState().lastQuestion, true);
+  sr.next();
+  assert.equal(sr.phase, "final");
+  assert.equal(sr.report().questions.length, 6);
+  sr.close();
+}
+// Battle Royale: replaying a segment brings back whoever its elimination took out, then runs it again.
+{
+  const bottom = { type: "bottom_n" as const, value: 1 };
+  const eq: QuizFull = {
+    ...brQuiz,
+    questions: ["e0", "e1", "e2", "e3"].map((id) => brq(id)),
+    segments: [seg(0, 2, { eliminationAfter: bottom }), seg(2, 2)],
+  };
+  let er = reg.create(eq);
+  const es = ["E1", "E2", "E3"].map((n, i) => er.addPlayer(n, "e" + i));
+  const alive = () => er.alivePlayers().map((p) => p.name).sort();
+  const answer = (wrong: string) => {
+    for (const e of es) { const p = er.players.get(e.id)!; if (p.eliminatedAfter === null) er.answer(p, p.name === wrong ? 1 : 0); }
+    assert.equal(er.phase, "reveal");
+  };
+  er.next(); answer("E3"); er.next(); er.next(); answer("E3");
+  er.next(); er.next();
+  assert.equal(er.phase, "elimination");
+  assert.deepEqual(alive(), ["E1", "E2"]);
+  assert.equal(er.hostState().jump!.segments[0].eliminated, true);
+  er.next(); answer("E1"); er.next(); er.next(); answer("E1");
+  assert.equal(er.hostState().lastQuestion, true);
+  // Everything is played: the redone elimination still happens before the final results.
+  assert.equal(er.jumpTo({ segment: 0, play: "all" }), null);
+  assert.deepEqual(alive(), ["E1", "E2", "E3"], "the eliminated player is back for the replay");
+  assert.equal(er.report().eliminations.length, 0, "an undone elimination leaves the report");
+  answer("E1");
+  // The pending elimination survives a server restart.
+  er = Room.restore(er.snapshot(), er.quiz, { toSocket() {} }, () => {})!;
+  for (const p of er.players.values()) p.socketId = p.name;
+  er.next(); er.next(); assert.equal(er.questionIndex, 1); answer("E1");
+  assert.equal(er.hostState().lastQuestion, false);
+  er.next(); assert.equal(er.phase, "leaderboard");
+  assert.equal(er.hostState().royale!.nextRule?.type, "bottom_n");
+  er.next(); assert.equal(er.phase, "elimination");
+  assert.deepEqual(alive(), ["E2", "E3"], "someone else can go out this time");
+  assert.equal(er.hostState().lastQuestion, true);
+  assert.deepEqual(er.report().eliminations.map((e) => e.afterQuestion), [4]);
+  er.next(); assert.equal(er.phase, "final");
 }
 
 // ---------------- game report (anonymous stats) ----------------

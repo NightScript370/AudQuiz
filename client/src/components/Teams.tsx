@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { emit } from "../lib";
 import { KickButton, PlayerNameEdit } from "./Players";
+import ConfirmButton from "./ConfirmButton";
 import Modal from "./Modal";
 import { teamLabel, useT } from "../i18n";
 import Field from "./Field";
@@ -51,9 +52,7 @@ export function TeamsDialog({
         <p><span aria-hidden="true">🙈 </span>{tt.hiddenNotice}</p>
         <div className="row">
           <button className="primary" onClick={() => onPopOut?.(true)}>{tt.openWindow}</button>
-          <button className="danger" onClick={async () => { if (confirm(tt.offConfirm)) await send("host:teams:off"); }}>
-            {tt.turnOff}
-          </button>
+          <ConfirmButton ask={tt.offConfirm} onConfirm={() => send("host:teams:off")}>{tt.turnOff}</ConfirmButton>
         </div>
         {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
       </Frame>
@@ -116,13 +115,7 @@ function SetupTab({
 
   async function create() {
     if (!createHere) return onPopOut?.(true);
-    if (state.teams && !confirm(tt.replaceConfirm)) return;
     if (await send("host:teams:setup", { ...config, hidden })) onCreated();
-  }
-
-  async function turnOff() {
-    if (!confirm(tt.offConfirm)) return;
-    await send("host:teams:off");
   }
 
   return (
@@ -186,10 +179,10 @@ function SetupTab({
       )}
 
       <div className="row">
-        <button className="primary" onClick={create}>
+        <ConfirmButton className="primary" ask={createHere && state.teams ? tt.replaceConfirm : null} onConfirm={create}>
           {!createHere ? tt.openWindow : state.teams ? tt.recreate : tt.create}
-        </button>
-        {state.teams && <button className="danger" onClick={turnOff}>{tt.turnOff}</button>}
+        </ConfirmButton>
+        {state.teams && <ConfirmButton ask={tt.offConfirm} onConfirm={() => send("host:teams:off")}>{tt.turnOff}</ConfirmButton>}
       </div>
 
       {state.teams && (

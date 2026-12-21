@@ -18,7 +18,7 @@ import LiveRegion from "../components/LiveRegion";
 import Marquee from "../components/Marquee";
 import { ruleText, teamLabel, useT } from "../i18n";
 import { useLiveGame } from "../reveal";
-import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode, type DemoCrowd } from "../../../shared/types";
+import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode, type DemoCrowd, type SegmentPlay } from "../../../shared/types";
 import ConnectionNotice from "../components/ConnectionNotice";
 import Vignette from "../components/Vignette";
 import { MascotView, fillWinner, mascotRoom, useMascotPlayer, useMascotScript } from "../components/Mascot";
@@ -100,7 +100,6 @@ export default function HostGame() {
   }
 
   async function endGame() {
-    if (!confirm(t.host.endConfirm)) return;
     await emit("host:end");
     sessionStorage.removeItem(SESSION_KEY(id));
     setState(null);
@@ -194,6 +193,8 @@ export function HostStage({
   const [fixOpen, setFixOpen] = useState(false);
   /** Between questions: jump to a question or segment, or straight to the final results. */
   const [jumpOpen, setJumpOpen] = useState(false);
+  /** End game pressed: asks first. */
+  const [endOpen, setEndOpen] = useState(false);
   const solo = state.solo;
   /** The question's number in the quiz, for showing only (a demo's room has just the one question). */
   const place = demo
@@ -202,7 +203,7 @@ export function HostStage({
   const fix = state.phase === "reveal" ? state.fix : null;
   useEffect(() => { if (state.phase !== "reveal") setFixOpen(false); }, [state.phase]);
   useEffect(() => { if (!state.jump) setJumpOpen(false); }, [state.jump]);
-  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null || soloAsk || fixOpen || jumpOpen;
+  const dialogOpen = teamsOpen || playersOpen || actionsFor !== null || soloAsk || fixOpen || jumpOpen || endOpen;
   const idle = useIdle(3000);
   // A question clip is playing: the background music pauses meanwhile.
   const [clipPlaying, setClipPlaying] = useState(false);
@@ -246,7 +247,7 @@ export function HostStage({
       : h.next.leaderboard,
     leaderboard: solo ? (solo.segmentResults?.next.kind === "final" ? h.next.finalResults : h.next.continue)
       : royale?.nextRule ? h.next.eliminate : h.next.nextQuestion,
-    elimination: royale && royale.aliveCount <= 1 ? h.next.finalResults : h.next.nextQuestion,
+    elimination: state.lastQuestion || (royale && royale.aliveCount <= 1) ? h.next.finalResults : h.next.nextQuestion,
     final: "",
   };
 
@@ -318,19 +319,9 @@ export function HostStage({
         {royale && <span className="pill">⚔ {h.battleRoyale}{state.phase !== "lobby" ? ` · ${h.left(royale.aliveCount)}` : ""}</span>}
         <div className="spacer" />
         {!solo && <JoinPill joinUrl={joinUrl} code={state.code} />}
-        {/* Progress and the solo score, which also open the game menu (Jump, End game). */}
         {demo?.crowd && <span className="pill"><span aria-hidden="true">🤖 </span>{t.editor.demo.crowds[demo.crowd]}</span>}
-        {demo ? <ProgressCounter style={theme.progress} {...place} /> : <GameMenu
-          items={[
-            ...(state.jump ? [{ label: <><span aria-hidden="true">⤳ </span>{h.jump}</>, onClick: () => setJumpOpen(true) }] : []),
-            { label: h.endGame, onClick: onEnd },
-          ]}
-        >
-          {state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro" && (
-            <ProgressCounter style={theme.progress} {...place} />
-          )}
-          {solo && <span>🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span>}
-        </GameMenu>}
+        {(demo || (state.questionIndex >= 0 && state.phase !== "final" && state.phase !== "intro")) && <ProgressCounter style={theme.progress} {...place} />}
+        {solo && !demo && <span className="pill">🎮 {h.solo} · <strong className="accent">{t.common.pts(solo.score)}</strong></span>}
         <Music track={state.music} paused={clipPlaying} />
       </div>
 
@@ -380,12 +371,15 @@ export function HostStage({
         {state.phase === "final" && (solo?.review ? <SoloReview solo={solo} /> : <Final state={state} />)}
       </div>
       </StageSet>
-      {/* The host's buttons float at the bottom; the top bar only informs. */}
+      {/* The host's buttons float at the bottom; the top bar only informs. From the start: leaving, the
+          room, this moment, and Next pinned to the end, so it never moves or swaps places with another button. */}
       <div className="host-controls host-dock" role="group" aria-label={h.controls}>
+        {!demo && <button className="dock-end" onClick={() => setEndOpen(true)}><span aria-hidden="true">✕ </span>{h.endGame}</button>}
         {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
         {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
         {demo && <button onClick={onEnd}>{h.backToEditor}</button>}
         {state.phase === "reveal" && !demo && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
+        {state.jump && <button onClick={() => setJumpOpen(true)}><span aria-hidden="true">⤳ </span>{h.jump}</button>}
         {canAdvance && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
         {demo && state.phase === "reveal" && !pressMascot && <button className="primary" onClick={demo.onReplay}>{h.playAgain}</button>}
         {state.phase === "final" && !solo && <FinalReportButton />}
@@ -410,6 +404,16 @@ export function HostStage({
             emit("host:solo");
           }}
         />
+      )}
+      {endOpen && (
+        <Modal onClose={() => setEndOpen(false)} labelledBy="end-title" className="ask-dialog">
+          <h2 id="end-title" style={{ margin: 0 }}>{h.endConfirm}</h2>
+          <div className="row">
+            <div className="spacer" />
+            <button autoFocus onClick={() => setEndOpen(false)}>{t.common.cancel}</button>
+            <button className="danger" onClick={onEnd}>{h.endGame}</button>
+          </div>
+        </Modal>
       )}
       {jumpOpen && state.jump && <JumpDialog state={state} jump={state.jump} onClose={() => setJumpOpen(false)} />}
       {fixOpen && state.question && fix && <FixDialog state={state} fix={fix} onClose={() => setFixOpen(false)} />}
@@ -475,146 +479,153 @@ function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable
   );
 }
 
+type JumpTarget = { question: number } | { segment: number; play: SegmentPlay } | { final: true };
+/** One way to go on, on the pop-up's second step. */
+interface JumpChoice { target: JumpTarget; label: string; note?: string }
+
 /**
  * Between questions: jump to any question (a played one is replayed, its points taken back first),
- * to a segment's first unplayed question, or straight to the final results. Questions jumped over
- * come back after the end of the quiz.
+ * to a segment (a partly played one asks what to play), or straight to the final results.
+ * Questions jumped over come back after the end of the quiz.
  */
 function JumpDialog({ state, jump, onClose }: { state: HostState; jump: NonNullable<HostState["jump"]>; onClose: () => void }) {
   const t = useT();
   const h = t.host;
-  type Target = { question: number } | { segment: number } | { final: true };
-  /** A jump that needs a second click (replaying a question, ending early). */
-  const [confirm, setConfirm] = useState<{ target: Target; text: string } | null>(null);
+  /** The second step: a jump that takes something back or drops something, or a partly played segment's choices. */
+  const [step, setStep] = useState<{ title: string; text?: string; choices: JumpChoice[] } | null>(null);
   const [error, setError] = useState("");
-  const go = async (target: Target) => {
+  const [busy, setBusy] = useState(false);
+  const go = async (target: JumpTarget) => {
+    setBusy(true);
+    setError("");
     const ack = await emit("host:jump", target);
+    setBusy(false);
     if (!ack.ok) setError(ack.error ?? h.couldNotJump);
     else onClose();
   };
+  const back = () => { setStep(null); setError(""); };
   const unplayed = jump.questions.filter((q) => !q.played).length;
   const current = ["reveal", "leaderboard", "elimination"].includes(state.phase) ? state.questionIndex : -1;
-  return (
-    <Modal onClose={() => (confirm ? setConfirm(null) : onClose())} labelledBy="jump-title" className="jump-dialog">
-        <h2 id="jump-title" style={{ margin: 0 }}><span aria-hidden="true">⤳ </span>{h.jumpTitle}</h2>
-        <p className="muted" style={{ margin: 0 }}>
-          {h.jumpHelp}
-          {state.royale && h.jumpRoyale}
-        </p>
-        {confirm ? (
-          <>
-            <p style={{ margin: 0 }}><strong>{confirm.text}</strong></p>
-            <div className="row">
-              <div className="spacer" />
-              <button onClick={() => setConfirm(null)}>{t.common.back}</button>
-              <button className="primary" autoFocus onClick={() => go(confirm.target)}>{h.yesJump}</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="modal-body jump-list">
-              {jump.questions.map((q, i) => {
-                const k = q.segment;
-                const sg = k !== null ? jump.segments[k] : null;
-                return (
-                  <div key={i}>
-                    {sg && k !== null && sg.start === i && (
-                      <div className="jump-seg">
-                        <strong dir="auto">{sg.name}</strong>
-                        <span className="muted">{sg.unplayed ? h.notPlayed(sg.unplayed, sg.count) : h.allPlayed}</span>
-                        <div className="spacer" />
-                        <button disabled={!sg.unplayed} onClick={() => go({ segment: k })}>{h.startSegment}</button>
-                      </div>
-                    )}
-                    <button
-                      className={`jump-q ${sg ? "in-seg" : ""} ${q.played ? "played" : ""} ${i === current ? "current" : ""}`}
-                      onClick={() =>
-                        q.played
-                          ? setConfirm({ target: { question: i }, text: h.replayConfirm(i + 1) })
-                          : go({ question: i })
-                      }
-                    >
-                      <span className="num">{i + 1}.</span>
-                      <span className="text" dir="auto">{q.text || h.noText}</span>
-                      <span className="state">{i === current ? h.now : q.played ? h.playedReplay : ""}</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
-            <div className="row">
-              <button
-                onClick={() =>
-                  unplayed
-                    ? setConfirm({ target: { final: true }, text: h.finalNowConfirm(unplayed) })
-                    : go({ final: true })
-                }
-              >
-                {h.finalNow}
+  // Only the segment being played starts open, so a long quiz still fits; the others open with a click.
+  const [open, setOpen] = useState(() => new Set([jump.questions[current]?.segment ?? jump.questions.find((q) => !q.played)?.segment ?? 0]));
+  const toggle = (k: number) => setOpen((o) => { const n = new Set(o); if (!n.delete(k)) n.add(k); return n; });
+  const currentRow = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!step) currentRow.current?.scrollIntoView({ block: "nearest" }); }, [step]);
+
+  const segmentJump = (k: number) => {
+    const sg = jump.segments[k];
+    const played = sg.count - sg.unplayed;
+    if (!played) return go({ segment: k, play: "unplayed" });
+    const revive = sg.eliminated ? ` ${h.replayRevives}` : "";
+    const all: JumpChoice = { target: { segment: k, play: "all" }, label: h.playAll(sg.count), note: h.playAllNote + revive };
+    if (!sg.unplayed) return setStep({ title: h.replaySegmentTitle(sg.name), text: all.note, choices: [{ target: all.target, label: h.replaySegment }] });
+    setStep({
+      title: h.partlyPlayed(sg.name, played, sg.count),
+      choices: [
+        { target: { segment: k, play: "unplayed" }, label: h.playUnplayed(sg.unplayed), note: h.playUnplayedNote },
+        { target: { segment: k, play: "played" }, label: h.playPlayed(played), note: h.playPlayedNote + revive },
+        all,
+      ],
+    });
+  };
+
+  const row = (i: number) => {
+    const q = jump.questions[i];
+    return (
+      <button
+        key={`q${i}`}
+        ref={i === current ? currentRow : undefined}
+        disabled={busy}
+        className={`jump-q ${q.segment !== null ? "in-seg" : ""} ${q.played ? "played" : ""} ${i === current ? "current" : ""}`}
+        onClick={() =>
+          q.played
+            ? setStep({ title: h.replayQuestionTitle(i + 1), text: h.replayNote, choices: [{ target: { question: i }, label: h.replayQuestion }] })
+            : go({ question: i })
+        }
+      >
+        <span className="num">{i + 1}.</span>
+        <span className="text" dir="auto">{q.text || h.noText}</span>
+        <span className="state">{i === current ? h.now : q.played ? h.playedReplay : ""}</span>
+      </button>
+    );
+  };
+
+  const problem = error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>;
+  if (step) {
+    const single = step.choices.length === 1;
+    return (
+      <Modal key="step" onClose={back} labelledBy="jump-title" className="jump-dialog">
+        <h2 id="jump-title" style={{ margin: 0 }} dir="auto">{step.title}</h2>
+        {step.text && <p className="muted" style={{ margin: 0 }}>{step.text}</p>}
+        {!single && (
+          <div className="modal-body jump-choices">
+            {step.choices.map((c, i) => (
+              <button key={i} autoFocus={i === 0} disabled={busy} onClick={() => go(c.target)}>
+                <strong>{c.label}</strong>
+                <span className="muted">{c.note}</span>
               </button>
-              <div className="spacer" />
-              <button onClick={onClose}>{t.common.cancel}</button>
-            </div>
-          </>
+            ))}
+          </div>
         )}
+        {problem}
+        <div className="row">
+          <div className="spacer" />
+          <button onClick={back}>{t.common.back}</button>
+          {single && <button className="primary" autoFocus disabled={busy} onClick={() => go(step.choices[0].target)}>{step.choices[0].label}</button>}
+        </div>
+      </Modal>
+    );
+  }
+  return (
+    <Modal key="list" onClose={onClose} labelledBy="jump-title" className="jump-dialog">
+      <h2 id="jump-title" style={{ margin: 0 }}><span aria-hidden="true">⤳ </span>{h.jumpTitle}</h2>
+      <p className="muted" style={{ margin: 0 }}>
+        {h.jumpHelp}
+        {state.royale && h.jumpRoyale}
+      </p>
+      <div className="modal-body jump-list">
+        {jump.questions.map((q, i) => {
+          const k = q.segment;
+          if (k === null) return row(i);
+          const sg = jump.segments[k];
+          if (sg.start !== i) return null; // listed under its segment
+          return (
+            <div key={`s${k}`} className="jump-group">
+              <div className="jump-seg">
+                <button className="jump-seg-name" aria-expanded={open.has(k)} onClick={() => toggle(k)}>
+                  <span className="caret" aria-hidden="true">▸</span>
+                  <strong dir="auto">{sg.name}</strong>
+                  <span className="muted">{sg.unplayed ? h.notPlayed(sg.unplayed, sg.count) : h.allPlayed}</span>
+                </button>
+                <button disabled={busy} onClick={() => segmentJump(k)}>
+                  {sg.unplayed === sg.count ? h.startSegment : sg.unplayed ? h.playSegment : h.replaySegment}
+                </button>
+              </div>
+              {open.has(k) && Array.from({ length: sg.count }, (_, n) => row(sg.start + n))}
+            </div>
+          );
+        })}
+      </div>
+      {problem}
+      <div className="row">
+        <button
+          disabled={busy}
+          onClick={() =>
+            unplayed
+              ? setStep({ title: h.finalNowTitle, text: h.finalNowNote(unplayed), choices: [{ target: { final: true }, label: h.showFinal }] })
+              : go({ final: true })
+          }
+        >
+          {h.finalNow}
+        </button>
+        <div className="spacer" />
+        <button onClick={onClose}>{t.common.cancel}</button>
+      </div>
     </Modal>
   );
 }
 
 /** Start with an empty room: play the quiz yourself on this screen? */
-/**
- * The game menu: a pill showing progress (and the solo score) that opens Jump and End game.
- * With nothing to show yet (the lobby), it reads "Menu".
- */
-function GameMenu({ items, children }: { items: { label: ReactNode; onClick: () => void }[]; children: ReactNode }) {
-  const h = useT().host;
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      button.current?.focus();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  const hasContent = Array.isArray(children) ? children.some(Boolean) : !!children;
-  return (
-    <div className="game-menu" ref={box}>
-      <button ref={button} className="pill game-menu-button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="sr-only">{h.gameMenu}: </span>
-        {hasContent ? children : <span aria-hidden="true">{h.menu}</span>}
-        <span className="game-menu-caret" aria-hidden="true">▾</span>
-      </button>
-      {open && (
-        <div className="game-menu-list aq-pop">
-          {items.map((it, i) => (
-            <button
-              key={i}
-              autoFocus={i === 0}
-              onClick={() => {
-                setOpen(false);
-                it.onClick();
-              }}
-            >
-              {it.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function SoloConfirm({ onClose, onPlay }: { onClose: () => void; onPlay: () => void }) {
   const h = useT().host;
   return (

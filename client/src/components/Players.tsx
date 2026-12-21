@@ -5,6 +5,7 @@ import { TeamDot } from "./Teams";
 import Modal from "./Modal";
 import { tNow, useT } from "../i18n";
 import Field from "./Field";
+import ConfirmButton from "./ConfirmButton";
 
 type HostPlayer = HostState["players"][number];
 
@@ -48,18 +49,17 @@ export function PlayerNameEdit({ player, onError, autoFocus }: { player: HostPla
 export function KickButton({ player, onError, onDone }: { player: HostPlayer; onError: (e: string) => void; onDone?: () => void }) {
   const t = useT();
   return (
-    <button
-      className="danger"
-      aria-label={t.playersDialog.removeName(player.name)}
-      onClick={async () => {
-        if (!confirm(t.playersDialog.removeConfirm(player.name))) return;
+    <ConfirmButton
+      ask={t.playersDialog.removeConfirm(player.name)}
+      label={t.playersDialog.removeName(player.name)}
+      onConfirm={async () => {
         const err = await command("host:player:kick", { playerId: player.id });
         onError(err);
         if (!err) onDone?.();
       }}
     >
       {t.common.remove}
-    </button>
+    </ConfirmButton>
   );
 }
 
