@@ -375,6 +375,19 @@ mr.close();
     assert.ok(c.ok && c.quiz.theme.mascot!.moments.right![0][0].animation === "Wave");
   }
 
+  // Picture changes: a move of its own makes a step count, for pictures only; unknown ones aren't saved.
+  const shake: MascotStep = { text: "", mediaId: null, seconds: null, move: "shake", stay: true };
+  const moving: Mascot = { ...base, move: "squash", squash: 40, moments: { right: [[shake]] } };
+  assert.equal(mascotScripts(moving, "right").length, 1);
+  assert.equal(mascotScripts({ ...moving, modelId: "bot" }, "right").length, 0);
+  assert.equal(mascotScripts({ ...moving, moments: { right: [[{ ...shake, move: "none" }]] } }, "right").length, 0);
+  const saveMoving = (m: unknown) => quizInputSchema.safeParse({ ...quiz, description: "", theme: { ...DEFAULT_THEME, mascot: m } });
+  const kept = saveMoving(moving);
+  assert.ok(kept.success);
+  assert.deepEqual(kept.data!.theme.mascot, moving);
+  assert.ok(!saveMoving({ ...moving, move: "moonwalk" }).success);
+  assert.ok(!saveMoving({ ...moving, squash: 500 }).success);
+
   // Reviewing: every line is listed in playing order, also a hidden mascot's, and the word filter reads them all.
   const says = (text: string): MascotStep => ({ text, mediaId: null, seconds: null });
   const talker: Mascot = { ...base, on: false, moments: { right: [[says("Yes!"), says(" "), says("Well done")], [says("Wow")]], lobby: [[says("Hello")]], wrong: [[says("")]] } };

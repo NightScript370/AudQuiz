@@ -113,6 +113,10 @@ export const QUESTION_MASCOT_MOMENTS = ["question", "right", "wrong", "noAnswer"
 /** How the mascot takes the answer reveal. */
 export type MascotReaction = "right" | "wrong" | "noAnswer";
 
+/** How the mascot's picture changes into the next one (pictures only: a 3D model has its own animations). */
+export const MASCOT_MOVES = ["hop", "squash", "shake", "spin", "fade", "none"] as const;
+export type MascotMove = (typeof MASCOT_MOVES)[number];
+
 /** One picture + textbox, shown before the next one. */
 export interface MascotStep {
   /** Picture for this step; null = the 3D model, or else the idle picture. */
@@ -121,6 +125,10 @@ export interface MascotStep {
   animation?: string | null;
   /** Plays the animation through once, then goes back to idle; missing = it loops. */
   once?: boolean;
+  /** How this step's picture comes in; missing/null = the mascot's usual way. */
+  move?: MascotMove | null;
+  /** On a version's last step: its picture and text stay up until the next screen. */
+  stay?: boolean;
   /** Speech bubble; empty = no bubble. */
   text: string;
   /** How long it stays (automatic advance only); null = by the length of the text. */
@@ -148,6 +156,10 @@ export interface Mascot {
   idleAnimation?: string | null;
   /** How far the model is turned, in degrees; missing = 0 (facing the audience). */
   turn?: number;
+  /** How its pictures change, also back to the idle one; missing = "hop". */
+  move?: MascotMove;
+  /** Strength of "squash" in percent; missing = 100. */
+  squash?: number;
   side: MascotSide;
   /** Height in percent of the screen's height. */
   size: number;
@@ -194,6 +206,7 @@ export const MASCOT_LIMITS = {
   happyPercent: { min: 1, max: 100 },
   seconds: { min: 1, max: 60 },
   turn: { min: -180, max: 180 },
+  squash: { min: 10, max: 150 },
   /** Points between first and second place, for a close or runaway win. */
   gap: { min: 1, max: 1_000_000 },
   ranges: 101,
@@ -213,9 +226,9 @@ export function mergeMascot(base: Mascot | null | undefined, override: MascotOve
   return { ...from, ...set, moments: { ...from.moments, ...override.moments } };
 }
 
-/** Whether a step does anything: it has text, a picture, or an animation of the mascot's model. */
+/** Whether a step does anything: it has text, a picture, an animation of the mascot's model, or a move of its own for the idle picture. */
 export function mascotStepActs(mascot: Mascot, step: MascotStep): boolean {
-  return !!step.text.trim() || !!step.mediaId || (!!mascot.modelId && !!step.animation);
+  return !!step.text.trim() || !!step.mediaId || (mascot.modelId ? !!step.animation : !!mascot.idleMediaId && !!step.move && step.move !== "none");
 }
 
 /**

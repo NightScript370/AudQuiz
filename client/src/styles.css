@@ -1101,8 +1101,35 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 .aq-mascot.side-start { inset-inline-start: 16px; }
 .aq-mascot.above-qr { bottom: 170px; }
 .aq-mascot.clickable > * { pointer-events: auto; cursor: pointer; }
-.aq-mascot > img { width: var(--aq-mascot-w); height: var(--aq-mascot-w); object-fit: contain; object-position: bottom; flex: none; }
-.aq-mascot > img.hop { animation: aq-mascot-hop 0.4s ease-out; }
+.aq-mascot-pic { position: relative; width: var(--aq-mascot-w); height: var(--aq-mascot-w); flex: none; transform-origin: 50% 100%; }
+.aq-mascot-pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: bottom; }
+.aq-mascot-pic > .old { opacity: 0; }
+.aq-mascot-pic.move-hop { animation: aq-mascot-hop 0.4s ease-out; }
+.aq-mascot-pic.move-squash { animation: aq-mascot-squash 0.6s ease-in-out; }
+.aq-mascot-pic.move-shake { animation: aq-mascot-shake 0.5s ease-in-out; }
+.aq-mascot-pic.move-spin { transform-origin: 50% 50%; animation: aq-mascot-spin 0.65s linear; }
+.aq-mascot-pic.move-fade > .new { animation: aq-mascot-in 0.35s ease; }
+.aq-mascot-pic.move-fade > .old { animation: aq-mascot-in 0.35s ease reverse; }
+/* The pictures trade places while squashed flat (22% of 0.6 s) or edge-on (a quarter turn). */
+.aq-mascot-pic.both.move-squash > .new { animation: aq-mascot-in 1ms 0.13s backwards; }
+.aq-mascot-pic.both.move-squash > .old { animation: aq-mascot-hold 0.13s; }
+.aq-mascot-pic.both.move-spin > .new { animation: aq-mascot-in 1ms 0.1625s backwards; }
+.aq-mascot-pic.both.move-spin > .old { animation: aq-mascot-hold 0.1625s; }
+@keyframes aq-mascot-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes aq-mascot-hold { from, to { opacity: 1; } }
+/* --aq-squash: strength, 1 = normal. */
+@keyframes aq-mascot-squash {
+  22% { transform: scale(calc(1 + 0.28 * var(--aq-squash)), calc(1 - 0.38 * var(--aq-squash))); }
+  48% { transform: scale(calc(1 - 0.2 * var(--aq-squash)), calc(1 + 0.22 * var(--aq-squash))); }
+  68% { transform: scale(calc(1 + 0.12 * var(--aq-squash)), calc(1 - 0.12 * var(--aq-squash))); }
+  85% { transform: scale(calc(1 - 0.04 * var(--aq-squash)), calc(1 + 0.04 * var(--aq-squash))); }
+}
+@keyframes aq-mascot-shake {
+  15%, 55% { transform: translateX(-9%) rotate(-3deg); }
+  35%, 75% { transform: translateX(9%) rotate(3deg); }
+  90% { transform: translateX(-3%); }
+}
+@keyframes aq-mascot-spin { from { transform: perspective(600px) rotateY(0); } to { transform: perspective(600px) rotateY(360deg); } }
 @keyframes aq-mascot-hop { 35% { transform: translateY(-7%) scale(1.03, 1.05); } 75% { transform: scale(1.03, 0.96); } }
 /* Inverted theme colors: stands out from the answers it may float over, with the theme's own contrast. */
 .aq-mascot-bubble {
@@ -1119,7 +1146,7 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 [dir="rtl"] .aq-mascot.side-end > .aq-mascot-bubble::after { right: auto; left: -7px; }
 [dir="rtl"] .aq-mascot.side-start > .aq-mascot-bubble::after { left: auto; right: -7px; }
 .aq-mascot-more { display: inline-block; margin-inline-start: 10px; font-size: 0.7em; animation: aq-blink 1s steps(1, end) infinite; }
-@media (prefers-reduced-motion: reduce) { .aq-mascot > img.hop, .aq-mascot-bubble, .aq-mascot-more { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .aq-mascot-pic, .aq-mascot-pic > img, .aq-mascot-bubble, .aq-mascot-more { animation: none !important; } }
 
 /* A 3D mascot: the canvas is bigger than its box (MODEL_SPILL), so moves aren't cut off. */
 .aq-mascot-model { position: relative; width: var(--aq-mascot-w); height: var(--aq-mascot-w); flex: none; }
@@ -1139,6 +1166,7 @@ button.team-member { color: var(--text); border: 1px solid var(--border); font: 
 .mascot-step-pic img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .mascot-step-pic img.inherited { opacity: 0.45; }
 .mascot-step textarea { width: 100%; resize: vertical; }
+.mascot-step-stay { grid-column: 2; }
 .mascot-step-tools { grid-column: 2; display: flex; gap: 6px; align-items: center; }
 .mascot-step-tools .field { flex: 1; min-width: 0; }
 .mascot-step-tools input { width: 100%; }

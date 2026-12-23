@@ -92,7 +92,7 @@ export function MascotTab({ draft, sel, media, upload, setTheme }: {
           <>
             <section className="panel-section">
               <h3>{m.character}</h3>
-              <MascotCharacter value={mascot} media={media} onUpload={upload} onChange={set} />
+              <MascotCharacter value={mascot} media={media} onUpload={upload} onChange={set} onPlay={startPlay} />
             </section>
             <section className="panel-section">
               <h3>{m.whatItSays}</h3>

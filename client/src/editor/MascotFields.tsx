@@ -11,6 +11,7 @@ import {
   DEFAULT_MASCOT,
   MASCOT_ADVANCE,
   MASCOT_LIMITS,
+  MASCOT_MOVES,
   MASCOT_SIDES,
   mascotStepActs,
   mascotStepSeconds,
@@ -19,6 +20,7 @@ import {
   type MascotAdvance,
   type MascotFinale,
   type MascotMoment,
+  type MascotMove,
   type MascotOverride,
   type MascotScript,
   type MascotSide,
@@ -30,6 +32,8 @@ import {
 type Upload = (file: File) => Promise<MediaInfo>;
 const EMPTY_STEP: MascotStep = { mediaId: null, text: "", seconds: null };
 const L = MASCOT_LIMITS;
+/** What a setting is when a mascot doesn't have it. */
+const DEFAULTS: { move: MascotMove; squash: number; turn: number } & Partial<Record<keyof Mascot, unknown>> = { move: "hop", squash: 100, turn: 0 };
 
 /** Steps being tried out on the stage, with functions to (re)start and stop them. */
 export function useMascotPlay(): [MascotPlay | null, (steps: MascotScript) => void, () => void] {
@@ -107,6 +111,22 @@ export function ScriptsEditor({ scripts, mascot, media, onUpload, onChange, onPl
                           </Field>
                         )}
                       </div>
+                    )}
+                    {(step.mediaId || (!model && idle)) && (
+                      <div className="mascot-step-tools">
+                        <Field label={m.move}>
+                          <select value={step.move ?? ""} onChange={(e) => setStep(i, { move: (e.target.value || null) as MascotMove | null })}>
+                            <option value="">{m.moveUsual(m.moves[mascot.move ?? DEFAULTS.move])}</option>
+                            {MASCOT_MOVES.map((k) => <option key={k} value={k}>{m.moves[k]}</option>)}
+                          </select>
+                        </Field>
+                      </div>
+                    )}
+                    {i === script.length - 1 && (
+                      <label className="check mascot-step-stay">
+                        <input type="checkbox" checked={!!step.stay} onChange={(e) => setStep(i, { stay: e.target.checked })} />
+                        <span>{m.stay}</span>
+                      </label>
                     )}
                     <div className="mascot-step-tools">
                       {mascot.advance === "auto" && (
@@ -247,12 +267,13 @@ function AnimationSelect({ label, value, emptyLabel, animations, onChange }: {
  * The character's settings (picture, corner, size, how steps move on, when it's happy). With `base`
  * it edits overrides: each setting has a switch, and without it the inherited one stays.
  */
-export function MascotCharacter({ value, base, media, onUpload, onChange }: {
+export function MascotCharacter({ value, base, media, onUpload, onChange, onPlay }: {
   value: MascotOverride;
   base?: Mascot;
   media: MediaInfo[];
   onUpload: Upload;
   onChange: (m: MascotOverride) => void;
+  onPlay: (steps: MascotScript) => void;
 }) {
   const t = useT();
   const m = t.editor.mascot;
@@ -260,7 +281,7 @@ export function MascotCharacter({ value, base, media, onUpload, onChange }: {
   const set = (patch: MascotOverride) => onChange({ ...value, ...patch });
   const animations = useModelAnimations(media.find((x) => x.id === now.modelId)?.url);
   // One setting: as is for the quiz-wide mascot, behind a "change it here" switch for overrides.
-  const item = (key: "modelId" | "idleAnimation" | "turn" | "idleMediaId" | "side" | "size" | "advance" | "happyPercent", name: string, control: ReactNode) => {
+  const item = (key: "modelId" | "idleAnimation" | "turn" | "idleMediaId" | "move" | "squash" | "side" | "size" | "advance" | "happyPercent", name: string, control: ReactNode) => {
     if (!base) return <div>{control}</div>;
     const changed = value[key] !== undefined;
     return (
@@ -270,7 +291,7 @@ export function MascotCharacter({ value, base, media, onUpload, onChange }: {
             type="checkbox"
             checked={changed}
             onChange={(e) => {
-              if (e.target.checked) return set({ [key]: now[key] ?? (key === "turn" ? 0 : null) });
+              if (e.target.checked) return set({ [key]: now[key] ?? DEFAULTS[key] ?? null });
               const { [key]: _, ...rest } = value;
               onChange(rest);
             }}
@@ -298,6 +319,21 @@ export function MascotCharacter({ value, base, media, onUpload, onChange }: {
           <MediaPicker floatLabel={m.idlePicture} value={now.idleMediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel={t.editor.noPicture} onChange={(idleMediaId) => set({ idleMediaId })} onUpload={onUpload} />
           {now.modelId && <p className="muted hint">{m.fallbackHint}</p>}
         </>)}
+      {item("move", m.move,
+        <Field label={m.move}>
+          <select value={now.move ?? DEFAULTS.move} onChange={(e) => set({ move: e.target.value as MascotMove })}>
+            {MASCOT_MOVES.map((k) => <option key={k} value={k}>{m.moves[k]}</option>)}
+          </select>
+        </Field>)}
+      {item("squash", m.squash,
+        <Slider label={m.squash} value={now.squash ?? DEFAULTS.squash} min={L.squash.min} max={L.squash.max} step={5} unit="%" onChange={(squash) => set({ squash })} />)}
+      {!now.modelId && now.idleMediaId && (
+        <div className="row">
+          <button type="button" onClick={() => onPlay([{ ...EMPTY_STEP, seconds: 1 }])}>{m.tryMove}</button>
+          <button type="button" onClick={() => onPlay([{ ...EMPTY_STEP, seconds: 1, move: "squash" }])}>▶ {m.moves.squash}</button>
+        </div>
+      )}
+      <p className="muted hint">{m.moveHint}</p>
       {item("side", m.side,
         <Field label={m.side}>
           <select value={now.side} onChange={(e) => set({ side: e.target.value as MascotSide })}>
@@ -438,7 +474,7 @@ export function MascotOverrideFields({ value, base, moments, question = false, a
           )}
           <section className="panel-section">
             <h3>{m.character}</h3>
-            <MascotCharacter value={own} base={from} media={media} onUpload={onUpload} onChange={set} />
+            <MascotCharacter value={own} base={from} media={media} onUpload={onUpload} onChange={set} onPlay={onPlay} />
           </section>
         </>
       )}
