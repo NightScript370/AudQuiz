@@ -1,5 +1,7 @@
 // Types and constants shared by the AudQuiz server and client.
 
+/** Most questions one quiz may hold. */
+export const MAX_QUESTIONS = 500;
 export const MIN_OPTIONS = 2;
 export const MAX_OPTIONS = 6;
 export const MIN_TIME_LIMIT_SEC = 5;

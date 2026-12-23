@@ -4,7 +4,7 @@ import { Room, RoomRegistry, cpuPicks, cpuSetPicks, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
-import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, finaleScripts, type GameOutcome, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, selectAllShare, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_MASCOT, MASCOT_MOMENTS, MAX_QUESTIONS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, finaleScripts, type GameOutcome, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, selectAllShare, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -1437,6 +1437,14 @@ mr.close();
   assert.equal(saved({ selectAll: true }, false).success, true);
   const clean = cleanQuiz(saved({}, true).data!, new Map());
   assert.ok(clean.ok && !("selectAll" in clean.quiz.questions[0]) && !("scoring" in clean.quiz.questions[0]));
+
+  // A quiz holds up to MAX_QUESTIONS questions.
+  const sized = (n: number) => {
+    const one = saved({}, true).data!;
+    return quizInputSchema.safeParse({ ...one, questions: Array(n).fill(one.questions[0]) }).success;
+  };
+  assert.equal(sized(MAX_QUESTIONS), true);
+  assert.equal(sized(MAX_QUESTIONS + 1), false);
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

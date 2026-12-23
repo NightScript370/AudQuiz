@@ -15,6 +15,7 @@ import type { User, Quiz, MediaFile } from "@prisma/client";
 import {
   DEFAULT_THEME,
   MAX_OPTIONS,
+  MAX_QUESTIONS,
   cleanScripts,
   type MascotScript,
   MASCOT_ADVANCE,
@@ -230,7 +231,7 @@ export const quizInputSchema = z.object({
       })
         .refine((q) => q.selectAll || q.options.some((o) => o.isCorrect), { path: ["options"], message: "Each question needs at least one correct option" }),
     )
-    .max(200),
+    .max(MAX_QUESTIONS),
 }).superRefine((quiz, ctx) => {
   // Segments are sorted, non-overlapping ranges of the questions.
   let end = 0;
@@ -243,6 +244,9 @@ export const quizInputSchema = z.object({
 });
 
 // ---------- helpers ----------
+
+/** Questions are written one by one, so a full quiz can take longer than Prisma's default of 5 s. */
+const SAVE_TIMEOUT_MS = 30_000;
 
 type Handler = (req: Request, res: Response, next: NextFunction) => Promise<unknown>;
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => fn(req, res, next).catch(next);
@@ -634,7 +638,7 @@ quizzesRouter.put(
           },
         });
       }
-    });
+    }, { timeout: SAVE_TIMEOUT_MS });
 
     const quiz = await afterSave(base.id);
     const after = await prisma.quiz.findUniqueOrThrow({ where: { id: base.id }, select: { reviewStatus: true, reviewNote: true } });
