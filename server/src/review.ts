@@ -6,8 +6,8 @@ import { badWords } from "./wordFilter";
 import { mascotLines, scriptLines, type QuizFull, type QuizReview, type ReviewStatus, type ThemeOverride } from "../../shared/types";
 import { log } from "./log";
 
-/** Keys left out of the content hash: ids are new on every save, and timestamps change anyway. */
-const VOLATILE = new Set(["id", "createdAt", "updatedAt", "isPublic"]);
+/** Keys left out of the content hash: ids are new on every save, timestamps change anyway, and players never see editor notes. */
+const VOLATILE = new Set(["id", "createdAt", "updatedAt", "isPublic", "singleHintDismissed"]);
 
 /** SHA-256 of what players and hosts would see (the same content always gives the same hash). */
 export function contentHash(quiz: QuizFull): string {

@@ -142,6 +142,10 @@ export function toQuizFull(q: QuizWithContent): QuizFull {
     mediaKind: qu.media ? mediaKindOf(qu.media.mimeType) : null,
     timerStart: qu.timerStart === "after_media" ? "after_media" : "with_question",
     shuffleAnswers: qu.shuffleAnswers,
+    // Left out when off, so quizzes without it keep their content hash (and their approval).
+    ...(qu.selectAll ? { selectAll: true } : {}),
+    ...(qu.selectAll && (qu.multiScoring === "wrongCosts" || qu.multiScoring === "anyWrongZero") ? { scoring: qu.multiScoring } : {}),
+    ...(qu.singleHintDismissed ? { singleHintDismissed: true } : {}),
     options: qu.options.map((o) => ({ id: o.id, text: o.text, isCorrect: o.isCorrect, mediaId: o.mediaId, pinned: o.pinned,
       // Left out when empty, so quizzes without it keep their content hash (and their approval).
       ...(o.mascot ? { mascot: o.mascot as unknown as MascotScript[] } : {}),

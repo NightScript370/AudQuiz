@@ -739,7 +739,37 @@ export interface QuestionInput {
   timerStart: TimerStart;
   /** Show the answers in a new random order each game; pinned answers keep their place. */
   shuffleAnswers: boolean;
+  /**
+   * "Select all correct answers": players tick any number of answers (maybe none) and confirm.
+   * Left out when off, so quizzes without it keep their content hash (and their approval).
+   */
+  selectAll?: boolean;
+  /** How a select-all question scores; missing = "exact". */
+  scoring?: MultiScoring;
+  /** Editor only: the creator turned down "switch to single answer?" for this question. */
+  singleHintDismissed?: boolean;
   options: OptionInput[];
+}
+
+/**
+ * Select-all scoring: "exact" = only the exact set of answers; "wrongCosts" = (right − wrong
+ * picks) / number of correct answers, never below 0; "anyWrongZero" = the share of the correct
+ * answers found, nothing with any wrong pick.
+ */
+export const MULTI_SCORINGS = ["exact", "wrongCosts", "anyWrongZero"] as const;
+export type MultiScoring = (typeof MULTI_SCORINGS)[number];
+
+/**
+ * The share of a question's points (0–1) that a select-all submission earns; 1 = fully correct.
+ * With no correct answer at all, only submitting nothing is right.
+ */
+export function selectAllShare(picks: readonly number[], correct: readonly boolean[], scoring: MultiScoring = "exact"): number {
+  const total = correct.filter(Boolean).length;
+  const found = picks.filter((k) => correct[k]).length;
+  const wrong = picks.length - found;
+  if (found === total && wrong === 0) return 1;
+  if (scoring === "exact" || total === 0 || (scoring === "anyWrongZero" && wrong > 0)) return 0;
+  return Math.max(0, found - wrong) / total;
 }
 
 export interface QuizInput {
@@ -1211,6 +1241,7 @@ export interface HostState {
   question: {
     text: string;
     options: { id: string; text: string; isCorrect: boolean; mediaUrl: string | null; mascot: MascotScript[] | null }[];
+    selectAll: boolean;
     timeLimitSec: number;
     media: { url: string; kind: MediaKind } | null;
     /** True while answers are not open yet: the clip plays ("after_media") or the mascot talks. */
@@ -1282,6 +1313,7 @@ export type SegmentPlay = (typeof SEGMENT_PLAYS)[number];
 
 export interface SoloReviewItem {
   text: string;
+  selectAll: boolean;
   options: { text: string; isCorrect: boolean; mediaUrl: string | null }[];
   pick: SoloPick | null;
 }
@@ -1290,8 +1322,11 @@ export interface SoloReviewItem {
 export type SoloResult = "right" | "wrong" | "void" | null;
 
 export interface SoloPick {
-  optionIndex: number;
+  /** The answers picked (one, unless the question is select-all; none = "none of these"). */
+  picks: number[];
   points: number;
+  /** Fully correct. */
+  correct: boolean;
 }
 
 /** What an attendee's device sees. No question text, no correct answers until reveal. */
@@ -1304,6 +1339,8 @@ export interface PlayerState {
   questionIndex: number;
   totalQuestions: number;
   optionCount: number;
+  /** The current question is "select all correct answers". */
+  selectAll: boolean;
   optionColors: string[];
   /** Each answer's text color, already made readable on its answer color. */
   optionTextColors: string[];
@@ -1316,7 +1353,8 @@ export interface PlayerState {
   awaitingMedia: boolean;
   /** What answers wait for is (also) the mascot, not just a clip. */
   mascotHolds: boolean;
-  answeredOption: number | null; // index
+  /** The submitted answer (option indexes); [] = "none of these", null = nothing submitted. */
+  answered: number[] | null;
   /**
    * The current question's words, for players who turn on "Show questions on my phone" (screen
    * readers, low vision). `correct` (option indexes) only once the answer is revealed. Empty
@@ -1324,7 +1362,11 @@ export interface PlayerState {
    */
   text: { question: string; options: string[]; correct: number[] | null } | null;
   /** Set at reveal. points includes streakBonus. */
-  result: { correct: boolean; voided: boolean; points: number; streak: number; streakBonus: number } | null;
+  result: {
+    correct: boolean; voided: boolean; points: number; streak: number; streakBonus: number;
+    /** Select-all, partly right and scored: correct answers found, how many there are, wrong picks. */
+    partial?: { found: number; total: number; wrong: number };
+  } | null;
   /** Streak bonuses are on in this game. */
   streaks: boolean;
   score: number;
@@ -1367,6 +1409,8 @@ export interface ReportQuestion {
   /** Segment (round) name, if any. */
   segment: string | null;
   timeLimitSec: number;
+  /** A select-all question (players could pick several answers, or none). */
+  selectAll?: boolean;
   /** In the order shown in that game; `correct` includes the host's fixes. */
   options: { text: string; correct: boolean; count: number }[];
   /** Players who could answer (in the game, joined before it started, not eliminated). */

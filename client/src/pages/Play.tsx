@@ -8,6 +8,7 @@ import { DisplayButton, displayClass, usePlayerDisplay } from "../components/Pla
 import LiveRegion from "../components/LiveRegion";
 import { useLiveGame } from "../reveal";
 import ConnectionNotice from "../components/ConnectionNotice";
+import ConfirmPicks from "../components/ConfirmPicks";
 
 const SESSION = "audquiz.player";
 
@@ -215,9 +216,10 @@ function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerS
   const t = useT();
   const shown = useCountUp(r.points);
   const display = usePlayerDisplay();
-  const right = display.showText && state.text?.correct?.length ? (
+  const right = display.showText && state.text?.correct && (state.text.correct.length || state.selectAll) ? (
     <p className="phone-right-answer">
       {t.play.rightAnswer}{" "}
+      {!state.text.correct.length && <span className="phone-right-option">{t.play.none}</span>}
       {state.text.correct.map((k) => (
         <span key={k} dir="auto" className="phone-right-option">{OPTION_LETTERS[k]}. {optionWords(t, state.text!.options[k], k)}</span>
       ))}
@@ -235,8 +237,9 @@ function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerS
   }
   return (
     <>
-      <div className="result-badge" aria-hidden="true">{r.correct ? "✅" : "❌"}</div>
-      <h2 className="flush">{r.correct ? t.play.correct : state.answeredOption === null ? t.play.noAnswer : t.play.notQuite}</h2>
+      <div className="result-badge" aria-hidden="true">{r.correct ? "✅" : r.partial ? "🌓" : "❌"}</div>
+      <h2 className="flush">{resultTitle(t, state, r)}</h2>
+      {r.partial && <p className="flush">{t.play.partlyDetail(r.partial.found, r.partial.total, r.partial.wrong)}</p>}
       {r.points > 0 && <p className="phone-points">+{shown}</p>}
       {r.streak >= 2 && (
         <p className="phone-streak"><span aria-hidden="true">🔥 </span>{t.play.inARow(r.streak)}{r.streakBonus > 0 ? ` · ${t.play.streakBonus(r.streakBonus)}` : ""}</p>
@@ -247,8 +250,12 @@ function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerS
   );
 }
 
+function resultTitle(t: ReturnType<typeof useT>, state: PlayerState, r: NonNullable<PlayerState["result"]>): string {
+  return r.correct ? t.play.correct : r.partial ? t.play.partly : state.answered === null ? t.play.noAnswer : t.play.notQuite;
+}
+
 /** What a screen reader hears when the phone's screen changes. */
-function announcement(t: ReturnType<typeof useT>, state: PlayerState, showText: boolean, chosen: number | null): string {
+function announcement(t: ReturnType<typeof useT>, state: PlayerState, showText: boolean, chosen: number[] | null): string {
   const r = state.result;
   switch (state.phase) {
     case "lobby":
@@ -257,11 +264,11 @@ function announcement(t: ReturnType<typeof useT>, state: PlayerState, showText: 
       if (chosen !== null) return t.play.lockedIn;
       if (state.awaitingMedia) return state.mascotHolds ? t.play.answersAfterMascot : t.play.answersAfterClip;
       if (!state.canAnswer) return t.play.joinedDuring;
-      return [t.play.question(state.questionIndex + 1), showText && state.text ? state.text.question : "", t.play.chooseAnswer].filter(Boolean).join(". ");
+      return [t.play.question(state.questionIndex + 1), showText && state.text ? state.text.question : "", state.selectAll ? t.stage.selectAll : t.play.chooseAnswer].filter(Boolean).join(". ");
     case "reveal":
       if (!r) return t.play.scoreFromNext;
       if (r.voided) return t.play.voided;
-      return `${r.correct ? t.play.correct : state.answeredOption === null ? t.play.noAnswer : t.play.notQuite}${r.points ? ` +${r.points}` : ""}`;
+      return `${resultTitle(t, state, r)}${r.points ? ` +${r.points}` : ""}`;
     case "final":
       return t.play.gameOver;
     case "elimination":
@@ -280,10 +287,13 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
   const display = usePlayerDisplay();
   const secondsLeft = useCountdown(state.endsAt, state.serverNow);
   const [error, setError] = useState("");
-  const [pending, setPending] = useState<number | null>(null);
+  const [pending, setPending] = useState<number[] | null>(null);
+  /** Select-all: the answers ticked but not sent yet. */
+  const [ticked, setTicked] = useState<number[]>([]);
 
   useEffect(() => {
     setPending(null);
+    setTicked([]);
     setError("");
   }, [state.questionIndex, state.phase]);
 
@@ -306,11 +316,11 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
   }, [preview]);
   const renameNotice = renamedTo && <div className="rename-notice" role="status">{t.play.renamed(renamedTo)}</div>;
 
-  async function answer(i: number) {
+  async function answer(picks: number[]) {
     if (pending !== null) return;
-    setPending(i);
+    setPending(picks);
     if (preview) return;
-    const ack = await emit("player:answer", { optionIndex: i });
+    const ack = await emit("player:answer", state.selectAll ? { picks } : { optionIndex: picks[0] });
     if (!ack.ok) {
       setError(ack.error ?? t.play.couldNotSend);
       setPending(null);
@@ -319,7 +329,8 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
     }
   }
 
-  const chosen = state.phase === "question" ? state.answeredOption ?? pending : null;
+  const chosen = state.phase === "question" ? state.answered ?? pending : null;
+  const toggle = (i: number) => setTicked((list) => (list.includes(i) ? list.filter((k) => k !== i) : [...list, i].sort((a, b) => a - b)));
   // Spoken when the screen changes; the countdown is spoken at 10 and 5 seconds.
   const spoken = announcement(t, state, display.showText, chosen);
   const timeWarning = state.phase === "question" && chosen === null && state.canAnswer && (secondsLeft === 10 || secondsLeft === 5) ? t.play.timeLeft(secondsLeft) : "";
@@ -443,9 +454,15 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
       if (chosen !== null) {
         return center(
           <>
-            <div className={`phone-btn chosen ${glass}`} style={{ backgroundColor: state.optionColors[chosen], color: state.optionTextColors[chosen] }} aria-hidden="true">{OPTION_SHAPES[chosen]}</div>
+            <div className={`phone-chosen ${chosen.length > 1 ? "many" : ""}`} aria-hidden="true">
+              {chosen.map((k) => (
+                <div key={k} className={`phone-btn chosen ${glass}`} style={{ backgroundColor: state.optionColors[k], color: state.optionTextColors[k] }}>{OPTION_SHAPES[k]}</div>
+              ))}
+            </div>
             <h2>{t.play.lockedIn}</h2>
-            {words && <p dir="auto">{OPTION_LETTERS[chosen]}. {optionWords(t, words.options[chosen], chosen)}</p>}
+            {!chosen.length && <p className="phone-score">{t.play.youPickedNone}</p>}
+            {state.selectAll && !words && chosen.length > 0 && <p>{chosen.map((k) => OPTION_LETTERS[k]).join(" · ")}</p>}
+            {words && chosen.map((k) => <p key={k} className="flush" dir="auto">{OPTION_LETTERS[k]}. {optionWords(t, words.options[k], k)}</p>)}
             <p className="muted">{t.play.waitingOthers}</p>
           </>,
         );
@@ -460,21 +477,30 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
         <>
           <h2 className="sr-only">{t.play.question(state.questionIndex + 1)}</h2>
           {questionWords && <div className="phone-question-box">{questionWords}</div>}
-          <div className={`phone-buttons n${state.optionCount}${words ? " with-text" : ""}`} role="group" aria-label={t.play.chooseAnswer}>
+          {state.selectAll && <p className="phone-select-all">{t.stage.selectAll}</p>}
+          <div className={`phone-buttons n${state.optionCount}${words ? " with-text" : ""}${state.selectAll ? " multi" : ""}`} role="group" aria-label={state.selectAll ? t.stage.selectAll : t.play.chooseAnswer}>
             {Array.from({ length: state.optionCount }, (_, i) => (
               <button
                 key={i}
-                className={`phone-btn ${glass}`}
+                type="button"
+                className={`phone-btn ${glass}${ticked.includes(i) ? " ticked" : ""}`}
                 style={{ backgroundColor: state.optionColors[i], color: state.optionTextColors[i] }}
-                onClick={() => answer(i)}
+                onClick={() => (state.selectAll ? toggle(i) : answer([i]))}
+                aria-pressed={state.selectAll ? ticked.includes(i) : undefined}
                 aria-label={words ? `${OPTION_LETTERS[i]}. ${optionWords(t, words.options[i], i)}` : t.play.option(OPTION_LETTERS[i])}
               >
                 <span aria-hidden="true">{OPTION_SHAPES[i]}</span>
                 <span className="phone-btn-letter" aria-hidden="true">{OPTION_LETTERS[i]}</span>
                 {words && <span className="phone-btn-text" dir="auto" aria-hidden="true">{optionWords(t, words.options[i], i)}</span>}
+                {state.selectAll && <span className="tick-box" aria-hidden="true">{ticked.includes(i) ? "✓" : ""}</span>}
               </button>
             ))}
           </div>
+          {state.selectAll && (
+            <div className="phone-confirm">
+              <ConfirmPicks key={state.questionIndex} count={ticked.length} pointer="tap" disabled={pending !== null} onConfirm={() => answer(ticked)} />
+            </div>
+          )}
           {error && <div className="error phone-error" role="alert">{error}</div>}
         </>,
       );

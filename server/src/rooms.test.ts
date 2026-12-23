@@ -1,10 +1,10 @@
 // Engine test without a database: npx tsx src/rooms.test.ts
 import assert from "node:assert/strict";
-import { Room, RoomRegistry, cpuPicks, standingOf } from "./rooms";
+import { Room, RoomRegistry, cpuPicks, cpuSetPicks, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
-import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, finaleScripts, type GameOutcome, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_MASCOT, MASCOT_MOMENTS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, finaleScripts, type GameOutcome, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, selectAllShare, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -784,7 +784,7 @@ mr.close();
   const correct = sr.quiz.questions[0].options.findIndex((o) => o.isCorrect);
   assert.equal(sr.answer(me, correct), null);
   assert.equal(sr.phase, "reveal", "the only player answered: reveal at once");
-  assert.equal(sr.hostState().solo!.pick!.optionIndex, correct);
+  assert.deepEqual(sr.hostState().solo!.pick!.picks, [correct]);
   assert.ok(sr.hostState().solo!.pick!.points > 0);
   assert.deepEqual(sr.hostState().solo!.results, ["right", null], "the question bar: answered right, the next not played");
   sr.next();
@@ -794,7 +794,7 @@ mr.close();
   assert.equal(sres.name, "Seg 0");
   assert.equal(sres.firstNumber, 1);
   assert.equal(sres.review.length, 1);
-  assert.equal(sres.review[0].pick!.optionIndex, correct);
+  assert.deepEqual(sres.review[0].pick!.picks, [correct]);
   assert.deepEqual(sres.next, { kind: "segment", name: "Seg 1" });
   sr.next();
   assert.equal(sr.phase, "question", "solo skips the elimination");
@@ -813,7 +813,7 @@ mr.close();
   assert.equal(sr.phase, "final");
   const review = sr.hostState().solo!.review!;
   assert.equal(review.length, 2);
-  assert.equal(review[0].pick!.optionIndex, correct);
+  assert.deepEqual(review[0].pick!.picks, [correct]);
   assert.equal(review[1].pick, null);
   assert.ok(review[0].options.some((o) => o.isCorrect), "the review shows the right answers");
   assert.equal(sr.soloPlayer("h-new")!.socketId, "h-new", "a reloaded host screen takes the player over");
@@ -1354,6 +1354,89 @@ mr.close();
   assert.equal(b3.phase, "reveal", "time ran out during the restart");
   b3.close();
   back.close();
+}
+
+// ---------- select all correct answers ----------
+{
+  const key = [true, false, true, false];
+  assert.equal(selectAllShare([0, 2], key), 1);
+  assert.equal(selectAllShare([0], key), 0, "exact: a missed answer scores nothing");
+  assert.equal(selectAllShare([0], key, "wrongCosts"), 0.5);
+  assert.equal(selectAllShare([0, 2, 1], key, "wrongCosts"), 0.5);
+  assert.equal(selectAllShare([0, 1, 3], key, "wrongCosts"), 0, "never below 0");
+  assert.equal(selectAllShare([0], key, "anyWrongZero"), 0.5);
+  assert.equal(selectAllShare([0, 1], key, "anyWrongZero"), 0);
+  assert.equal(selectAllShare([], key, "wrongCosts"), 0);
+  const none = [false, false];
+  for (const mode of ["exact", "wrongCosts", "anyWrongZero"] as const) {
+    assert.equal(selectAllShare([], none, mode), 1, "none is right: sending nothing is right");
+    assert.equal(selectAllShare([1], none, mode), 0);
+  }
+
+  const option = (id: string, isCorrect: boolean) => ({ id, text: id, isCorrect, mediaId: null, pinned: false });
+  const multi: QuizFull = {
+    ...quiz,
+    questions: [
+      { ...quiz.questions[0], id: "m1", selectAll: true, scoring: "wrongCosts", options: [option("a", true), option("b", false), option("c", true)] },
+      { ...quiz.questions[0], id: "m2", selectAll: true, options: [option("d", false), option("e", false)] },
+    ],
+  };
+  const mr = reg.create(multi);
+  mr.hostSocketId = "h-multi";
+  const full = mr.addPlayer("Full", "m1");
+  const half = mr.addPlayer("Half", "m2");
+  const idle = mr.addPlayer("Idle", "m3");
+  mr.next();
+  assert.equal(mr.playerState(full).selectAll, true);
+  assert.equal(mr.hostState().question!.selectAll, true);
+  assert.equal(mr.answer(full, 0)?.error !== undefined, true, "a single tap is refused on select-all");
+  assert.ok(mr.answer(full, [0, 0]), "no double picks");
+  assert.ok(mr.answer(full, [5]), "no unknown answers");
+  assert.equal(mr.answer(full, [2, 0]), null);
+  assert.equal(mr.answer(half, [0]), null);
+  assert.deepEqual(mr.playerState(half).answered, [0]);
+  mr.next(); // Idle never confirms
+  assert.equal(mr.phase, "reveal");
+  assert.equal(full.streak, 1);
+  assert.equal(half.streak, 0, "a partly right answer resets the streak");
+  assert.ok(half.score > 450 && half.score <= 500, `half credit, got ${half.score}`);
+  assert.equal(idle.score, 0);
+  assert.deepEqual(mr.hostState().answerCounts, [2, 0, 1]);
+  assert.equal(mr.playerState(full).result!.partial, undefined);
+  assert.deepEqual(mr.playerState(half).result!.partial, { found: 1, total: 2, wrong: 0 });
+  assert.equal(mr.report().questions[0].correct, 1, "only the full set counts as right");
+  // The host may fix a select-all question to "none of these".
+  assert.equal(mr.fixQuestion({ correct: [] }), null);
+  assert.equal(full.score, 0);
+  assert.equal(mr.fixQuestion(null), null);
+
+  mr.next(); // leaderboard
+  mr.next(); // nothing is correct here
+  assert.equal(mr.answer(full, []), null);
+  assert.deepEqual(mr.playerState(full).answered, []);
+  assert.equal(mr.answer(half, [1]), null);
+  mr.next();
+  assert.equal(mr.playerState(full).result!.correct, true);
+  assert.equal(mr.playerState(half).result!.correct, false);
+  assert.equal(mr.playerState(idle).result!.correct, false, "not confirming is not answering 'none'");
+  assert.equal(mr.playerState(idle).result!.points, 0);
+  mr.close();
+
+  const correct = [true, false, true, false];
+  assert.deepEqual(cpuSetPicks("right", correct, null), Array(9).fill([0, 2]));
+  assert.ok(cpuSetPicks("wrong", correct, null).every((s) => selectAllShare(s!, correct) === 0));
+  assert.ok(cpuSetPicks("wrong", correct, null).some((s) => selectAllShare(s!, correct, "anyWrongZero") > 0), "some are partly right");
+  assert.deepEqual(cpuSetPicks("mine", correct, []), Array(9).fill([]));
+
+  // Saving: no correct answer is fine only for select-all, and the new fields stay out when off.
+  const saved = (extra: object, isCorrect: boolean) => quizInputSchema.safeParse({
+    title: "t", description: "", isPublic: false, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade",
+    questions: [{ text: "q", timeLimitSec: 10, music: null, transition: null, theme: null, ...extra, options: [{ text: "a", isCorrect }, { text: "b", isCorrect: false }] }],
+  });
+  assert.equal(saved({}, false).success, false);
+  assert.equal(saved({ selectAll: true }, false).success, true);
+  const clean = cleanQuiz(saved({}, true).data!, new Map());
+  assert.ok(clean.ok && !("selectAll" in clean.quiz.questions[0]) && !("scoring" in clean.quiz.questions[0]));
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

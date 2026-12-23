@@ -46,6 +46,7 @@ import {
   type SegmentPlay,
   type SoloResult,
   DEMO_CPUS,
+  selectAllShare,
   type DemoCrowd,
   type GameReportData,
 } from "../../shared/types";
@@ -88,7 +89,8 @@ export interface Team {
 export type QuestionFix = { correct: number[] } | { voided: true };
 
 interface Answer {
-  optionIndex: number;
+  /** The answers picked: exactly one, or any number (also none) for a select-all question. */
+  picks: number[];
   elapsedMs: number;
   correct: boolean;
   points: number;
@@ -173,7 +175,7 @@ export class Room {
    * Solo play: the presenter answers on the projector itself. The room is locked,
    * teams and Battle Royale are off, and the leaderboard screens are skipped.
    */
-  solo: { playerId: string; picks: ({ optionIndex: number; points: number } | null)[] } | null = null;
+  solo: { playerId: string; picks: ({ picks: number[]; points: number } | null)[] } | null = null;
 
   /** The editor's "try this question": solo play of one question that stops at its answer. Never saved. */
   demo = false;
@@ -202,8 +204,13 @@ export class Room {
     if (!this.cpus) return;
     const { crowd, ids } = this.cpus;
     const elapsedMs = Math.max(0, Date.now() - this.questionStartedAt);
-    cpuPicks(crowd, this.correctAt(this.questionIndex), this.answers.get(this.solo!.playerId)?.optionIndex ?? null).forEach((optionIndex, i) => {
-      if (optionIndex !== null) this.answers.set(ids[i], { optionIndex, elapsedMs, correct: false, points: 0 }); // scored with the rest
+    const correct = this.correctAt(this.questionIndex);
+    const mine = this.answers.get(this.solo!.playerId)?.picks ?? null;
+    const picked = this.quiz.questions[this.questionIndex].selectAll
+      ? cpuSetPicks(crowd, correct, mine)
+      : cpuPicks(crowd, correct, mine?.[0] ?? null).map((k) => (k === null ? null : [k]));
+    picked.forEach((picks, i) => {
+      if (picks) this.answers.set(ids[i], { picks, elapsedMs, correct: false, points: 0 }); // scored with the rest
     });
   }
 
@@ -675,8 +682,9 @@ export class Room {
       text: q.text,
       segment: this.segmentAt(i)?.name ?? null,
       timeLimitSec: q.timeLimitSec,
+      ...(q.selectAll ? { selectAll: true } : {}),
       // Empty text = a picture answer (each screen names it in its own language).
-      options: q.options.map((o, k) => ({ text: o.text, correct: right[k], count: answers.filter((a) => a.optionIndex === k).length })),
+      options: q.options.map((o, k) => ({ text: o.text, correct: right[k], count: answers.filter((a) => a.picks.includes(k)).length })),
       players: Math.max(players, answers.length),
       answered: answers.length,
       correct: voided ? 0 : correct.length,
@@ -856,8 +864,9 @@ export class Room {
     const voided = this.voidedAt(i);
     const right = this.correctAt(i);
     for (const [playerId, a] of this.answers) {
-      a.correct = !voided && right[a.optionIndex];
-      a.points = voided ? 0 : segmentScore(a.correct, a.elapsedMs, q.timeLimitSec * 1000, seg);
+      const share = voided ? 0 : shareOf(q, a.picks, right);
+      a.correct = share === 1;
+      a.points = pointsFor(share, a.elapsedMs, q.timeLimitSec * 1000, seg);
       const p = this.players.get(playerId);
       if (p) {
         p.score += a.points;
@@ -891,7 +900,7 @@ export class Room {
     if (this.solo) {
       const a = this.answers.get(this.solo.playerId);
       const p = this.players.get(this.solo.playerId);
-      this.solo.picks[i] = a ? { optionIndex: a.optionIndex, points: a.points + (p?.lastBonus ?? 0) } : null;
+      this.solo.picks[i] = a ? { picks: a.picks, points: a.points + (p?.lastBonus ?? 0) } : null;
     }
   }
 
@@ -904,7 +913,7 @@ export class Room {
     const q = this.quiz.questions[this.questionIndex];
     if (fix && "correct" in fix) {
       const c = fix.correct;
-      if (!Array.isArray(c) || c.length === 0 || c.some((k) => !Number.isInteger(k) || k < 0 || k >= q.options.length) || new Set(c).size !== c.length) {
+      if (!Array.isArray(c) || (c.length === 0 && !q.selectAll) || c.some((k) => !Number.isInteger(k) || k < 0 || k >= q.options.length) || new Set(c).size !== c.length) {
         return msg("pickCorrect");
       }
       const same = q.options.every((o, k) => o.isCorrect === c.includes(k));
@@ -927,20 +936,23 @@ export class Room {
     else this.broadcast();
   }
 
-  answer(player: Player, optionIndex: number): ServerMessage | null {
+  answer(player: Player, choice: number | number[]): ServerMessage | null {
     if (this.phase !== "question") return msg("noOpenQuestion");
     if (this.awaitingMedia) return msg(this.mascotHolds() ? "answersAfterMascot" : "answersAfterClip");
     if (player.eliminatedAfter !== null) return msg("eliminated");
     if (!this.isEligible(player)) return msg("joinedDuring");
     if (this.answers.has(player.id)) return msg("alreadyAnswered");
     const q = this.quiz.questions[this.questionIndex];
-    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= q.options.length) return msg("invalidOption");
+    // A select-all question takes a list (a single number there could be a stale screen's one tap).
+    if (Array.isArray(choice) !== !!q.selectAll) return msg("invalidOption");
+    const picks = Array.isArray(choice) ? [...choice].sort((a, b) => a - b) : [choice];
+    if (picks.some((k) => !Number.isInteger(k) || k < 0 || k >= q.options.length) || new Set(picks).size !== picks.length) return msg("invalidOption");
     const now = Date.now();
     if (this.endsAt !== null && now > this.endsAt + ANSWER_GRACE_MS) return msg("timeUp");
     const elapsedMs = now - this.questionStartedAt;
-    const correct = q.options[optionIndex].isCorrect;
-    const points = segmentScore(correct, elapsedMs, q.timeLimitSec * 1000, this.segmentAt(this.questionIndex));
-    this.answers.set(player.id, { optionIndex, elapsedMs, correct, points });
+    const share = shareOf(q, picks, q.options.map((o) => o.isCorrect));
+    const points = pointsFor(share, elapsedMs, q.timeLimitSec * 1000, this.segmentAt(this.questionIndex));
+    this.answers.set(player.id, { picks, elapsedMs, correct: share === 1, points });
 
     // End early once every connected, eligible player has answered.
     const eligible = [...this.players.values()].filter((p) => p.socketId && this.isEligible(p));
@@ -987,6 +999,10 @@ export class Room {
     if (data?.v !== SNAPSHOT_VERSION || typeof data.state?.code !== "string") return null;
     const room = new Room(data.state.code, quiz, emitter, onClose);
     Object.assign(room, data.state);
+    // Games saved before select-all questions kept one `optionIndex` per answer.
+    for (const a of [...room.answers.values(), ...(room.solo?.picks ?? [])] as ({ picks?: number[]; optionIndex?: number } | null)[]) {
+      if (a && !a.picks) a.picks = [a.optionIndex!];
+    }
     room.hostSocketId = null;
     room.hostLeftAt = Date.now(); // the host has the usual time to come back
     for (const p of room.players.values()) p.socketId = null;
@@ -1041,6 +1057,7 @@ export class Room {
           mediaUrl: mediaUrl(o.mediaId),
           mascot: o.mascot ?? null,
         })),
+        selectAll: !!q.selectAll,
         media: q.mediaId && q.mediaKind && q.mediaKind !== "font" && q.mediaKind !== "model" ? { url: mediaUrl(q.mediaId)!, kind: q.mediaKind } : null,
         awaitingMedia: this.awaitingMedia,
         mascotHolds: this.mascotHolds(),
@@ -1113,8 +1130,7 @@ export class Room {
   private reaction(): MascotReaction | null {
     if (this.phase !== "reveal" || this.voidedAt(this.questionIndex)) return null;
     if (this.answers.size === 0) return "noAnswer";
-    const correct = this.correctAt(this.questionIndex);
-    const right = [...this.answers.values()].filter((a) => correct[a.optionIndex]).length;
+    const right = [...this.answers.values()].filter((a) => a.correct).length;
     // Someone who answered and then left still counts.
     const could = new Set([...(this.beforeScoring?.streakIds ?? []), ...this.answers.keys()]).size;
     const need = this.themeAt(this.questionIndex).mascot?.happyPercent ?? DEFAULT_MASCOT.happyPercent;
@@ -1124,7 +1140,7 @@ export class Room {
   /** How many picked each of this question's answers. */
   private answerCounts(): number[] {
     const counts = this.quiz.questions[this.questionIndex].options.map(() => 0);
-    for (const a of this.answers.values()) counts[a.optionIndex]++;
+    for (const a of this.answers.values()) for (const k of a.picks) counts[k]++;
     return counts;
   }
 
@@ -1177,13 +1193,19 @@ export class Room {
   private soloState(): NonNullable<HostState["solo"]> {
     const solo = this.solo!;
     const me = this.players.get(solo.playerId);
-    const pick = this.phase === "reveal" ? solo.picks[this.questionIndex] ?? null : null;
+    const pickAt = (i: number) => {
+      const p = solo.picks[i];
+      if (!p) return null;
+      return { ...p, correct: !this.voidedAt(i) && shareOf(this.quiz.questions[i], p.picks, this.correctAt(i)) === 1 };
+    };
+    const pick = this.phase === "reveal" ? pickAt(this.questionIndex) : null;
     const reviewOf = (i: number) => {
       const q = this.quiz.questions[i];
       return {
         text: q.text,
+        selectAll: !!q.selectAll,
         options: q.options.map((o, k) => ({ text: o.text, isCorrect: this.correctAt(i)[k], mediaUrl: mediaUrl(o.mediaId) })),
-        pick: solo.picks[i] ?? null,
+        pick: pickAt(i),
       };
     };
     // After a segment's last question: that segment's answers and what comes next.
@@ -1193,8 +1215,7 @@ export class Room {
     const results = this.quiz.questions.map((_, i): SoloResult => {
       if (!this.played.has(i)) return null;
       if (this.voidedAt(i)) return "void";
-      const p = solo.picks[i];
-      return p && this.correctAt(i)[p.optionIndex] ? "right" : "wrong";
+      return pickAt(i)?.correct ? "right" : "wrong";
     });
     return {
       score: me?.score ?? 0,
@@ -1262,6 +1283,7 @@ export class Room {
       questionIndex: this.questionIndex,
       totalQuestions: this.quiz.questions.length,
       optionCount: q ? q.options.length : 0,
+      selectAll: !!q?.selectAll,
       optionColors: theme.optionColors,
       optionTextColors: theme.optionColors.map((_, i) => answerTextColor(theme, i)),
       surfaces: theme.surfaces ?? "flat",
@@ -1270,7 +1292,7 @@ export class Room {
       canAnswer: this.isEligible(p) && !a,
       awaitingMedia: this.awaitingMedia,
       mascotHolds: this.awaitingMedia && this.mascotHolds(),
-      answeredOption: a ? a.optionIndex : null,
+      answered: a ? a.picks : null,
       text: q && (this.phase === "question" || this.phase === "reveal" || this.phase === "leaderboard")
         ? {
             question: q.text,
@@ -1286,6 +1308,7 @@ export class Room {
             points: (a?.points ?? 0) + p.lastBonus,
             streak: this.streaks ? p.streak : 0,
             streakBonus: p.lastBonus,
+            ...(a && !a.correct && a.points > 0 && !this.voidedAt(this.questionIndex) ? { partial: partialOf(a.picks, this.correctAt(this.questionIndex)) } : {}),
           }
         : null,
       streaks: this.streaks,
@@ -1335,6 +1358,56 @@ export class Room {
       if (p.socketId) this.emitter.toSocket(p.socketId, "player:state", this.playerState(p, board, royale, teams));
     }
     this.onChange?.(this);
+  }
+}
+
+/** The share of the question's points a submission earns (1 = fully correct). */
+function shareOf(q: QuizFull["questions"][number], picks: number[], correct: boolean[]): number {
+  if (q.selectAll) return selectAllShare(picks, correct, q.scoring);
+  return correct[picks[0]] ? 1 : 0;
+}
+
+function pointsFor(share: number, elapsedMs: number, limitMs: number, seg: Parameters<typeof segmentScore>[3]): number {
+  return share > 0 ? Math.round(segmentScore(true, elapsedMs, limitMs, seg) * share) : 0;
+}
+
+function partialOf(picks: number[], correct: boolean[]) {
+  const found = picks.filter((k) => correct[k]).length;
+  return { found, total: correct.filter(Boolean).length, wrong: picks.length - found };
+}
+
+/**
+ * The CPU players on a select-all question: each picks a set of answers. "right" is the exact
+ * set; some "wrong" and "random" ones pick a partly right set (one correct answer missing).
+ */
+export function cpuSetPicks(crowd: DemoCrowd, correct: boolean[], mine: number[] | null): (number[] | null)[] {
+  const all = correct.map((_, i) => i);
+  const sets = Array.from({ length: 2 ** all.length }, (_, mask) => all.filter((i) => mask & (1 << i)));
+  const right = all.filter((i) => correct[i]);
+  const key = (s: number[]) => s.join();
+  const one = (from: number[][]) => (from.length ? from[crypto.randomInt(from.length)] : null);
+  const votes = (n: number, pick: (k: number) => number[] | null) => Array.from({ length: n }, (_, k) => pick(k));
+  const same = (n: number, s: number[] | null) => votes(n, () => s);
+  const partly = right.length > 1 ? right.map((skip) => right.filter((i) => i !== skip)) : [];
+  const wrong = sets.filter((s) => key(s) !== key(right));
+  const wrongOne = (k: number) => one(k % 3 === 0 && partly.length ? partly : wrong);
+  const most = 7; // of the 9
+  switch (crowd) {
+    case "mine": return same(DEMO_CPUS, mine);
+    case "notMine": return votes(DEMO_CPUS, () => (mine === null ? null : one(sets.filter((s) => key(s) !== key(mine)))));
+    case "right": return same(DEMO_CPUS, right);
+    case "wrong": return votes(DEMO_CPUS, wrongOne);
+    case "mostRight": return [...same(most, right), ...votes(DEMO_CPUS - most, wrongOne)];
+    case "mostWrong": return [...votes(most, wrongOne), ...same(DEMO_CPUS - most, right)];
+    case "random": return votes(DEMO_CPUS, (k) => one(k % 3 === 0 && partly.length ? partly : sets));
+    case "tie": {
+      // Two sets level: the presenter's and another one; without a pick, one CPU sits it out.
+      const first = mine ?? right;
+      const second = one(sets.filter((s) => key(s) !== key(first)));
+      const half = Math.floor(DEMO_CPUS / 2);
+      return [...same(half, first), ...same(half + 1, second).map((s, k) => (k === half && mine === null ? null : s))];
+    }
+    case "nobody": return same(DEMO_CPUS, null);
   }
 }
 

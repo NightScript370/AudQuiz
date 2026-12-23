@@ -88,6 +88,8 @@ import {
   type Theme,
   type Transition,
   type DemoCrowd,
+  MULTI_SCORINGS,
+  type MultiScoring,
 } from "../../../shared/types";
 
 function newQuestion(timeLimitSec = 20): QuestionInput {
@@ -708,6 +710,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
               <QuestionStage
                 text={q.text}
                 options={q.options.map((o) => ({ ...o, mediaUrl: urlOf(o.mediaId) }))}
+                selectAll={q.selectAll}
                 secondsLeft={q.timeLimitSec}
                 totalSeconds={q.timeLimitSec}
                 sideInfo={<div className="side-pill"><strong>0 / 8</strong> {t.host.answered}</div>}
@@ -742,6 +745,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
                   <QuestionStage
                     text={q.text}
                     options={q.options.map((o) => ({ ...o, mediaUrl: urlOf(o.mediaId) }))}
+                    selectAll={q.selectAll}
                     secondsLeft={q.timeLimitSec}
                     totalSeconds={q.timeLimitSec}
                     sideInfo={<div className="side-pill"><strong>0 / 8</strong> {t.host.answered}</div>}
@@ -755,7 +759,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
         ) : (
           <PhoneFrame
             state={samplePlayerState("question", {
-              questionIndex: sel, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, surfaces: theme.surfaces, optionCount: q.options.length,
+              questionIndex: sel, total: draft.questions.length, optionColors: theme.optionColors, optionTextColors: theme.optionTextColors, surfaces: theme.surfaces, optionCount: q.options.length, selectAll: q.selectAll,
             })}
           />
         )}
@@ -811,6 +815,32 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
         </Section>
 
         <Section title={e.answers}>
+          <Field label={e.answerType}>
+            <select value={q.selectAll ? "all" : "one"} onChange={(ev) => onChange({ selectAll: ev.target.value === "all" })}>
+              <option value="one">{e.oneCorrect}</option>
+              <option value="all">{e.allCorrect}</option>
+            </select>
+          </Field>
+          {q.selectAll && !q.singleHintDismissed && q.options.filter((o) => o.isCorrect).length === 1 && (
+            <div className="single-hint" role="status">
+              <p>{e.singleHint}</p>
+              <div className="row">
+                <button type="button" className="primary" onClick={() => onChange({ selectAll: false })}>{e.switchSingle}</button>
+                <button type="button" onClick={() => onChange({ singleHintDismissed: true })}>{e.keepSelectAll}</button>
+              </div>
+            </div>
+          )}
+          {q.selectAll && (
+            <>
+              <Field label={e.scoring}>
+                <select value={q.scoring ?? "exact"} onChange={(ev) => onChange({ scoring: ev.target.value as MultiScoring })}>
+                  {MULTI_SCORINGS.map((s) => <option key={s} value={s}>{e.scorings[s]}</option>)}
+                </select>
+              </Field>
+              <p className="muted hint">{e.scoringHints[q.scoring ?? "exact"]}</p>
+              {!q.options.some((o) => o.isCorrect) && <p className="none-marked" role="status">{e.noneMarked}</p>}
+            </>
+          )}
           <label className="check">
             <input type="checkbox" checked={q.shuffleAnswers} onChange={(ev) => onChange({ shuffleAnswers: ev.target.checked })} />
             <span>
@@ -818,7 +848,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
               <span className="muted"> — {q.shuffleAnswers ? e.shuffleOn : e.shuffleOff}</span>
             </span>
           </label>
-          <p className="muted hint">{e.markCorrect}</p>
+          <p className="muted hint">{q.selectAll ? e.markCorrectAll : e.markCorrect}</p>
         </Section>
 
         {(qKind === "video" || qKind === "audio") && (

@@ -86,7 +86,7 @@ export default function LandingDemo() {
     endsAt: phase === "question" ? startedAt + TIME * 1000 : null,
     serverNow: startedAt,
     canAnswer: phase === "question" && !tapped,
-    answeredOption: tapped || phase === "reveal" || phase === "leaderboard" ? 0 : null,
+    answered: tapped || phase === "reveal" || phase === "leaderboard" ? [0] : null,
     text: null,
     result: phase === "reveal" || phase === "leaderboard" ? { correct: true, voided: false, points: 940, streak: 3, streakBonus: 100 } : null,
   };

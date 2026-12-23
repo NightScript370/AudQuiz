@@ -161,6 +161,11 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
               {seg && <div className="admin-segment">Segment: {seg.name}{seg.description ? ` — ${seg.description}` : ""}</div>}
               {seg && <MascotLines title="Mascot in this segment" mascot={seg.theme?.mascot} />}
               <div>{q.text}</div>
+              {q.selectAll && (
+                <div className="muted">
+                  Select all correct answers (scoring: {q.scoring ?? "exact"}){q.options.some((o) => o.isCorrect) ? "" : " — none is correct"}
+                </div>
+              )}
               {q.mediaId && <MediaPreview id={q.mediaId} kind={q.mediaKind} />}
               <ul>
                 {q.options.map((o) => (

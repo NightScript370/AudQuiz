@@ -19,6 +19,7 @@ import Marquee from "../components/Marquee";
 import { ruleText, teamLabel, useT } from "../i18n";
 import { useLiveGame } from "../reveal";
 import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode, type DemoCrowd, type SegmentPlay } from "../../../shared/types";
+import ConfirmPicks from "../components/ConfirmPicks";
 import ConnectionNotice from "../components/ConnectionNotice";
 import Vignette from "../components/Vignette";
 import { MascotView, fillWinner, mascotRoom, useMascotPlayer, useMascotScript } from "../components/Mascot";
@@ -196,6 +197,9 @@ export function HostStage({
   /** End game pressed: asks first. */
   const [endOpen, setEndOpen] = useState(false);
   const solo = state.solo;
+  /** Solo select-all: the answers ticked but not confirmed yet. */
+  const [ticked, setTicked] = useState<number[]>([]);
+  useEffect(() => setTicked([]), [screenKey]);
   /** The question's number in the quiz, for showing only (a demo's room has just the one question). */
   const place = demo
     ? { index: demo.index, total: demo.total, results: Array.from({ length: demo.total }, (_, i) => (i === demo.index ? solo?.results[0] ?? null : null)) }
@@ -287,8 +291,10 @@ export function HostStage({
     state.phase === "reveal" && fix?.voided ? fixNote
     : state.phase === "reveal"
       ? soloPick
-        ? state.question?.options[soloPick.optionIndex]?.isCorrect
+        ? soloPick.correct
           ? <div className="side-pill"><span className="solo-result">✅ +{soloPick.points}</span></div>
+          : soloPick.points > 0
+          ? <div className="side-pill"><span className="solo-result">🌓 +{soloPick.points}</span><br /><small>{t.play.partly}</small></div>
           : <div className="side-pill"><span className="solo-result">❌ {h.wrong}</span></div>
         : <div className="side-pill"><span className="solo-result">⏱ {h.timesUp}</span></div>
       : awaitingMedia
@@ -338,8 +344,20 @@ export function HostStage({
             secondsLeft={state.phase === "question" ? secondsLeft : null}
             totalSeconds={state.question.timeLimitSec}
             reveal={state.phase === "reveal" ? { counts: solo && !demo?.crowd ? null : state.answerCounts } : null}
-            onPick={solo && state.phase === "question" && !awaitingMedia ? (i) => emit("host:answer", { optionIndex: i }) : undefined}
-            picked={solo && state.phase === "reveal" ? soloPick?.optionIndex ?? null : null}
+            onPick={solo && state.phase === "question" && !awaitingMedia
+              ? (i) => state.question!.selectAll
+                ? setTicked((list) => (list.includes(i) ? list.filter((k) => k !== i) : [...list, i]))
+                : emit("host:answer", { optionIndex: i })
+              : undefined}
+            selectAll={state.question.selectAll}
+            ticked={solo && state.question.selectAll && state.phase === "question" && !awaitingMedia ? ticked : null}
+            confirm={solo && state.question.selectAll && state.phase === "question" && !awaitingMedia ? (
+              <div className="stage-confirm">
+                <ConfirmPicks key={screenKey} count={ticked.length} pointer="click" onConfirm={() => emit("host:answer", { picks: ticked })} />
+              </div>
+            ) : null}
+            noneCorrect={state.phase === "reveal" && state.question.selectAll && !fix?.voided && !state.question.options.some((o) => o.isCorrect)}
+            picked={solo && state.phase === "reveal" ? soloPick?.picks ?? null : null}
             wrongMarks={theme.wrongMarks}
             media={
               state.question.media ? (
@@ -446,7 +464,7 @@ function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable
   return (
     <Modal onClose={onClose} labelledBy="fix-title" className="fix-dialog">
         <h2 id="fix-title" style={{ margin: 0 }}><span aria-hidden="true">✎ </span>{h.fixTitle}</h2>
-        <p className="muted" style={{ margin: 0 }}>{h.fixHelp}</p>
+        <p className="muted" style={{ margin: 0 }}>{state.question!.selectAll ? h.fixHelpAll : h.fixHelp}</p>
         <div className="fix-options">
           {options.map((o, i) => (
             <label key={o.id} className={`fix-option ${picked[i] ? "on" : ""}`}>
@@ -469,8 +487,8 @@ function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable
           <button onClick={onClose}>{t.common.cancel}</button>
           <button
             className="primary"
-            disabled={unchanged || !picked.some(Boolean)}
-            title={!picked.some(Boolean) ? h.tickOne : undefined}
+            disabled={unchanged || (!state.question!.selectAll && !picked.some(Boolean))}
+            title={!state.question!.selectAll && !picked.some(Boolean) ? h.tickOne : undefined}
             onClick={() => send({ correct: picked.flatMap((p, i) => (p ? [i] : [])) })}
           >
             {h.apply}
@@ -672,29 +690,38 @@ function SoloSegmentResults({ results }: { results: NonNullable<NonNullable<Host
   );
 }
 
-const pickedRight = (r: SoloReviewItem) => !!r.pick && !!r.options[r.pick.optionIndex]?.isCorrect;
+const pickedRight = (r: SoloReviewItem) => !!r.pick?.correct;
 const rightCount = (items: SoloReviewItem[]) => items.filter(pickedRight).length;
 
 /** Each question with the right answers and what was picked. */
 function ReviewList({ items, firstNumber }: { items: SoloReviewItem[]; firstNumber: number }) {
-  const h = useT().host;
+  const t = useT();
+  const h = t.host;
   return (
     <div className="solo-review">
       {items.map((r, i) => {
         const ok = pickedRight(r);
+        const partly = !ok && !!r.pick && r.pick.points > 0;
+        const noneRight = r.selectAll && !r.options.some((o) => o.isCorrect);
+        const pickedNone = !!r.pick && !r.pick.picks.length;
         return (
           <div key={i} className="solo-review-row" style={{ animationDelay: `${Math.min(i, 12) * 60}ms` }}>
-            <span className="mark" role="img" aria-label={ok ? h.right : r.pick ? h.wrong : h.noAnswer}>{ok ? "✅" : r.pick ? "❌" : "⏱"}</span>
+            <span className="mark" role="img" aria-label={ok ? h.right : partly ? t.play.partly : r.pick ? h.wrong : h.noAnswer}>{ok ? "✅" : partly ? "🌓" : r.pick ? "❌" : "⏱"}</span>
             <span className="q" dir="auto">{firstNumber + i}. {r.text}</span>
             <span className="pts">{r.pick && r.pick.points > 0 ? `+${r.pick.points}` : "0"}</span>
             <div className="opts">
               {r.options.map((o, j) => (
-                <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.optionIndex === j ? "mine" : ""}`} dir="auto">
-                  {o.isCorrect ? "✓ " : r.pick?.optionIndex === j ? "✗ " : ""}
+                <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.picks.includes(j) ? "mine" : ""}`} dir="auto">
+                  {o.isCorrect ? "✓ " : r.pick?.picks.includes(j) ? "✗ " : ""}
                   {o.text || (o.mediaUrl ? h.picturePick : "")}
-                  {r.pick?.optionIndex === j && h.you}
+                  {r.pick?.picks.includes(j) && h.you}
                 </span>
               ))}
+              {(noneRight || (r.selectAll && pickedNone)) && (
+                <span className={`opt ${noneRight ? "right" : ""} ${pickedNone ? "mine" : ""}`}>
+                  {noneRight ? "✓ " : "✗ "}{t.play.none}{pickedNone && h.you}
+                </span>
+              )}
             </div>
           </div>
         );

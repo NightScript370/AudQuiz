@@ -53,6 +53,7 @@ import {
   type MediaInfo,
   type MediaKind,
   type QuizFull,
+  MULTI_SCORINGS,
   type QuizRole,
   type QuizSharing,
   type SavedQuestion,
@@ -210,6 +211,9 @@ export const quizInputSchema = z.object({
         mediaId: z.string().max(64).nullable().optional(),
         timerStart: z.enum(TIMER_STARTS).optional(),
         shuffleAnswers: z.boolean().optional(),
+        selectAll: z.boolean().optional(),
+        scoring: z.enum(MULTI_SCORINGS).optional(),
+        singleHintDismissed: z.boolean().optional(),
         options: z
           .array(
             z.object({
@@ -222,9 +226,9 @@ export const quizInputSchema = z.object({
           )
           .min(MIN_OPTIONS)
           .max(MAX_OPTIONS)
-          .refine((opts) => opts.every((o) => o.text || o.mediaId), "Each answer needs text or a picture")
-          .refine((opts) => opts.some((o) => o.isCorrect), "Each question needs at least one correct option"),
-      }),
+          .refine((opts) => opts.every((o) => o.text || o.mediaId), "Each answer needs text or a picture"),
+      })
+        .refine((q) => q.selectAll || q.options.some((o) => o.isCorrect), { path: ["options"], message: "Each question needs at least one correct option" }),
     )
     .max(200),
 }).superRefine((quiz, ctx) => {
@@ -518,6 +522,9 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
       mediaKind: mediaId ? kinds.get(mediaId) ?? null : null,
       timerStart: q.timerStart ?? "with_question",
       shuffleAnswers: q.shuffleAnswers ?? true,
+      ...(q.selectAll ? { selectAll: true } : {}),
+      ...(q.selectAll && q.scoring && q.scoring !== "exact" ? { scoring: q.scoring } : {}),
+      ...(q.singleHintDismissed ? { singleHintDismissed: true } : {}),
       options: q.options.map((o) => ({
         id: crypto.randomUUID(), text: o.text, isCorrect: o.isCorrect, mediaId: optionMedia(o.mediaId), pinned: o.pinned ?? false,
         ...(o.mascot?.length ? { mascot: cleanScripts(o.mascot, ownImages) } : {}),
@@ -618,6 +625,9 @@ quizzesRouter.put(
             mediaId: q.mediaId,
             timerStart: q.timerStart,
             shuffleAnswers: q.shuffleAnswers,
+            selectAll: q.selectAll ?? false,
+            multiScoring: q.scoring ?? "exact",
+            singleHintDismissed: q.singleHintDismissed ?? false,
             options: {
               create: q.options.map((o, j) => ({ order: j, text: o.text, isCorrect: o.isCorrect, mediaId: o.mediaId, pinned: o.pinned, mascot: o.mascot as any })),
             },

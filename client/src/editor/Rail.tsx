@@ -14,7 +14,7 @@ export function questionProblem(t: Messages, q: QuestionInput): string {
   const p = t.editor.problems;
   if (!q.text.trim()) return p.noText;
   if (q.options.some((o) => !o.text.trim() && !o.mediaId)) return p.emptyAnswer;
-  if (!q.options.some((o) => o.isCorrect)) return p.noCorrect;
+  if (!q.selectAll && !q.options.some((o) => o.isCorrect)) return p.noCorrect;
   return "";
 }
 

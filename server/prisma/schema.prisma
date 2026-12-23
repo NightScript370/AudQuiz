@@ -121,6 +121,12 @@ model Question {
   timerStart   String     @default("with_question")
   /// Show the answers in a new random order each game (pinned answers keep their place)
   shuffleAnswers Boolean  @default(true)
+  /// "Select all correct answers": several picks (or none) and a confirm button
+  selectAll    Boolean  @default(false)
+  /// How select-all scores: "exact", "wrongCosts" or "anyWrongZero"
+  multiScoring String   @default("exact")
+  /// Editor only: the creator turned down "switch to single answer?"
+  singleHintDismissed Boolean @default(false)
   options      Option[]
 
   @@index([quizId, order])

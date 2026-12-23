@@ -84,6 +84,8 @@ export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: str
                   <strong dir="auto">{q.text}</strong>
                   {q.voided && <span className="badge report-flag">{r.voided}</span>}
                   {q.fixed && <span className="badge report-flag">{r.fixed}</span>}
+                  {q.selectAll && <span className="badge report-flag">{r.selectAll}</span>}
+                  {q.selectAll && !q.voided && !q.options.some((o) => o.correct) && <div className="muted">{r.noneCorrect}</div>}
                 </div>
                 <div className="report-q-rate"><span className="sr-only">{r.rightAnswers}: </span>{q.voided ? "—" : `${pct(q.correct, q.players)}%`}</div>
               </div>

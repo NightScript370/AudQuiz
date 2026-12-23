@@ -71,8 +71,16 @@ interface Props {
   edit?: StageEdit;
   /** Solo play: the answers are buttons the presenter clicks. */
   onPick?: (i: number) => void;
-  /** Solo play: the answer the presenter picked, marked at the reveal. */
-  picked?: number | null;
+  /** Solo play: what the presenter picked, marked at the reveal. */
+  picked?: number[] | null;
+  /** "Select all correct answers": says so above the answers. */
+  selectAll?: boolean;
+  /** Solo select-all: the answers ticked but not confirmed yet (the answers are then toggles). */
+  ticked?: number[] | null;
+  /** Solo select-all: the confirm button under the answers. */
+  confirm?: React.ReactNode;
+  /** At the reveal of a select-all question: no answer was correct. */
+  noneCorrect?: boolean;
   /** The theme's look for wrong answers at the reveal. */
   wrongMarks?: WrongMarks | null;
 }
@@ -129,13 +137,13 @@ const COUNT_DELAY_MS = 350;
 const COUNT_MS = 700;
 
 /** The projector view of a question. Colors come from the --aq-* CSS variables. */
-export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked, wrongMarks }: Props) {
+export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked, selectAll, ticked, confirm, noneCorrect, wrongMarks }: Props) {
   // The number is rounded up, so the time really left is between N-1 and N: the bar
   // slides toward N-1 over each second, which keeps it moving smoothly.
   const strings = useT();
   const t = strings.stage;
   // A voided question has no right answer, so nothing is marked wrong.
-  const crosses = !!reveal && wrongMarks === "crosses" && options.some((o) => o.isCorrect);
+  const crosses = !!reveal && wrongMarks === "crosses" && (options.some((o) => o.isCorrect) || !!noneCorrect);
   const fraction =
     secondsLeft !== null && totalSeconds ? Math.min(1, Math.max(0, (secondsLeft - 1) / totalSeconds)) : null;
   // At the reveal the timer and its bar fade out where they were, so nothing jumps.
@@ -173,17 +181,21 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
         )}
       </div>
       {media ?? edit?.mediaSlot}
+      {noneCorrect ? <div className="none-correct count-in" role="status">{t.noneCorrect}</div>
+        : selectAll && !reveal && <div className="select-all-note">{t.selectAll}</div>}
       <div className={`answers ${media ? "compact" : ""}`}>
         {options.map((o, i) => {
           const cls = reveal ? (o.isCorrect ? "correct" : "dim") : edit && o.isCorrect ? "marked" : "";
           const Tile = onPick ? "button" : "div";
           // Solo play has no counts: the presenter's own wrong pick gets the one X.
-          const misses = !crosses || o.isCorrect ? 0 : reveal?.counts ? reveal.counts[i] ?? 0 : picked === i ? 1 : 0;
+          const mine = !!picked?.includes(i);
+          const on = !!ticked?.includes(i);
+          const misses = !crosses || o.isCorrect ? 0 : reveal?.counts ? reveal.counts[i] ?? 0 : mine ? 1 : 0;
           return (
             <Tile
               key={i}
-              {...(onPick ? { type: "button" as const, onClick: () => onPick(i) } : {})}
-              className={`answer ${cls} ${crosses && !o.isCorrect ? "crossed" : ""} ${onPick ? "pickable" : ""} ${picked === i ? "picked" : ""}`}
+              {...(onPick ? { type: "button" as const, onClick: () => onPick(i), "aria-pressed": ticked ? on : undefined } : {})}
+              className={`answer ${cls} ${crosses && !o.isCorrect ? "crossed" : ""} ${onPick ? "pickable" : ""} ${mine ? "picked" : ""} ${on ? "ticked" : ""}`}
               style={{ backgroundColor: `var(--aq-option-${i + 1})`, color: `var(--aq-option-${i + 1}-text)` }}
             >
               <span className="shape" aria-hidden>{OPTION_SHAPES[i]}</span>
@@ -217,7 +229,8 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                 </span>
               )}
               {reveal?.counts && !(crosses && !o.isCorrect) && <span className="count count-in"><CountUp to={reveal.counts[i] ?? 0} /></span>}
-              {picked === i && <span className="count count-in">{t.yourAnswer}</span>}
+              {mine && <span className="count count-in">{t.yourAnswer}</span>}
+              {ticked && <span className="tick-box" aria-hidden="true">{on ? "✓" : ""}</span>}
               {edit && (
                 <span className="answer-tools">
                   {edit.optionPictureAdd(i)}
@@ -259,6 +272,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
           </button>
         )}
       </div>
+      {confirm}
     </>
   );
 }

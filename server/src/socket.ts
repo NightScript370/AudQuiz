@@ -309,11 +309,12 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
       reply(err ? { ok: false, ...err } : { ok: true });
     });
 
-    on(socket, "host:answer", ({ optionIndex }, reply) => {
+    // An answer is `optionIndex`, or for a select-all question `picks` (a list, maybe empty).
+    on(socket, "host:answer", ({ optionIndex, picks }, reply) => {
       const room = hostRoomOf(socket);
       const player = room?.soloPlayer();
       if (!room || !player) return reply({ ok: false, ...msg("notSolo") });
-      const err = room.answer(player, Number(optionIndex));
+      const err = room.answer(player, Array.isArray(picks) ? picks : Number(optionIndex));
       reply(err ? { ok: false, ...err } : { ok: true });
     });
 
@@ -423,11 +424,11 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
       reply({ ok: true }); // not in a game: nothing to leave
     });
 
-    on(socket, "player:answer", ({ optionIndex }, reply) => {
+    on(socket, "player:answer", ({ optionIndex, picks }, reply) => {
       for (const room of rooms.all()) {
         const player = room.findPlayerBySocket(socket.id);
         if (player) {
-          const err = room.answer(player, Number(optionIndex));
+          const err = room.answer(player, Array.isArray(picks) ? picks : Number(optionIndex));
           return reply(err ? { ok: false, ...err } : { ok: true });
         }
       }
