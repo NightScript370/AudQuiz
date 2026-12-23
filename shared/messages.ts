@@ -35,6 +35,9 @@ export const SERVER_MESSAGES = {
       ? `The quiz owner's account is full (${p.limitMb} MB of pictures, music and fonts). Ask them to delete some files.`
       : `Your account is full (${p.limitMb} MB of pictures, music and fonts). Delete files you no longer use, in this quiz or another.`,
   uploadFailed: () => "Upload failed",
+  invalidPreset: () => "This look couldn't be saved. Give it a name and try again.",
+  presetLimit: (p: { max: number }) => `You can keep up to ${p.max} presets. Delete one first.`,
+  presetNotFound: () => "Preset not found",
   fileTooBig: (p: { maxMb: number }) => `File is larger than ${p.maxMb} MB`,
   reportNotFound: (p: { days: number }) => `Report not found. Reports are deleted after ${p.days} days.`,
 

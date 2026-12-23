@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/pixelify-sans": "^5.3.1",
     "@sentry/browser": "^11.27.0",
     "qrcode": "^1.5.4",

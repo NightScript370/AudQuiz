@@ -175,6 +175,14 @@ label.field.float:has(> :disabled) > .field-label { opacity: 0.5; }
 .aq-cursor-anchor { position: relative; }
 .aq-cursor-anchor .aq-cursor { position: absolute; inset-inline-start: 0; white-space: nowrap; }
 .aq-untyped { color: transparent; }
+/* Code in question and answer text. No joined-up symbols: != and >= must read as they are typed. */
+.aq-code, .aq-code-block { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; font-variant-ligatures: none; font-size: 0.92em; border-radius: 0.25em; background: color-mix(in srgb, currentColor 14%, transparent); }
+.aq-code { padding: 0.05em 0.3em; box-decoration-break: clone; -webkit-box-decoration-break: clone; overflow-wrap: anywhere; }
+.aq-code-block { display: block; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; padding: 0.4em 0.7em; margin-block: 0.35em; font-size: 0.8em; font-weight: 700; }
+.aq-code-waiting { background: transparent; }
+.stage, .phone, .rail-q { font-variant-ligatures: no-contextual; }
+/* Everything on a question's screen; FitScreen.tsx shrinks it as one, so sizes keep their order. */
+.question-fit { flex: 1 0 auto; display: flex; flex-direction: column; gap: inherit; }
 @keyframes aq-blink { 50%, 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .aq-cursor { animation: none; } }
 /* Timer, question and answered count share one row; the time bar runs underneath. */
@@ -191,6 +199,7 @@ label.field.float:has(> :disabled) > .field-label { opacity: 0.5; }
 .timer-bar { flex: 1 0 100%; height: 10px; border-radius: var(--r-full); background: var(--aq-surface); overflow: hidden; }
 .timer-bar > div { height: 100%; background: var(--aq-accent); border-radius: inherit; transition: width 1s linear; }
 .answers { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; flex: 1; min-height: 0; }
+.question-fit .answers { flex: 1 0 auto; }
 .answer {
   border-radius: var(--r-l); padding: 20px 24px;
   display: flex; align-items: center; gap: 18px;
@@ -562,8 +571,6 @@ input.narrow { width: 90px; }
 .phone-confirm { padding: 12px 12px calc(14px + env(safe-area-inset-bottom)); margin-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.18); }
 .phone-confirm .confirm-picks { width: 100%; min-height: 60px; white-space: normal; }
 .confirm-picks.armed { outline: 4px solid #fbbf24; outline-offset: 2px; }
-.stage-confirm { display: flex; justify-content: center; }
-.stage-confirm .confirm-picks { min-width: min(360px, 80%); }
 .select-all-note, .none-correct { align-self: center; text-align: center; padding: 6px 18px; border-radius: 999px; font-weight: 700; background: rgba(0, 0, 0, 0.45); color: #fff; }
 .none-correct { font-size: clamp(1.2rem, 2.6cqw, 2.2rem); border: 3px solid #fff; }
 .phone-chosen { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
@@ -665,6 +672,7 @@ input.narrow { width: 90px; }
 
 /* editing on the stage itself */
 .stage-input { color: inherit; background: transparent; border: 0; border-radius: var(--r-m); padding: 0; text-align: inherit; width: 100%; min-width: 0; resize: none; }
+textarea.stage-input { field-sizing: content; }
 /* :where() keeps the font reset weak, so .question-text still sets the size. */
 :where(.stage-input) { font: inherit; }
 .stage-input::placeholder { color: inherit; opacity: 0.5; }
@@ -707,6 +715,29 @@ textarea.question-text.stage-input { background: var(--aq-surface); padding: 20p
 .preset-bar { border-radius: 3px; font-weight: 800; font-size: var(--fs-xs); text-align: center; }
 .preset-opts { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
 .preset-opts span { border-radius: 2px; }
+.my-preset { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.my-preset .preset > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.my-preset-tools { justify-content: flex-end; gap: 4px; }
+.my-preset-tools button { padding: 2px 10px; min-height: 32px; }
+.look-row { width: 100%; justify-content: flex-start; gap: 10px; padding: 6px; text-align: start; }
+.look-row .preset-swatch { width: 72px; flex: none; }
+.look-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+.look-segments { max-height: 260px; overflow-y: auto; gap: 6px; }
+
+/* ---------- which screens a question fits (ScreenFit.tsx) ---------- */
+/* The measured copy: laid out for real, never seen. The clip hides its size from the page. */
+.fit-probe { position: fixed; inset: 0; overflow: hidden; visibility: hidden; pointer-events: none; z-index: -1; }
+.fit-probe .stage { position: absolute; top: 0; left: 0; }
+.fit-clip { width: 40%; height: 30cqh; }
+.fit-note { border: 1px solid var(--border); border-radius: var(--r-m); padding: 8px 12px; font-size: var(--fs-s); }
+.fit-note.warn { border-color: #fbbf24; }
+.fit-note summary { cursor: pointer; }
+.fit-note table { border-collapse: collapse; margin-top: 8px; }
+.fit-note :is(th, td) { text-align: start; padding: 3px 18px 3px 0; }
+[dir="rtl"] .fit-note :is(th, td) { padding: 3px 0 3px 18px; }
+.fit-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.fit-list button { width: 100%; justify-content: flex-start; gap: 10px; text-align: start; font-size: var(--fs-s); }
+.fit-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .undo-row { justify-content: space-between; }
 
 /* phone preview */
@@ -1369,6 +1400,7 @@ button.answer, button.phone-btn { background-image: none; }
 .host-dock:empty { display: none; }
 /* Next stays at the end, the same size, whatever else is there: a second click never lands on another button. */
 .host-dock button.primary { margin-inline-start: auto; min-width: 190px; justify-content: center; }
+.host-dock button.confirm-picks { min-width: min(300px, 60%); padding-block: 0; font-size: inherit; }
 @container (max-width: 800px) { .stage .host-controls.host-dock { width: auto; max-width: calc(100% - 24px); } .host-dock button.primary { flex: 1 0 100%; order: -1; } }
 
 /* On a phone-sized host screen the dock takes several rows: the corner QR would cover its buttons (the join code stays in the top bar). */

@@ -30,6 +30,7 @@ model User {
   quizzes     Quiz[]
   sessions    Session[]
   reports     GameReport[]
+  presets     Preset[]
   createdAt   DateTime  @default(now())
   lastLoginAt DateTime  @default(now())
 }
@@ -84,6 +85,8 @@ model Quiz {
   shuffleSegments Boolean @default(false)
   /// Battle Royale automatic eliminations JSON (see shared/types.ts RoyaleAuto), null = off
   royaleAuto  Json?
+  /// Looks shared by segments JSON (see shared/types.ts SegmentLook[]), null = none
+  looks       Json?
   questions   Question[]
   segments    Segment[]
   media       MediaFile[] @relation("QuizMedia")
@@ -146,6 +149,8 @@ model Segment {
   mediaId             String?
   media               MediaFile? @relation("SegmentMedia", fields: [mediaId], references: [id], onDelete: SetNull)
   showIntro           Boolean    @default(true)
+  /// Which of the quiz's shared looks it uses, null = the quiz's own look
+  lookId              String?
   /// Partial theme override JSON, null = quiz theme
   theme               Json?
   /// Music overrides JSON (see shared/types.ts SegmentMusic), null = none
@@ -179,6 +184,32 @@ model Option {
   mascot     Json?
 
   @@index([questionId, order])
+}
+
+/// A person's own theme preset (see shared/types.ts PresetTheme); its files are its own copies.
+model Preset {
+  id        String       @id @default(cuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  theme     Json
+  files     PresetFile[]
+  createdAt DateTime     @default(now())
+
+  @@index([userId])
+}
+
+model PresetFile {
+  id           String @id @default(cuid())
+  presetId     String
+  preset       Preset @relation(fields: [presetId], references: [id], onDelete: Cascade)
+  originalName String
+  /// File name inside UPLOAD_DIR
+  storedName   String @unique
+  mimeType     String
+  size         Int
+
+  @@index([presetId])
 }
 
 /// Anonymous results of a finished game hosted while signed in (no player names; see shared/types.ts

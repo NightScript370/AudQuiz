@@ -444,6 +444,16 @@ export interface PatternLayer {
   color: string;
   /** 0–1. */
   opacity: number;
+  /** Kind "matrix": what falls instead of 0s and 1s (see `patternTokens`); missing or empty = 0s and 1s. */
+  chars?: string;
+}
+
+export const MAX_PATTERN_CHARS = 60;
+/** The pieces a "matrix" background shows: words when the text has spaces, otherwise single characters. */
+export function patternTokens(chars: string | undefined): string[] {
+  const text = (chars ?? "").trim();
+  const tokens = /\s/.test(text) ? text.split(/\s+/) : Array.from(text);
+  return tokens.length ? tokens : ["1", "0"];
 }
 
 /** Uploaded pictures falling (or rising) across the screen, like snow. */
@@ -550,6 +560,67 @@ export function mergeTheme(base: Theme, override?: ThemeOverride | null): Theme 
   // The mascot merges piece by piece: a question can replace one reaction and keep the rest.
   if (override.mascot) out.mascot = mergeMascot(base.mascot, override.mascot);
   return out;
+}
+
+// ---------- shared segment looks ----------
+
+/** A named set of theme changes that several segments share: changing it changes all of them. */
+export interface SegmentLook {
+  id: string;
+  name: string;
+  /** Without a mascot, lobby greeting or celebration: those stay with the quiz and its segments. */
+  theme: ThemeOverride;
+}
+export const MAX_LOOKS = 50;
+export const MAX_LOOK_NAME_LENGTH = 40;
+
+/** A segment's full theme: the quiz's, then its shared look, then the segment's own changes. */
+export function segmentTheme(quiz: { theme: Theme; looks?: SegmentLook[] }, segment: { theme: ThemeOverride | null; lookId?: string | null } | null | undefined): Theme {
+  const look = segment?.lookId ? quiz.looks?.find((l) => l.id === segment.lookId) : undefined;
+  return mergeTheme(mergeTheme(quiz.theme, look?.theme), segment?.theme);
+}
+
+// ---------- a person's own presets ----------
+
+/** What a personal preset holds: the look, like the built-in presets, plus the vignette. */
+export type PresetTheme = Omit<Theme, "lobby" | "celebration" | "mascot">;
+export interface PersonalPreset {
+  id: string;
+  name: string;
+  theme: PresetTheme;
+  /** Its own copies of the pictures and font the theme uses. */
+  media: MediaInfo[];
+}
+export const MAX_PRESETS = 50;
+export const MAX_PRESET_NAME_LENGTH = 40;
+/** One pattern picture, the falling pictures and a font. */
+export const MAX_PRESET_FILES = 2 + BACKDROP_LIMITS.maxFallingImages;
+
+export function presetTheme(theme: Theme): PresetTheme {
+  const { lobby: _l, celebration: _c, mascot: _m, ...look } = theme;
+  return look;
+}
+
+/** The files a preset's theme uses, each once. */
+export function presetMediaIds(theme: PresetTheme): string[] {
+  const { pattern, falling } = theme.backdrop ?? {};
+  const ids = [theme.fontMediaId, pattern?.kind === "image" ? pattern.mediaId : null, ...(falling?.mediaIds ?? [])];
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+/** Points a preset's theme at copies of its files; files that weren't copied are dropped. */
+export function remapPresetMedia(theme: PresetTheme, ids: Map<string, string>): PresetTheme {
+  const b = theme.backdrop;
+  const falling = b?.falling ? b.falling.mediaIds.flatMap((id) => ids.get(id) ?? []) : [];
+  const picture = b?.pattern?.kind === "image" ? ids.get(b.pattern.mediaId ?? "") : null;
+  return {
+    ...theme,
+    fontMediaId: (theme.fontMediaId && ids.get(theme.fontMediaId)) || null,
+    backdrop: b ? {
+      pattern: !b.pattern || (b.pattern.kind === "image" && !picture) ? null : { ...b.pattern, mediaId: picture ?? null },
+      falling: b.falling && falling.length ? { ...b.falling, mediaIds: falling } : null,
+    } : null,
+  };
 }
 
 /** CSS family name under which an uploaded font is registered (see the client's FontLoader). */
@@ -804,6 +875,8 @@ export interface QuizInput {
   questions: QuestionInput[];
   /** Sorted, non-overlapping ranges of `questions`. */
   segments: SegmentInput[];
+  /** Looks that segments share. Left out when there are none, so quizzes without them keep their content hash (and their approval). */
+  looks?: SegmentLook[];
 }
 
 // ---------- Segments ----------
@@ -830,6 +903,8 @@ export interface SegmentInput {
   /** The segment holds questions[start] … questions[start + count - 1]. */
   start: number;
   count: number;
+  /** The shared look it uses (QuizInput.looks); missing = the quiz's. `theme` changes it further. */
+  lookId?: string;
   theme: ThemeOverride | null;
   music: SegmentMusic | null;
   transition: Transition | null; // null = quiz default

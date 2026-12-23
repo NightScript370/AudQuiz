@@ -1,3 +1,4 @@
+import CodeText from "../components/CodeText";
 import { useEffect, useState } from "react";
 import MascotModel from "../components/MascotModel";
 import { Link } from "react-router-dom";
@@ -160,7 +161,7 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
             <li key={q.id}>
               {seg && <div className="admin-segment">Segment: {seg.name}{seg.description ? ` — ${seg.description}` : ""}</div>}
               {seg && <MascotLines title="Mascot in this segment" mascot={seg.theme?.mascot} />}
-              <div>{q.text}</div>
+              <div><CodeText text={q.text} /></div>
               {q.selectAll && (
                 <div className="muted">
                   Select all correct answers (scoring: {q.scoring ?? "exact"}){q.options.some((o) => o.isCorrect) ? "" : " — none is correct"}
@@ -171,7 +172,7 @@ function QuizReader({ id, status, onDone }: { id: string; status: ReviewStatus; 
                 {q.options.map((o) => (
                   <li key={o.id} className={o.isCorrect ? "correct" : ""}>
                     {o.isCorrect ? "✔ " : ""}
-                    {o.text}
+                    <CodeText text={o.text} />
                     {o.mediaId && <MediaPreview id={o.mediaId} kind="image" />}
                     <ScriptLines title="Mascot when most picked" versions={scriptLines(o.mascot).map((lines) => ({ lines }))} />
                   </li>

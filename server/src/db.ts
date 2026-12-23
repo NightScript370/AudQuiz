@@ -22,6 +22,7 @@ import {
   type MusicSlot,
   mediaKindOf,
   cleanThemeMedia,
+  type SegmentLook,
   type MascotScript,
 } from "../../shared/types";
 
@@ -158,6 +159,7 @@ export function toQuizFull(q: QuizWithContent): QuizFull {
           id: s.id,
           name: s.name,
           description: s.description,
+          ...(s.lookId ? { lookId: s.lookId } : {}),
           mediaId: s.mediaId,
           showIntro: s.showIntro,
           start: s.start,
@@ -190,6 +192,8 @@ export function toQuizFull(q: QuizWithContent): QuizFull {
     updatedAt: q.updatedAt.toISOString(),
     questions,
     segments,
+    // Left out when there are none, so quizzes without looks keep their content hash (and their approval).
+    ...(Array.isArray(q.looks) && q.looks.length ? { looks: q.looks as unknown as SegmentLook[] } : {}),
   };
 }
 

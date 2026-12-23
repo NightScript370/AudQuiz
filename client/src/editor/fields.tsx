@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useUploadedFont } from "../components/ThemeExtras";
 import AnswerTextPicker from "./AnswerTextPicker";
 import { OPTION_LETTERS } from "../lib";
+import { CODE_FONT } from "./presets";
 import {
   DEFAULT_THEME,
   answerTextColor,
@@ -16,6 +17,7 @@ import {
   PATTERN_DIRECTIONS,
   BACKDROP_LIMITS,
   DEFAULT_PATTERN,
+  MAX_PATTERN_CHARS,
   FRAME_KINDS,
   FLOOR_KINDS,
   BOX_STYLES,
@@ -358,6 +360,7 @@ export function ThemeFields({ theme, base, media, onUpload, onChange }: {
             <option value="Impact, 'Arial Black', sans-serif">{f.fonts.impact}</option>
             <option value="'Atkinson Hyperlegible', system-ui, sans-serif">{f.fonts.readable}</option>
             <option value="'Pixelify Sans', system-ui, sans-serif">{f.fonts.pixel}</option>
+            <option value={CODE_FONT}>{f.fonts.code}</option>
           </select>
           </Field>
         </div>
@@ -628,6 +631,14 @@ export function BackdropFields({ value, accent, media, onUpload, onChange }: {
           <MediaPicker floatLabel={tf.picture} value={p.mediaId} media={media} kinds={["image"]} accept={ACCEPT.image} emptyLabel={tf.choosePicture} onChange={(mediaId) => setP({ mediaId })} onUpload={onUpload} />
         )}
       </div>
+      {p?.kind === "matrix" && (
+        <>
+          <Field label={tf.characters}>
+            <input value={p.chars ?? ""} maxLength={MAX_PATTERN_CHARS} placeholder="0 1" dir="ltr" onChange={(e) => setP({ chars: e.target.value })} />
+          </Field>
+          <span className="muted hint">{tf.charactersHint}</span>
+        </>
+      )}
       {p && (
         <div className="backdrop-grid">
           <Slider label={tf.size} value={p.size} min={L.patternSize.min} max={L.patternSize.max} unit=" px" onChange={(size) => setP({ size })} />

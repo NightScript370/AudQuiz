@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { useEffect, useMemo, useState } from "react";
-import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, AdminStatus, SiteConfig, MediaRemovalInfo, ReportSummary, QuizReports, GameReport } from "../../shared/types";
+import type { Ack, QuizSummary, QuizFull, QuizInput, MediaInfo, PersonalPreset, PresetTheme, Theme, MeResponse, QuizRole, QuizSharing, QuizReview, ReviewStatus, AdminQuizRow, AdminUserRow, AdminUsersResponse, AdminStatus, SiteConfig, MediaRemovalInfo, ReportSummary, QuizReports, GameReport } from "../../shared/types";
 import { themeToCssVars } from "../../shared/types";
 import { serverText, tNow } from "./i18n";
 
@@ -149,6 +149,19 @@ export const api = {
   },
   deleteMedia: (id: string, editKey: string, mediaId: string) =>
     request<void>("DELETE", `/api/quizzes/${id}/media/${mediaId}`, { headers: keyHeader(editKey) }),
+  presets: {
+    list: () => request<PersonalPreset[]>("GET", "/api/presets"),
+    create: async (name: string, theme: PresetTheme, files: { id: string; originalName: string; mimeType: string; blob: Blob }[]) => {
+      const form = new FormData();
+      form.append("name", name);
+      form.append("theme", JSON.stringify(theme));
+      form.append("ids", JSON.stringify(files.map((f) => f.id)));
+      for (const f of files) form.append("files", new File([f.blob], f.originalName, { type: f.mimeType }));
+      await request("POST", "/api/presets", { body: form });
+    },
+    rename: (id: string, name: string) => request<{ ok: true }>("PATCH", `/api/presets/${id}`, { body: { name } }),
+    remove: (id: string) => request<void>("DELETE", `/api/presets/${id}`),
+  },
   reports: () => request<ReportSummary[]>("GET", "/api/reports"),
   quizReports: (quizId: string) => request<QuizReports>("GET", `/api/reports/quiz/${encodeURIComponent(quizId)}`),
   report: (id: string) => request<GameReport>("GET", `/api/reports/${encodeURIComponent(id)}`),

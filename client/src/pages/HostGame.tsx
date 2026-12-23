@@ -20,6 +20,8 @@ import { ruleText, teamLabel, useT } from "../i18n";
 import { useLiveGame } from "../reveal";
 import { finaleScripts, type Ack, type HostState, type QuizSummary, type SoloReviewItem, type GameReportData, type QuizMode, type DemoCrowd, type SegmentPlay } from "../../../shared/types";
 import ConfirmPicks from "../components/ConfirmPicks";
+import CodeText from "../components/CodeText";
+import FitScreen from "../components/FitScreen";
 import ConnectionNotice from "../components/ConnectionNotice";
 import Vignette from "../components/Vignette";
 import { MascotView, fillWinner, mascotRoom, useMascotPlayer, useMascotScript } from "../components/Mascot";
@@ -157,6 +159,9 @@ export interface DemoStage {
   onReplay: () => void;
 }
 
+/** Clicks on Next this soon after confirming a solo answer are the same (double) click. */
+const AFTER_CONFIRM_MS = 700;
+
 export function HostStage({
   state, onNext, onEnd, onTeamsWindow, demo,
 }: { state: HostState; onNext: () => void; onEnd: () => void; onTeamsWindow: (hidden: boolean) => void; demo?: DemoStage }) {
@@ -255,8 +260,15 @@ export function HostStage({
     final: "",
   };
 
+  // Solo select-all: the confirm button takes Next's place in the dock, and Next comes back there. A
+  // double click on it must not skip the answer.
+  const confirming = !!solo && !!state.question?.selectAll && state.phase === "question" && !awaitingMedia;
+  const confirmedAt = useRef(0);
+  const justConfirmed = () => Date.now() - confirmedAt.current < AFTER_CONFIRM_MS;
+
   // An empty lobby's Start asks whether the presenter wants to play it solo.
   const advance = () => {
+    if (justConfirmed()) return;
     if (pressMascot) pressMascot();
     else if (state.phase === "lobby" && state.players.length === 0) setSoloAsk(true);
     else onNext();
@@ -312,7 +324,7 @@ export function HostStage({
     : "";
 
   return (
-    <div className={`stage ${themeClasses(theme)} ${idle && !dialogOpen ? "idle" : ""}`} style={themeStyle(theme)}>
+    <div className={`stage ${themeClasses(theme)} ${idle && !dialogOpen && !confirming ? "idle" : ""}`} style={themeStyle(theme)}>
       <Backdrop backdrop={theme.backdrop} />
       <Vignette theme={theme} />
       {onSet && <StageFloor floor={theme.floor} />}
@@ -338,6 +350,7 @@ export function HostStage({
         {state.phase === "intro" && seg && <SegmentIntro segment={seg} />}
 
         {(state.phase === "question" || state.phase === "reveal") && state.question && (
+          <FitScreen phase={state.phase}>
           <QuestionStage
             text={state.question.text}
             options={state.question.options}
@@ -350,12 +363,7 @@ export function HostStage({
                 : emit("host:answer", { optionIndex: i })
               : undefined}
             selectAll={state.question.selectAll}
-            ticked={solo && state.question.selectAll && state.phase === "question" && !awaitingMedia ? ticked : null}
-            confirm={solo && state.question.selectAll && state.phase === "question" && !awaitingMedia ? (
-              <div className="stage-confirm">
-                <ConfirmPicks key={screenKey} count={ticked.length} pointer="click" onConfirm={() => emit("host:answer", { picks: ticked })} />
-              </div>
-            ) : null}
+            ticked={confirming ? ticked : null}
             noneCorrect={state.phase === "reveal" && state.question.selectAll && !fix?.voided && !state.question.options.some((o) => o.isCorrect)}
             picked={solo && state.phase === "reveal" ? soloPick?.picks ?? null : null}
             wrongMarks={theme.wrongMarks}
@@ -382,6 +390,7 @@ export function HostStage({
               ) : fixNote
             }
           />
+          </FitScreen>
         )}
 
         {state.phase === "leaderboard" && (solo?.segmentResults ? <SoloSegmentResults results={solo.segmentResults} /> : <Leaderboard state={state} />)}
@@ -393,14 +402,18 @@ export function HostStage({
           room, this moment, and Next pinned to the end, so it never moves or swaps places with another button.
           End game shows only once the game is over; ending early is in the Questions pop-up. */}
       <div className="host-controls host-dock" role="group" aria-label={h.controls}>
+        {confirming && <button onClick={advance}>{pressMascot ? h.next.mascot : h.next.endQuestion}</button>}
         {!demo && state.phase === "final" && <button onClick={() => setEndOpen(true)}><span aria-hidden="true">✕ </span>{h.endGame}</button>}
         {!solo && <button onClick={() => setPlayersOpen(true)}><span aria-hidden="true">🧑 </span>{h.players}</button>}
         {!solo && state.phase !== "final" && <button onClick={() => setTeamsOpen(true)}><span aria-hidden="true">👥 </span>{h.teams}</button>}
         {demo && <button onClick={onEnd}>{h.backToEditor}</button>}
         {state.phase === "reveal" && !demo && <button onClick={() => setFixOpen(true)}><span aria-hidden="true">✎ </span>{h.fixAnswer}</button>}
         {state.jump && <button onClick={() => setJumpOpen(true)}><span aria-hidden="true">📋 </span>{h.jump}</button>}
-        {canAdvance && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
-        {demo && state.phase === "reveal" && !pressMascot && <button className="primary" onClick={demo.onReplay}>{h.playAgain}</button>}
+        {confirming && (
+          <ConfirmPicks key={screenKey} count={ticked.length} pointer="click" onConfirm={() => { confirmedAt.current = Date.now(); emit("host:answer", { picks: ticked }); }} />
+        )}
+        {canAdvance && !confirming && <button className="primary" onClick={advance}>{pressMascot ? h.next.mascot : nextLabel[state.phase]} <span aria-hidden="true">▶</span></button>}
+        {demo && state.phase === "reveal" && !pressMascot && <button className="primary" onClick={() => { if (!justConfirmed()) demo.onReplay(); }}>{h.playAgain}</button>}
         {state.phase === "final" && !solo && <FinalReportButton />}
       </div>
       {/* Small QR in the corner during the game, for late joiners. */}
@@ -473,7 +486,7 @@ function FixDialog({ state, fix, onClose }: { state: HostState; fix: NonNullable
                 checked={picked[i]}
                 onChange={(e) => setPicked(picked.map((p, k) => (k === i ? e.target.checked : p)))}
               />
-              <strong>{OPTION_LETTERS[i]}.</strong> <span className="fix-text" dir="auto">{o.text || (o.mediaUrl ? h.picture : "")}</span>
+              <strong>{OPTION_LETTERS[i]}.</strong> <span className="fix-text" dir="auto">{o.text ? <CodeText text={o.text} /> : o.mediaUrl ? h.picture : ""}</span>
               {fix.original[i] && <span className="tag">{h.quizAnswer}</span>}
               {counts && <span className="muted">{h.picked(counts[i])}</span>}
             </label>
@@ -563,7 +576,7 @@ function JumpDialog({ state, jump, onClose, onEnd }: { state: HostState; jump: N
         }
       >
         <span className="num">{i + 1}.</span>
-        <span className="text" dir="auto">{q.text || h.noText}</span>
+        <span className="text" dir="auto">{q.text ? <CodeText text={q.text} /> : h.noText}</span>
         <span className="state">{i === current ? h.now : q.played ? h.playedReplay : ""}</span>
       </button>
     );
@@ -707,13 +720,13 @@ function ReviewList({ items, firstNumber }: { items: SoloReviewItem[]; firstNumb
         return (
           <div key={i} className="solo-review-row" style={{ animationDelay: `${Math.min(i, 12) * 60}ms` }}>
             <span className="mark" role="img" aria-label={ok ? h.right : partly ? t.play.partly : r.pick ? h.wrong : h.noAnswer}>{ok ? "✅" : partly ? "🌓" : r.pick ? "❌" : "⏱"}</span>
-            <span className="q" dir="auto">{firstNumber + i}. {r.text}</span>
+            <span className="q" dir="auto">{firstNumber + i}. <CodeText text={r.text} /></span>
             <span className="pts">{r.pick && r.pick.points > 0 ? `+${r.pick.points}` : "0"}</span>
             <div className="opts">
               {r.options.map((o, j) => (
                 <span key={j} className={`opt ${o.isCorrect ? "right" : ""} ${r.pick?.picks.includes(j) ? "mine" : ""}`} dir="auto">
                   {o.isCorrect ? "✓ " : r.pick?.picks.includes(j) ? "✗ " : ""}
-                  {o.text || (o.mediaUrl ? h.picturePick : "")}
+                  {o.text ? <CodeText text={o.text} /> : o.mediaUrl ? h.picturePick : ""}
                   {r.pick?.picks.includes(j) && h.you}
                 </span>
               ))}

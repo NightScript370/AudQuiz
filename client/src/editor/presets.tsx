@@ -1,17 +1,19 @@
-import { DEFAULT_THEME, type Theme } from "../../../shared/types";
+import { DEFAULT_THEME, type PresetTheme, type Theme } from "../../../shared/types";
 
 /**
  * Ready-made looks. Picking one replaces the colors, font, background effects, question
  * counter and answer highlight; the vignette, lobby greeting, final celebration and mascot stay. Presets
  * carry no pictures, so falling pictures are removed (add your own again afterwards).
  */
-export type PresetName = "classic" | "neon" | "chalkboard" | "pastel" | "festival" | "campfire" | "highContrast" | "quizVortex";
+export type PresetName = "classic" | "neon" | "chalkboard" | "pastel" | "festival" | "campfire" | "highContrast" | "quizVortex" | "codeEditor";
 
 export interface ThemePreset {
   /** Key of its translated name (editor.presets). */
   name: PresetName;
-  theme: Omit<Theme, "lobby" | "celebration" | "mascot">;
+  theme: PresetTheme;
 }
+
+export const CODE_FONT = "'JetBrains Mono', ui-monospace, monospace";
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
@@ -107,10 +109,39 @@ export const THEME_PRESETS: ThemePreset[] = [
       wrongMarks: "crosses",
     },
   },
+  {
+    // A dark code editor: syntax-highlighting colors, a code font and brackets drifting behind.
+    name: "codeEditor",
+    theme: {
+      surfaces: "glass",
+      background: "#0d1117", surface: "#161b22", text: "#e6edf3", accent: "#79c0ff",
+      fontFamily: CODE_FONT, fontMediaId: null,
+      optionColors: ["#1f6feb", "#8250df", "#1a7f37", "#bc4c00", "#bf3989", "#1b7c83"],
+      backdrop: { pattern: { kind: "matrix", mediaId: null, size: 180, speed: 8, direction: "down", color: "#79c0ff", opacity: 0.07, chars: "{ } ( ) [ ] < > ; = != =>" }, falling: null },
+      progress: { kind: "bar", count: 8, helper: true, color: "#79c0ff", baseColor: "#30363d" },
+      reveal: { kind: "glow", color: "#7ee787" },
+    },
+  },
 ];
 
 /** The theme after picking a preset: the preset's look, keeping the quiz's lobby greeting, celebration and mascot. */
 export function applyPreset(current: Theme, preset: ThemePreset): Theme {
   // The vignette is the author's choice, not part of a look: it stays too.
-  return { ...preset.theme, vignette: current.vignette ?? null, lobby: current.lobby ?? null, celebration: current.celebration ?? null, mascot: current.mascot ?? null };
+  return keepExtras(current, { ...preset.theme, vignette: current.vignette ?? null });
+}
+
+/** A new look for the quiz, keeping what isn't part of a preset: lobby greeting, celebration and mascot. */
+export function keepExtras(current: Theme, look: PresetTheme): Theme {
+  return { ...look, lobby: current.lobby ?? null, celebration: current.celebration ?? null, mascot: current.mascot ?? null };
+}
+
+export function PresetSwatch({ theme }: { theme: PresetTheme }) {
+  return (
+    <span className="preset-swatch" style={{ background: theme.background, fontFamily: theme.fontFamily, color: theme.text }}>
+      <span className="preset-bar" style={{ background: theme.surface }}>Aa</span>
+      <span className="preset-opts">
+        {theme.optionColors.slice(0, 4).map((c, i) => <span key={i} style={{ background: c }} />)}
+      </span>
+    </span>
+  );
 }

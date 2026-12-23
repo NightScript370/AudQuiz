@@ -7,6 +7,7 @@ import express, { type ErrorRequestHandler } from "express";
 import { Server } from "socket.io";
 import { quizzesRouter } from "./routes/quizzes";
 import { mediaRouter } from "./routes/media";
+import { presetsRouter } from "./routes/presets";
 import { attachSocketHandlers, restoreGames, liveRooms } from "./socket";
 import { RedisGameStore } from "./store";
 import { prisma } from "./db";
@@ -57,6 +58,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/quizzes", quizzesRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/reports", reportsRouter);
+app.use("/api/presets", presetsRouter);
 app.use("/media", mediaRouter);
 // For uptime monitors: 200 when the database (and Redis, when used) answer, 503 otherwise.
 app.get("/api/health", async (_req, res) => {

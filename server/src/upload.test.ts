@@ -43,6 +43,7 @@ const tables = {
     update: async ({ where, data }: any) => Object.assign(users[where.id as keyof typeof users], data),
   },
   quiz: { findUnique: async ({ where }: any) => quizzes.find((q) => q.id === where.id) ?? null },
+  presetFile: { aggregate: async () => ({ _sum: { size: null } }) },
   mediaFile: {
     aggregate: async ({ where }: any) => {
       const mine = media.filter((m) => (where.quizId ? m.quizId === where.quizId : quizzes.find((q) => q.id === m.quizId)?.ownerId === where.quiz.ownerId));

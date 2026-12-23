@@ -11,6 +11,7 @@ import { currentUser, hasRoomFor, quizLimitOf, storageLimitOf, storageUsedBy } f
 import { msg, type ServerMessage } from "../../../shared/messages";
 import { limit, quizSaveLimiter, uploadLimiter } from "../limits";
 import { afterSave, reviewOf } from "../review";
+import { uploadMime, uploader } from "../uploads";
 import type { User, Quiz, MediaFile } from "@prisma/client";
 import {
   DEFAULT_THEME,
@@ -48,7 +49,10 @@ import {
   REVEAL_KINDS,
   VIGNETTE_KINDS, FRAME_KINDS, FLOOR_KINDS, BOX_STYLES, SURFACE_STYLES, WRONG_MARKS,
   NEW_QUIZ_THEME,
-  EXTENSION_MIME,
+  MAX_LOOKS,
+  MAX_LOOK_NAME_LENGTH,
+  MAX_PATTERN_CHARS,
+  type SegmentLook,
   needsRights,
   mediaKindOf,
   QUIZ_ONLY_THEME_KEYS,
@@ -76,6 +80,7 @@ const patternSchema = z.object({
   direction: z.enum(PATTERN_DIRECTIONS),
   color,
   opacity,
+  chars: z.string().max(MAX_PATTERN_CHARS).optional(),
 });
 const fallingSchema = z.object({
   mediaIds: z.array(z.string().max(64)).max(BL.maxFallingImages),
@@ -161,6 +166,14 @@ const themeSchema = z.object({
 });
 /** A segment's or question's look: any of the theme's fields, and any of the mascot's. */
 const themeOverrideSchema = themeSchema.partial().extend({ mascot: mascotSchema.partial().nullable().optional() });
+/** A look shared by segments: the mascot, lobby and celebration aren't part of it. */
+const lookSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(MAX_LOOK_NAME_LENGTH),
+  theme: themeSchema.omit({ mascot: true, lobby: true, celebration: true }).partial(),
+});
+/** A personal preset's theme (see routes/presets.ts). */
+export const presetThemeSchema = themeSchema.omit({ mascot: true, lobby: true, celebration: true });
 const transition = z.enum(TRANSITIONS);
 
 const eliminationRule = z
@@ -174,6 +187,7 @@ const segmentSchema = z.object({
   showIntro: z.boolean(),
   start: z.number().int().min(0),
   count: z.number().int().min(0),
+  lookId: z.string().max(64).optional(),
   theme: themeOverrideSchema.nullable(),
   music: z.record(z.string(), z.unknown()).nullable(),
   transition: transition.nullable(),
@@ -206,6 +220,7 @@ export const quizInputSchema = z.object({
   shuffleSegments: z.boolean().optional(),
   royaleAuto: royaleAutoSchema.nullable().optional(),
   segments: z.array(segmentSchema).max(100).optional(),
+  looks: z.array(lookSchema).max(MAX_LOOKS).refine((l) => new Set(l.map((x) => x.id)).size === l.length, "Two looks have the same id").optional(),
   questions: z
     .array(
       z.object({
@@ -495,6 +510,8 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
   for (const [i, q] of input.questions.entries()) {
     if (q.options.some((o) => !o.text && !optionMedia(o.mediaId))) return { ok: false, error: msg("answerNeedsContent", { question: i + 1 }) };
   }
+  const looks: SegmentLook[] = (input.looks ?? []).map((l) => ({ ...l, theme: questionTheme(l.theme, ownImages, ownFonts, ownModels) ?? {} }));
+  const lookIds = new Set(looks.map((l) => l.id));
   const segments: SavedSegment[] = (input.segments ?? []).map((seg) => {
     // Rules only matter in Battle Royale, and never after the last question (the game ends there).
     const last = seg.start + seg.count - 1;
@@ -507,6 +524,7 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
       showIntro: seg.showIntro,
       start: seg.start,
       count: seg.count,
+      ...(seg.lookId && lookIds.has(seg.lookId) ? { lookId: seg.lookId } : {}),
       theme: questionTheme(seg.theme, ownImages, ownFonts, ownModels),
       music: segmentMusic(seg.music, ownMedia, !!rule) ?? null,
       transition: seg.transition,
@@ -555,6 +573,7 @@ export function cleanQuiz(input: z.infer<typeof quizInputSchema>, kinds: MediaKi
       royaleAuto: input.royaleAuto ?? null,
       segments,
       questions,
+      ...(looks.length ? { looks } : {}),
     },
   };
 }
@@ -595,6 +614,7 @@ quizzesRouter.put(
           shuffleQuestions: input.shuffleQuestions,
           shuffleSegments: input.shuffleSegments,
           royaleAuto: (input.royaleAuto ?? Prisma.DbNull) as any,
+          looks: (input.looks ?? Prisma.DbNull) as any,
         },
       });
       for (const [i, seg] of input.segments.entries()) {
@@ -608,6 +628,7 @@ quizzesRouter.put(
             description: seg.description,
             mediaId: seg.mediaId,
             showIntro: seg.showIntro,
+            lookId: seg.lookId ?? null,
             theme: (seg.theme ?? undefined) as any,
             music: (seg.music ?? undefined) as any,
             transition: seg.transition,
@@ -665,11 +686,6 @@ quizzesRouter.delete(
 
 // ---------- media (music, question and answer media) ----------
 
-/** The file's type; fonts and 3D models are recognized by extension, since browsers often send none for them. */
-function uploadMime(file: { mimetype: string; originalname: string }) {
-  return EXTENSION_MIME[path.extname(file.originalname).toLowerCase()] ?? file.mimetype;
-}
-
 /** A .glb file starts with "glTF". */
 async function isGlb(file: string): Promise<boolean> {
   const f = await fs.open(file);
@@ -681,17 +697,7 @@ async function isGlb(file: string): Promise<boolean> {
   }
 }
 
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: config.uploadDir,
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).toLowerCase().replace(/[^a-z0-9.]/g, "").slice(0, 10);
-      cb(null, crypto.randomBytes(16).toString("hex") + ext);
-    },
-  }),
-  limits: { fileSize: config.maxUploadBytes, files: 1 },
-  fileFilter: (_req, file, cb) => cb(null, mediaKindOf(uploadMime(file)) !== null),
-});
+const upload = uploader(1);
 
 /**
  * Room left for media: the owner's account limit across all its quizzes, or for a quiz from before
@@ -782,7 +788,7 @@ quizzesRouter.delete(
  * (questions and answers using it lose their media through the database's ON DELETE SET NULL).
  * Also used by the admin page.
  */
-export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, media: MediaFile) {
+export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme" | "looks">, media: MediaFile) {
   const rest = await prisma.mediaFile.findMany({ where: { quizId: base.id, NOT: { id: media.id } }, select: { id: true, mimeType: true } });
   const remaining = new Set(rest.map((m) => m.id));
   const images = new Set(rest.filter((m) => mediaKindOf(m.mimeType) === "image").map((m) => m.id));
@@ -794,7 +800,8 @@ export async function deleteMedia(base: Pick<Quiz, "id" | "music" | "theme">, me
   await prisma.$transaction([
     prisma.quiz.update({
       where: { id: base.id },
-      data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, images, fonts, models) as any },
+      data: { music: cleanMusic(base.music, QUIZ_MUSIC_KEYS, remaining) as any, theme: cleanThemeMedia(base.theme as any, images, fonts, models) as any,
+        looks: (base.looks ? (base.looks as unknown as SegmentLook[]).map((l) => ({ ...l, theme: questionTheme(l.theme, images, fonts, models) ?? {} })) : Prisma.DbNull) as any },
     }),
     ...questions
       .filter((q) => q.music || q.theme)

@@ -1,5 +1,6 @@
 // A game's report (anonymous: no player names): score spread, each question, eliminations.
 // Used for saved reports and for the print-only report of a device-only quiz.
+import CodeText from "./CodeText";
 import type { GameReportData, QuizMode } from "../../../shared/types";
 import { OPTION_LETTERS } from "../lib";
 import { ruleText, useLang, useT } from "../i18n";
@@ -81,7 +82,7 @@ export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: str
                 <span className="report-q-num">{q.number}</span>
                 <div>
                   {q.segment && <div className="muted report-q-seg" dir="auto">{q.segment}</div>}
-                  <strong dir="auto">{q.text}</strong>
+                  <strong dir="auto"><CodeText text={q.text} /></strong>
                   {q.voided && <span className="badge report-flag">{r.voided}</span>}
                   {q.fixed && <span className="badge report-flag">{r.fixed}</span>}
                   {q.selectAll && <span className="badge report-flag">{r.selectAll}</span>}
@@ -92,7 +93,7 @@ export function ReportView({ quizTitle, mode, playedAt, data }: { quizTitle: str
               <ul className="report-options">
                 {q.options.map((o, k) => (
                   <li key={k} className={o.correct ? "right" : ""}>
-                    <span className="report-opt-text" dir="auto">{OPTION_LETTERS[k]}. {o.text || t.play.pictureAnswer(OPTION_LETTERS[k])}{o.correct ? <> <span aria-hidden="true">✔</span><span className="sr-only">({t.stage.correct})</span></> : ""}</span>
+                    <span className="report-opt-text" dir="auto">{OPTION_LETTERS[k]}. <CodeText text={o.text || t.play.pictureAnswer(OPTION_LETTERS[k])} />{o.correct ? <> <span aria-hidden="true">✔</span><span className="sr-only">({t.stage.correct})</span></> : ""}</span>
                     <span className="report-opt-bar" aria-hidden="true"><span style={{ width: `${pct(o.count, q.players)}%` }} /></span>
                     <span className="report-opt-count">{o.count}<span className="sr-only"> {r.picked}</span></span>
                   </li>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { mediaSrc as localSrc } from "../lib";
-import type { Backdrop as BackdropConfig, FallingLayer, PatternDirection, PatternLayer } from "../../../shared/types";
+import { patternTokens, type Backdrop as BackdropConfig, FallingLayer, PatternDirection, PatternLayer } from "../../../shared/types";
 
 /** Uploaded media is served at /media/<id> (same origin as the app). */
 const mediaSrc = (id: string) => localSrc(`/media/${id}`);
@@ -22,8 +22,31 @@ export default function Backdrop({ backdrop }: { backdrop: BackdropConfig | null
 
 const safeColor = (c: string) => (/^#[0-9a-f]{3,8}$/i.test(c) ? c : "#ffffff");
 
+const ROWS = 3;
+/** Falling characters of your own: how many rows and columns a tile needs to hold each at least once. */
+const charGrid = (chars: string | undefined) => (chars?.trim() ? Math.max(ROWS, Math.ceil(Math.sqrt(patternTokens(chars).length))) : ROWS);
+
+/** The author's characters scattered over a tile, in an order that is the same each time so the tile repeats seamlessly. */
+function charCells(chars: string, s: number): string {
+  const tokens = patternTokens(chars);
+  const n = charGrid(chars), cell = s / n;
+  const cells = Array.from({ length: n * n }, (_, i) => tokens[i % tokens.length]);
+  let seed = 7;
+  for (let i = cells.length - 1; i > 0; i--) {
+    seed = (seed * 16807) % 2147483647;
+    const j = seed % (i + 1);
+    [cells[i], cells[j]] = [cells[j], cells[i]];
+  }
+  const escape = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return cells.map((t, i) => {
+    // A word is made smaller to stay inside its cell (a monospace letter is about 0.6 of its size wide).
+    const size = Math.min(0.62, 1.5 / Math.max(1, Array.from(t).length)) * cell;
+    return `<text x="${((i % n) + 0.5) * cell}" y="${(Math.floor(i / n) + 0.5) * cell}" font-family="ui-monospace,Consolas,monospace" font-size="${size.toFixed(1)}" stroke="none" text-anchor="middle" dominant-baseline="central">${escape(t)}</text>`;
+  }).join("");
+}
+
 /** One seamless tile of the pattern, as an SVG data URL. */
-function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, color: string): string {
+function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, color: string, chars?: string): string {
   const flame = (cx: number, base: number, hgt: number, delay: number) => {
     // Outer flame (translucent) with a curled tip, and a solid inner core: reads as fire, not a drop.
     const w = hgt * 0.34;
@@ -50,6 +73,7 @@ function patternTile(kind: Exclude<PatternLayer["kind"], "image">, s: number, co
   };
   // A scattered grid of 0s and 1s; fixed per tile (not random each render) so the tile still repeats seamlessly.
   const binary = (() => {
+    if (chars?.trim()) return charCells(chars, s);
     const bits = [1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0];
     const cols = 3, rows = 3;
     let out = "";
@@ -86,7 +110,8 @@ const DIR: Record<PatternDirection, [number, number]> = {
 
 function PatternLayerView({ layer }: { layer: PatternLayer }) {
   const ref = useRef<HTMLDivElement>(null);
-  const w = layer.size;
+  // More characters make a bigger tile, not smaller characters.
+  const w = layer.kind === "matrix" ? (layer.size * charGrid(layer.chars)) / ROWS : layer.size;
   // Picture tiles keep the picture's aspect ratio; the height is known once it loads.
   const [tileH, setTileH] = useState<number | null>(layer.kind === "image" ? null : w);
   useEffect(() => {
@@ -109,7 +134,7 @@ function PatternLayerView({ layer }: { layer: PatternLayer }) {
 
   if (tileH == null) return null;
   if (layer.kind === "image" && !layer.mediaId) return null;
-  const image = layer.kind === "image" ? `url("${mediaSrc(layer.mediaId!)}")` : patternTile(layer.kind, w, layer.color);
+  const image = layer.kind === "image" ? `url("${mediaSrc(layer.mediaId!)}")` : patternTile(layer.kind, w, layer.color, layer.chars);
   const pad = Math.max(w, tileH);
   return (
     <div

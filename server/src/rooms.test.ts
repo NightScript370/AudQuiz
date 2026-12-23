@@ -4,7 +4,8 @@ import { Room, RoomRegistry, cpuPicks, cpuSetPicks, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
-import { DEFAULT_MASCOT, MASCOT_MOMENTS, MAX_QUESTIONS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, finaleScripts, type GameOutcome, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, selectAllShare, streakBonus, selectEliminated, resolveMusic, type QuizFull } from "../../shared/types";
+import { DEFAULT_MASCOT, MASCOT_MOMENTS, MAX_QUESTIONS, DEFAULT_THEME, cleanThemeMedia, mascotLines, mascotScripts, mergeMascot, mergeTheme, pickAnimation, topPick, finaleScripts, type GameOutcome, type Mascot, type MascotOverride, type MascotStep, type SavedSegment, autoEliminationPoints, finalistsCut, scoreFor, selectAllShare, streakBonus, selectEliminated, resolveMusic, type QuizFull, MAX_LOOKS, patternTokens, presetMediaIds, presetTheme, remapPresetMedia, segmentTheme } from "../../shared/types";
+import { plainText, textParts, tidyLineBreaks } from "../../shared/richText";
 
 const quiz: QuizFull = {
   id: "q", title: "Test", description: "", isPublic: true, mode: "classic", theme: DEFAULT_THEME, music: {}, transition: "fade", shuffleQuestions: false,
@@ -1458,6 +1459,82 @@ mr.close();
   };
   assert.equal(sized(MAX_QUESTIONS), true);
   assert.equal(sized(MAX_QUESTIONS + 1), false);
+}
+
+// Code in question text: inline, blocks, and marks that aren't code.
+{
+  assert.deepEqual(textParts("plain"), [{ kind: "text", text: "plain" }]);
+  assert.deepEqual(textParts("run `a(1)` now"), [{ kind: "text", text: "run " }, { kind: "code", text: "a(1)" }, { kind: "text", text: " now" }]);
+  assert.deepEqual(textParts("```python\nif x:\n  y()\n```"), [{ kind: "block", text: "if x:\n  y()" }]);
+  assert.deepEqual(textParts("```x = 1```"), [{ kind: "block", text: "x = 1" }]);
+  for (const odd of ["5` long", "``", "` `", "a `b\nc` d", "```", ""]) {
+    assert.equal(plainText(odd), odd, `left as written: ${JSON.stringify(odd)}`);
+    assert.ok(textParts(odd).every((p) => p.kind === "text"));
+  }
+  assert.equal(plainText("run `a(1)` now"), "run a(1) now");
+  assert.equal(tidyLineBreaks("a\nb"), "a b");
+  assert.equal(tidyLineBreaks("```a\nb```"), "```a\nb```");
+}
+
+// Falling characters: single ones, words, and the 0s and 1s they replace.
+assert.deepEqual(patternTokens(undefined), ["1", "0"]);
+assert.deepEqual(patternTokens("  "), ["1", "0"]);
+assert.deepEqual(patternTokens("{}<"), ["{", "}", "<"]);
+assert.deepEqual(patternTokens("if  else"), ["if", "else"]);
+
+// Shared segment looks: quiz -> look -> segment -> question.
+{
+  const seg = (patch: Partial<SavedSegment>): SavedSegment => ({
+    id: "s", name: "S", description: "", mediaId: null, showIntro: true, start: 0, count: 1, theme: null, music: null, transition: null, defaultTimeLimitSec: null,
+    pointsMultiplier: 1, streaks: true, speedBonus: true, leaderboard: "every", eliminationAfter: null, ...patch,
+  });
+  const looks = [{ id: "agents", name: "Agents", theme: { accent: "#aa00aa", surface: "#111111" } }];
+  const styled: QuizFull = { ...quiz, looks, segments: [seg({ lookId: "agents", theme: { surface: "#222222" }, count: 2 })] };
+  assert.equal(segmentTheme(styled, styled.segments[0]).accent, "#aa00aa", "from the look");
+  assert.equal(segmentTheme(styled, styled.segments[0]).surface, "#222222", "the segment's own change wins");
+  assert.equal(segmentTheme(styled, styled.segments[0]).background, DEFAULT_THEME.background);
+  assert.equal(segmentTheme(styled, seg({ lookId: "gone" })).accent, DEFAULT_THEME.accent, "an unknown look changes nothing");
+  assert.equal(segmentTheme(styled, null).accent, DEFAULT_THEME.accent);
+
+  const r = reg.create(styled);
+  r.addPlayer("Lena", "look1");
+  r.next();
+  assert.equal(r.phase, "intro");
+  assert.equal(r.hostState().segment!.theme.accent, "#aa00aa", "title screen");
+  r.next();
+  assert.equal(r.hostState().question!.theme.accent, "#aa00aa", "question without its own look");
+  r.close();
+
+  // Saving: unknown looks are dropped, a look carries no mascot, and quizzes without looks stay as they were.
+  const input = { ...styled, segments: [{ ...styled.segments[0], count: 1 }, seg({ start: 1, lookId: "gone" })],
+    looks: [{ ...looks[0], theme: { ...looks[0].theme, mascot: { side: "start" as const }, lobby: { message: "hi", mediaId: null } } }] };
+  const ok = cleanQuiz(quizInputSchema.parse(input), new Map());
+  assert.ok(ok.ok);
+  assert.deepEqual(ok.quiz.looks, looks);
+  assert.equal(ok.quiz.segments[0].lookId, "agents");
+  assert.ok(!("lookId" in ok.quiz.segments[1]));
+  const none = cleanQuiz(quizInputSchema.parse({ ...input, looks: undefined }), new Map());
+  assert.ok(none.ok && !("looks" in none.quiz) && !("lookId" in none.quiz.segments[0]));
+  assert.equal(quizInputSchema.safeParse({ ...input, looks: Array.from({ length: MAX_LOOKS + 1 }, (_, i) => ({ ...looks[0], id: `l${i}` })) }).success, false);
+  assert.equal(quizInputSchema.safeParse({ ...input, looks: [looks[0], looks[0]] }).success, false, "each look has its own id");
+
+  // The admin's word check reads look names and falling characters.
+  const rude = { ...DEFAULT_THEME, backdrop: { falling: null, pattern: { kind: "matrix" as const, mediaId: null, size: 90, speed: 0, direction: "down" as const, color: "#ffffff", opacity: 1, chars: "fuck" } } };
+  assert.ok(quizFlags({ ...quiz, theme: rude }).length > 0);
+  assert.ok(quizFlags({ ...quiz, looks: [{ id: "x", name: "x", theme: { backdrop: rude.backdrop } }] }).length > 0);
+}
+
+// Personal presets: which files they hold, and pointing them at copies.
+{
+  const theme = presetTheme({ ...DEFAULT_THEME, fontMediaId: "f", lobby: { message: "hi", mediaId: "no" }, mascot: DEFAULT_MASCOT,
+    backdrop: { pattern: { kind: "image", mediaId: "p", size: 90, speed: 0, direction: "down", color: "#ffffff", opacity: 1 }, falling: { mediaIds: ["p", "g"], size: 30, speed: 30, direction: "down", density: 5, opacity: 1 } } });
+  assert.ok(!("lobby" in theme) && !("mascot" in theme));
+  assert.deepEqual(presetMediaIds(theme), ["f", "p", "g"]);
+  const moved = remapPresetMedia(theme, new Map([["f", "f2"], ["g", "g2"]]));
+  assert.equal(moved.fontMediaId, "f2");
+  assert.equal(moved.backdrop!.pattern, null, "its picture wasn't copied");
+  assert.deepEqual(moved.backdrop!.falling!.mediaIds, ["g2"]);
+  assert.deepEqual(presetMediaIds(remapPresetMedia(theme, new Map())), []);
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

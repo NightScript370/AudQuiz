@@ -93,10 +93,13 @@ export function storageLimitOf(user: User): number | null {
   return user.unlimited ? null : (user.storageLimitMb ?? config.freeStorageMb) * 1024 * 1024;
 }
 
-/** Bytes of media uploaded to this account's quizzes. */
+/** Bytes of media in this account's quizzes and presets. */
 export async function storageUsedBy(userId: string): Promise<number> {
-  const sum = await prisma.mediaFile.aggregate({ where: { quiz: { ownerId: userId } }, _sum: { size: true } });
-  return sum._sum.size ?? 0;
+  const [quizzes, presets] = await Promise.all([
+    prisma.mediaFile.aggregate({ where: { quiz: { ownerId: userId } }, _sum: { size: true } }),
+    prisma.presetFile.aggregate({ where: { preset: { userId } }, _sum: { size: true } }),
+  ]);
+  return (quizzes._sum.size ?? 0) + (presets._sum.size ?? 0);
 }
 
 /** Games this account may run at once; null = no cap. */

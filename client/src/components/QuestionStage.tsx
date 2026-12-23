@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CROSS_LIMIT, type WrongMarks } from "../../../shared/types";
+import { plainText, tidyLineBreaks } from "../../../shared/richText";
 import { useT } from "../i18n";
+import CodeText from "./CodeText";
 import { OPTION_LETTERS, OPTION_SHAPES, mediaSrc } from "../lib";
 
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -10,10 +12,11 @@ const prefersReducedMotion = () => typeof window !== "undefined" && window.match
  * `instant` skips the typing (the reveal screen shows the already-asked question right away).
  */
 function TypedText({ text, instant }: { text: string; instant?: boolean }) {
-  const [shown, setShown] = useState(instant || prefersReducedMotion() ? text.length : 0);
+  const length = plainText(text).length;
+  const [shown, setShown] = useState(instant || prefersReducedMotion() ? length : 0);
   useEffect(() => {
     if (instant || prefersReducedMotion()) {
-      setShown(text.length);
+      setShown(length);
       return;
     }
     setShown(0);
@@ -21,19 +24,15 @@ function TypedText({ text, instant }: { text: string; instant?: boolean }) {
     const id = setInterval(() => {
       i++;
       setShown(i);
-      if (i >= text.length) clearInterval(id);
+      if (i >= length) clearInterval(id);
     }, 16);
     return () => clearInterval(id);
-  }, [text, instant]);
+  }, [text, length, instant]);
   // The whole question is laid out from the start, the part not typed yet transparent: the box has
   // its final height at once (the answers below don't move) and words don't jump between lines.
   // The cursor hangs on a zero-width anchor so it doesn't push the text along.
   return (
-    <>
-      {text.slice(0, shown)}
-      <span className="aq-cursor-anchor" aria-hidden="true"><span className="aq-cursor">█</span></span>
-      {shown < text.length && <span className="aq-untyped">{text.slice(shown)}</span>}
-    </>
+    <CodeText text={text} upTo={shown} cursor={<span className="aq-cursor-anchor" aria-hidden="true"><span className="aq-cursor">█</span></span>} />
   );
 }
 
@@ -77,20 +76,23 @@ interface Props {
   selectAll?: boolean;
   /** Solo select-all: the answers ticked but not confirmed yet (the answers are then toggles). */
   ticked?: number[] | null;
-  /** Solo select-all: the confirm button under the answers. */
-  confirm?: React.ReactNode;
   /** At the reveal of a select-all question: no answer was correct. */
   noneCorrect?: boolean;
+  /** Shows the whole text at once, without the typing effect. */
+  typed?: boolean;
   /** The theme's look for wrong answers at the reveal. */
   wrongMarks?: WrongMarks | null;
 }
+
+/** Browsers that size a textarea to its text themselves (.stage-input in styles.css). */
+const SIZES_ITSELF = typeof CSS !== "undefined" && CSS.supports("field-sizing", "content");
 
 /** A textarea that grows with its text, so it looks like the text it replaces. */
 function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const fit = () => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || SIZES_ITSELF) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   };
@@ -98,7 +100,7 @@ function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { v
   // Also when its width changes or a (theme) font finishes loading.
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || SIZES_ITSELF) return;
     let width = el.clientWidth;
     const ro = new ResizeObserver(() => {
       if (el.clientWidth !== width) {
@@ -137,7 +139,7 @@ const COUNT_DELAY_MS = 350;
 const COUNT_MS = 700;
 
 /** The projector view of a question. Colors come from the --aq-* CSS variables. */
-export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked, selectAll, ticked, confirm, noneCorrect, wrongMarks }: Props) {
+export default function QuestionStage({ text, options, secondsLeft, totalSeconds, reveal, sideInfo, media, edit, onPick, picked, selectAll, ticked, noneCorrect, typed, wrongMarks }: Props) {
   // The number is rounded up, so the time really left is between N-1 and N: the bar
   // slides toward N-1 over each second, which keeps it moving smoothly.
   const strings = useT();
@@ -163,10 +165,10 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
             placeholder={t.typeQuestion}
             aria-label={t.question}
             dir="auto"
-            onChange={(e) => edit.onText(e.target.value.replace(/\n/g, " "))}
+            onChange={(e) => edit.onText(tidyLineBreaks(e.target.value))}
           />
         ) : (
-          <div className="question-text" dir="auto"><TypedText text={text} instant={!!reveal} /></div>
+          <div className="question-text" dir="auto"><TypedText text={text} instant={!!reveal || typed} /></div>
         )}
         {sideInfo ? (
           <div className="question-side">{sideInfo}</div>
@@ -215,7 +217,7 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
                 </span>
               ) : (
                 <span>
-                  <small className="answer-letter">{OPTION_LETTERS[i]}.</small> <bdi>{o.text}</bdi>
+                  <small className="answer-letter">{OPTION_LETTERS[i]}.</small> <bdi><CodeText text={o.text} /></bdi>
                   {reveal && o.isCorrect && <span className="sr-only"> — {t.correct}</span>}
                 </span>
               )}
@@ -272,7 +274,6 @@ export default function QuestionStage({ text, options, secondsLeft, totalSeconds
           </button>
         )}
       </div>
-      {confirm}
     </>
   );
 }

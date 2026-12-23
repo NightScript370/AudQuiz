@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { mergeTheme, segmentIndexAt, type QuestionInput, type SegmentInput, type Theme } from "../../../shared/types";
+import { plainText } from "../../../shared/richText";
+import { mergeTheme, segmentIndexAt, segmentTheme, type SegmentLook, type QuestionInput, type SegmentInput, type Theme } from "../../../shared/types";
 import { segmentProblem } from "./segments";
 import { ruleText, useT, type Messages } from "../i18n";
 
@@ -26,10 +27,11 @@ type Drop = { key: string; at: number; into: number | null; line: "before" | "af
  * segment headers. Click to open, drag (or Alt+↑/↓) to reorder; drop on a header's lower half
  * to put a question at the start of that segment, on its upper half to put it just before.
  */
-export function Rail({ questions, segments, quizTheme, royale, autoPoints, selected, selectedSeg, onSelect, onSelectSegment, onStep, onDrop, onAdd, onAddSegment, onAddToSegment }: {
+export function Rail({ questions, segments, quizTheme, looks, royale, autoPoints, selected, selectedSeg, onSelect, onSelectSegment, onStep, onDrop, onAdd, onAddSegment, onAddToSegment }: {
   questions: QuestionInput[];
   segments: SegmentInput[];
   quizTheme: Theme;
+  looks?: SegmentLook[];
   royale: boolean;
   /** Battle Royale automatic eliminations (when no segment has its own): question indexes they follow. */
   autoPoints: number[];
@@ -120,7 +122,7 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
     headersAt(i);
     const si = segmentIndexAt(segments, i);
     const seg = segments[si];
-    const t = mergeTheme(mergeTheme(quizTheme, seg?.theme), q.theme);
+    const t = mergeTheme(segmentTheme({ theme: quizTheme, looks }, seg), q.theme);
     const problem = questionProblem(tr, q);
     const key = `q-${i}`;
     rows.push(
@@ -153,7 +155,7 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
           type="button"
           className={`rail-thumb ${selectedSeg === null && selected === i ? "active" : ""}`}
           aria-current={selectedSeg === null && selected === i ? "true" : undefined}
-          aria-label={r.questionLabel(i + 1, seg?.name ?? null, q.text, problem)}
+          aria-label={r.questionLabel(i + 1, seg?.name ?? null, plainText(q.text), problem)}
           title={problem || r.dragHint}
           onClick={() => onSelect(i)}
           onKeyDown={(e) => {
@@ -164,7 +166,7 @@ export function Rail({ questions, segments, quizTheme, royale, autoPoints, selec
         >
           <span className="rail-num">{i + 1}</span>
           <span className="rail-mini" style={{ background: t.background, color: t.text, fontFamily: t.fontFamily }}>
-            <span className="rail-q" style={{ background: t.surface }} dir="auto">{q.text || <em>{r.untitled}</em>}</span>
+            <span className="rail-q" style={{ background: t.surface }} dir="auto">{plainText(q.text) || <em>{r.untitled}</em>}</span>
             <span className="rail-opts">
               {q.options.map((o, k) => (
                 <span key={k} className={o.isCorrect ? "ok" : ""} style={{ background: t.optionColors[k] }} />

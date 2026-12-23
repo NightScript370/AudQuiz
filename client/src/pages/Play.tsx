@@ -9,6 +9,8 @@ import LiveRegion from "../components/LiveRegion";
 import { useLiveGame } from "../reveal";
 import ConnectionNotice from "../components/ConnectionNotice";
 import ConfirmPicks from "../components/ConfirmPicks";
+import CodeText from "../components/CodeText";
+import { plainText } from "../../../shared/richText";
 
 const SESSION = "audquiz.player";
 
@@ -221,7 +223,7 @@ function ResultScreen({ state, r }: { state: PlayerState; r: NonNullable<PlayerS
       {t.play.rightAnswer}{" "}
       {!state.text.correct.length && <span className="phone-right-option">{t.play.none}</span>}
       {state.text.correct.map((k) => (
-        <span key={k} dir="auto" className="phone-right-option">{OPTION_LETTERS[k]}. {optionWords(t, state.text!.options[k], k)}</span>
+        <span key={k} dir="auto" className="phone-right-option">{OPTION_LETTERS[k]}. <CodeText text={optionWords(t, state.text!.options[k], k)} /></span>
       ))}
     </p>
   ) : null;
@@ -450,7 +452,7 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
     case "question": {
       const glass = state.surfaces === "glass" ? `glass answers-${answerTextSide(state.optionColors)}` : "";
       const words = display.showText ? state.text : null;
-      const questionWords = words && <p className="phone-question" dir="auto">{words.question}</p>;
+      const questionWords = words && <p className="phone-question" dir="auto"><CodeText text={words.question} /></p>;
       if (chosen !== null) {
         return center(
           <>
@@ -462,7 +464,7 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
             <h2>{t.play.lockedIn}</h2>
             {!chosen.length && <p className="phone-score">{t.play.youPickedNone}</p>}
             {state.selectAll && !words && chosen.length > 0 && <p>{chosen.map((k) => OPTION_LETTERS[k]).join(" · ")}</p>}
-            {words && chosen.map((k) => <p key={k} className="flush" dir="auto">{OPTION_LETTERS[k]}. {optionWords(t, words.options[k], k)}</p>)}
+            {words && chosen.map((k) => <p key={k} className="flush" dir="auto">{OPTION_LETTERS[k]}. <CodeText text={optionWords(t, words.options[k], k)} /></p>)}
             <p className="muted">{t.play.waitingOthers}</p>
           </>,
         );
@@ -487,11 +489,11 @@ export function PlayerGame({ state, onLeave, preview = false }: { state: PlayerS
                 style={{ backgroundColor: state.optionColors[i], color: state.optionTextColors[i] }}
                 onClick={() => (state.selectAll ? toggle(i) : answer([i]))}
                 aria-pressed={state.selectAll ? ticked.includes(i) : undefined}
-                aria-label={words ? `${OPTION_LETTERS[i]}. ${optionWords(t, words.options[i], i)}` : t.play.option(OPTION_LETTERS[i])}
+                aria-label={words ? `${OPTION_LETTERS[i]}. ${plainText(optionWords(t, words.options[i], i))}` : t.play.option(OPTION_LETTERS[i])}
               >
                 <span aria-hidden="true">{OPTION_SHAPES[i]}</span>
                 <span className="phone-btn-letter" aria-hidden="true">{OPTION_LETTERS[i]}</span>
-                {words && <span className="phone-btn-text" dir="auto" aria-hidden="true">{optionWords(t, words.options[i], i)}</span>}
+                {words && <span className="phone-btn-text" dir="auto" aria-hidden="true"><CodeText text={optionWords(t, words.options[i], i)} /></span>}
                 {state.selectAll && <span className="tick-box" aria-hidden="true">{ticked.includes(i) ? "✓" : ""}</span>}
               </button>
             ))}

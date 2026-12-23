@@ -27,15 +27,23 @@ export function quizFlags(quiz: QuizFull): { where: string; words: string[] }[] 
   check("Lobby message", quiz.theme.lobby?.message);
   const mascot = (where: string, theme: ThemeOverride | null) =>
     check(`${where} mascot`, mascotLines(theme?.mascot).flatMap((v) => v.lines).join("\n"));
+  const characters = (where: string, theme: ThemeOverride | null) => check(`${where} background characters`, theme?.backdrop?.pattern?.chars);
   mascot("Quiz", quiz.theme);
+  characters("Quiz", quiz.theme);
+  quiz.looks?.forEach((l, i) => {
+    check(`Segment look ${i + 1} name`, l.name);
+    characters(`Segment look ${i + 1}`, l.theme);
+  });
   quiz.segments.forEach((s, i) => {
     check(`Segment ${i + 1} name`, s.name);
     check(`Segment ${i + 1} description`, s.description);
     mascot(`Segment ${i + 1}`, s.theme);
+    characters(`Segment ${i + 1}`, s.theme);
   });
   quiz.questions.forEach((q, i) => {
     check(`Question ${i + 1}`, q.text);
     mascot(`Question ${i + 1}`, q.theme);
+    characters(`Question ${i + 1}`, q.theme);
     q.options.forEach((o, j) => {
       check(`Question ${i + 1}, answer ${j + 1}`, o.text);
       check(`Question ${i + 1}, answer ${j + 1} mascot`, scriptLines(o.mascot).flat().join("\n"));

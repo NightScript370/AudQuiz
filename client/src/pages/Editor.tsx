@@ -43,7 +43,11 @@ import { Inspector, PhoneFrame, ProjectorPeek, StageFrame, sampleHostState, samp
 import { DemoButton, QuestionDemo } from "../editor/Demo";
 import { MascotTab } from "../editor/MascotTab";
 import { FinaleFields, MascotOverrideFields, ScriptsEditor, useMascotPlay } from "../editor/MascotFields";
-import { THEME_PRESETS, applyPreset } from "../editor/presets";
+import { THEME_PRESETS, PresetSwatch, applyPreset } from "../editor/presets";
+import MyPresets from "../editor/MyPresets";
+import SegmentLooks, { addLook } from "../editor/SegmentLooks";
+import { QuestionFit, QuizFit } from "../editor/ScreenFit";
+import FitScreen from "../components/FitScreen";
 import { langNow, ruleText, tNow, useT } from "../i18n";
 import { ContrastWarnings } from "../editor/contrast";
 import {
@@ -57,6 +61,7 @@ import {
   CELEBRATION_LIMITS,
   DEFAULT_CELEBRATION,
   mergeTheme,
+  segmentTheme,
   QUESTION_MASCOT_MOMENTS,
   DEFAULT_MASCOT,
   type Mascot,
@@ -316,6 +321,7 @@ export default function Editor() {
       ...d,
       theme: cleanThemeMedia(d.theme, images, fonts, models),
       music: scrubMusic(d.music, ids),
+      ...(d.looks ? { looks: d.looks.map((l) => ({ ...l, theme: cleanThemeMedia(l.theme, images, fonts, models) })) } : {}),
       segments: d.segments.map((sg) => {
         const sm = sg.music && scrubMusic(sg.music, ids);
         return {
@@ -462,11 +468,12 @@ export default function Editor() {
               ops={questionOps}
               segOps={segmentOps}
               onChange={(patch) => updateQuestion(sel, patch)}
+              update={update}
               upload={upload}
             />
           )}
           {tab === "screens" && <ScreensTab draft={draft} media={media} upload={upload} update={update} />}
-          {tab === "theme" && <ThemeTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
+          {tab === "theme" && <ThemeTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} update={update} openQuestion={(i) => { openQuestion(i); setTab("questions"); }} />}
           {tab === "mascot" && <MascotTab draft={draft} sel={sel} media={media} upload={upload} setTheme={setTheme} />}
           {tab === "settings" && (
             <SettingsTab
@@ -565,7 +572,7 @@ function autoPointsOf(draft: QuizInput): number[] {
   return autoEliminationPoints(draft.questions.length, draft.royaleAuto.count);
 }
 
-function QuestionsTab({ draft, sel, segSel, media, onSelect, onSelectSegment, ops, segOps, onChange, upload }: {
+function QuestionsTab({ draft, sel, segSel, media, onSelect, onSelectSegment, ops, segOps, onChange, update, upload }: {
   draft: QuizInput;
   sel: number;
   segSel: number | null;
@@ -575,6 +582,7 @@ function QuestionsTab({ draft, sel, segSel, media, onSelect, onSelectSegment, op
   ops: QuestionOps;
   segOps: SegmentOps;
   onChange: (p: Partial<QuestionInput>) => void;
+  update: (p: Partial<QuizInput>) => void;
   upload: Upload;
 }) {
   const rail = (
@@ -582,6 +590,7 @@ function QuestionsTab({ draft, sel, segSel, media, onSelect, onSelectSegment, op
       questions={draft.questions}
       segments={draft.segments}
       quizTheme={draft.theme}
+      looks={draft.looks}
       royale={draft.mode === "battle_royale"}
       autoPoints={autoPointsOf(draft)}
       selected={sel}
@@ -596,7 +605,7 @@ function QuestionsTab({ draft, sel, segSel, media, onSelect, onSelectSegment, op
     />
   );
   if (segSel !== null) {
-    return <SegmentEditor key={segSel} draft={draft} k={segSel} media={media} upload={upload} ops={segOps} addQuestion={() => ops.addTo(segSel)} rail={rail} />;
+    return <SegmentEditor key={segSel} draft={draft} k={segSel} media={media} upload={upload} ops={segOps} update={update} addQuestion={() => ops.addTo(segSel)} rail={rail} />;
   }
   return <QuestionEditor draft={draft} sel={sel} media={media} ops={ops} onChange={onChange} upload={upload} rail={rail} />;
 }
@@ -629,7 +638,7 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
   useEffect(stopPlay, [sel]); // another question: don't go on with this one's lines
   const si = segmentOf(draft.segments, sel);
   const seg = si >= 0 ? draft.segments[si] : null;
-  const segTheme = mergeTheme(draft.theme, seg?.theme);
+  const segTheme = segmentTheme(draft, seg);
   const theme = mergeTheme(segTheme, q.theme);
   const transition = q.transition ?? seg?.transition ?? draft.transition;
   const pill = seg ? { name: seg.name || e.segment, position: sel - seg.start + 1, count: seg.count, pointsMultiplier: seg.pointsMultiplier } : undefined;
@@ -754,7 +763,8 @@ function QuestionEditor({ draft, sel, media, ops, onChange, upload, rail }: {
                 </StageFrame>
               </ProjectorPeek>
             )}
-            <p className="muted stage-hint">{e.stageHint(q.shuffleAnswers)}</p>
+            <p className="muted stage-hint">{e.stageHint(q.shuffleAnswers)} {e.codeHint}</p>
+            <QuestionFit draft={draft} index={sel} media={media} />
           </>
         ) : (
           <PhoneFrame
@@ -916,7 +926,7 @@ function MoreOptions({ q, quiz, seg, media, upload, onChange }: {
       <Section title={e.lookQuestion} hint={e.lookQuestionHint}>
         <ThemeFields
           theme={q.theme ?? {}}
-          base={mergeTheme(quiz.theme, seg?.theme)}
+          base={segmentTheme(quiz, seg)}
           media={media}
           onUpload={upload}
           onChange={(th) => onChange({ theme: Object.keys(th).length ? th : null })}
@@ -929,12 +939,13 @@ function MoreOptions({ q, quiz, seg, media, upload, onChange }: {
 // ======================= segments =======================
 
 /** A segment open in the Questions tab: its title screen on the stage, its settings beside it. */
-function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
+function SegmentEditor({ draft, k, media, upload, ops, update, addQuestion, rail }: {
   draft: QuizInput;
   k: number;
   media: MediaInfo[];
   upload: Upload;
   ops: SegmentOps;
+  update: (p: Partial<QuizInput>) => void;
   addQuestion: () => void;
   rail: React.ReactNode;
 }) {
@@ -945,7 +956,14 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
   const [view, setView] = useState<"projector" | "phone">("projector");
   const [peek, setPeek] = useState(false);
   const [play, startPlay] = useMascotPlay();
-  const theme = mergeTheme(draft.theme, seg.theme);
+  const theme = segmentTheme(draft, seg);
+  const look = draft.looks?.find((l) => l.id === seg.lookId);
+  /** Turns this segment's changes (on top of the look it uses) into a look others can use too. */
+  const shareLook = (name: string) => {
+    const { mascot, ...own } = seg.theme ?? {};
+    const added = addLook(draft, name, { ...look?.theme, ...own }, (i) => i === k);
+    if (added) update({ ...added.patch, segments: added.patch.segments.map((s, i) => (i === k ? { ...s, theme: mascot ? { mascot } : null } : s)) });
+  };
   const royale = draft.mode === "battle_royale";
   const endsGame = seg.count > 0 && seg.start + seg.count >= draft.questions.length;
   const can = segmentCanMove(draft.questions, draft.segments, k);
@@ -1121,9 +1139,24 @@ function SegmentEditor({ draft, k, media, upload, ops, addQuestion, rail }: {
             />
           </Section>
           <Section title={e.lookSegment} hint={e.lookSegmentHint}>
+            {(!!draft.looks?.length || hasOwnLook(seg.theme)) && (
+              <div className="row">
+                {!!draft.looks?.length && (
+                  <Field label={e.looks.shared}>
+                    <select value={look?.id ?? ""} onChange={(ev) => change({ lookId: ev.target.value || undefined })}>
+                      <option value="">{e.looks.quizLook}</option>
+                      {draft.looks.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                    </select>
+                  </Field>
+                )}
+                {hasOwnLook(seg.theme) && (
+                  <button onClick={() => { const name = prompt(e.looks.newName, seg.name)?.trim(); if (name) shareLook(name); }} title={e.looks.shareHint}>{e.looks.share}</button>
+                )}
+              </div>
+            )}
             <ThemeFields
               theme={seg.theme ?? {}}
-              base={draft.theme}
+              base={segmentTheme(draft, { theme: null, lookId: seg.lookId })}
               media={media}
               onUpload={upload}
               onChange={(th) => change({ theme: Object.keys(th).length ? th : null })}
@@ -1321,8 +1354,9 @@ function ScreensTab({ draft, media, upload, update }: {
 
 // ======================= theme =======================
 
-function ThemeTab({ draft, sel, media, upload, setTheme }: {
+function ThemeTab({ draft, sel, media, upload, setTheme, update, openQuestion }: {
   draft: QuizInput; sel: number; media: MediaInfo[]; upload: Upload; setTheme: (t: Theme) => void;
+  update: (patch: Partial<QuizInput>) => void; openQuestion: (index: number) => void;
 }) {
   const t = useT();
   const e = t.editor;
@@ -1331,7 +1365,10 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
   const [peek, setPeek] = useState(false);
   const narrow = useNarrow();
   const q = draft.questions[sel];
-  const theme = draft.theme;
+  /** The shared segment look being edited: the stage shows it instead of the quiz's look. */
+  const [lookId, setLookId] = useState<string | null>(null);
+  const look = draft.looks?.find((l) => l.id === lookId) ?? null;
+  const theme = mergeTheme(draft.theme, look?.theme);
   const urlOf = (mediaId: string | null) => media.find((m) => m.id === mediaId)?.url ?? null;
   const text = q?.text || e.sampleQuestion;
   const options = q
@@ -1347,12 +1384,13 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
             <button aria-pressed={reveal} className={reveal ? "active" : ""} onClick={() => setReveal(true)}>{e.answerReveal}</button>
           </div>
           {narrow && <button onClick={() => setPeek(true)}><span aria-hidden="true">🔍 </span>{e.projectorView}</button>}
-          <span className="muted">{e.quizLook(q?.theme ? sel + 1 : null)}</span>
+          <span className="muted">{look ? e.looks.showing(look.name) : e.quizLook(q?.theme ? sel + 1 : null)}</span>
         </div>
         {[false, true].map((exact) => {
           if (exact && !peek) return null;
           const stage = (
             <StageFrame key={String(exact)} theme={theme} quizTitle={draft.title} progress={{ index: sel, total: draft.questions.length }} corner onSet exact={exact}>
+              <FitScreen phase={reveal ? "reveal" : "question"}>
               <QuestionStage
                 text={text}
                 options={options}
@@ -1362,6 +1400,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
                 sideInfo={reveal ? null : <div className="side-pill"><strong>3 / 8</strong> {t.host.answered}</div>}
                 wrongMarks={theme.wrongMarks}
               />
+              </FitScreen>
             </StageFrame>
           );
           return exact ? <ProjectorPeek key="peek" onClose={() => setPeek(false)}>{stage}</ProjectorPeek> : stage;
@@ -1371,6 +1410,11 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
       <Inspector label={e.tabs.theme} buttonLabel={e.themeSettings}>
         <div className="inspector-head"><h2>{e.tabs.theme}</h2></div>
         <ContrastWarnings theme={theme} />
+        {look ? (
+          <Section title={e.looks.title}>
+            <SegmentLooks draft={draft} open={look} onOpen={setLookId} media={media} upload={upload} update={update} />
+          </Section>
+        ) : (<>
         <Section title={e.presetTitle} hint={e.presetHint}>
           <div className="preset-grid">
             {THEME_PRESETS.map((p) => (
@@ -1382,12 +1426,7 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
                   setTheme(applyPreset(theme, p));
                 }}
               >
-                <span className="preset-swatch" style={{ background: p.theme.background, fontFamily: p.theme.fontFamily, color: p.theme.text }}>
-                  <span className="preset-bar" style={{ background: p.theme.surface }}>Aa</span>
-                  <span className="preset-opts">
-                    {p.theme.optionColors.slice(0, 4).map((c) => <span key={c} style={{ background: c }} />)}
-                  </span>
-                </span>
+                <PresetSwatch theme={p.theme} />
                 <span>{e.presets[p.name]}</span>
               </button>
             ))}
@@ -1399,10 +1438,20 @@ function ThemeTab({ draft, sel, media, upload, setTheme }: {
             </div>
           )}
         </Section>
+        <Section title={e.myPresets.title}>
+          <MyPresets theme={theme} media={media} upload={upload} onApply={(next, name) => { setUndo({ theme, name }); setTheme(next); }} />
+        </Section>
+        <Section title={e.looks.title} hint={e.looks.hint}>
+          <SegmentLooks draft={draft} open={null} onOpen={setLookId} media={media} upload={upload} update={update} />
+        </Section>
+        <Section title={e.fit.title}>
+          <QuizFit draft={draft} media={media} onOpen={openQuestion} />
+        </Section>
         <Section title={e.customize}>
           <ThemeFields theme={theme} media={media} onUpload={upload} onChange={(th) => setTheme(th as Theme)} />
           <div><button onClick={() => { setUndo({ theme, name: e.defaultName }); setTheme({ ...NEW_QUIZ_THEME, lobby: theme.lobby ?? null, celebration: theme.celebration ?? null, mascot: theme.mascot ?? null }); }}>{e.resetTheme}</button></div>
         </Section>
+        </>)}
       </Inspector>
     </div>
   );

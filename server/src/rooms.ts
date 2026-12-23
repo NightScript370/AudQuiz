@@ -5,6 +5,7 @@ import { msg, type ServerMessage } from "../../shared/messages";
 import { log } from "./log";
 import {
   mergeTheme,
+  segmentTheme,
   mascotHoldsAnswers,
   playableScripts,
   topPick,
@@ -1114,7 +1115,7 @@ export class Room {
   /** Quiz theme → segment look → question look. */
   themeAt(index: number): Theme {
     const q = this.quiz.questions[index];
-    return mergeTheme(mergeTheme(this.quiz.theme, this.segmentAt(index)?.theme), q?.theme);
+    return mergeTheme(segmentTheme(this.quiz, this.segmentAt(index)), q?.theme);
   }
 
   /** This question's answers open only after its mascot has finished talking. */
@@ -1185,7 +1186,7 @@ export class Room {
       pointsMultiplier: seg.pointsMultiplier,
       speedBonus: seg.speedBonus,
       leaderboard: seg.leaderboard,
-      theme: mergeTheme(this.quiz.theme, seg.theme),
+      theme: segmentTheme(this.quiz, seg),
     };
   }
 

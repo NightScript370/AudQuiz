@@ -112,6 +112,9 @@ adminRouter.get(
       const owner = owners.get(s.quizId);
       if (owner) usedBy.set(owner, (usedBy.get(owner) ?? 0) + (s._sum.size ?? 0));
     }
+    for (const p of await prisma.preset.findMany({ select: { userId: true, files: { select: { size: true } } } })) {
+      for (const f of p.files) usedBy.set(p.userId, (usedBy.get(p.userId) ?? 0) + f.size);
+    }
     const live = liveGamesByUser();
     const rows: AdminUserRow[] = users.map((u) => ({
       id: u.id,
