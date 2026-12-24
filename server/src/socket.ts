@@ -312,8 +312,9 @@ export function attachSocketHandlers(io: Server, store: RoomStore | null = null)
     // An answer is `optionIndex`, or for a select-all question `picks` (a list, maybe empty).
     on(socket, "host:answer", ({ optionIndex, picks }, reply) => {
       const room = hostRoomOf(socket);
-      const player = room?.soloPlayer();
-      if (!room || !player) return reply({ ok: false, ...msg("notSolo") });
+      if (!room) return reply({ ok: false, ...msg("notHosting") });
+      const player = room.soloPlayer();
+      if (!player) return reply({ ok: false, ...msg("notSolo") });
       const err = room.answer(player, Array.isArray(picks) ? picks : Number(optionIndex));
       reply(err ? { ok: false, ...err } : { ok: true });
     });

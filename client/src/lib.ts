@@ -335,7 +335,23 @@ async function syncClock() {
 // Re-check now and then (phones sleep, clocks drift).
 setInterval(() => socket?.connected && sampleClock(), 30_000);
 
-export function emit<T = any>(event: string, payload: unknown = {}): Promise<Ack<T>> {
+/** Set by the host page while it's open: ties this screen to its game again; false if it can't. */
+let rejoinGame: (() => Promise<boolean>) | null = null;
+export function setHostRejoin(fn: (() => Promise<boolean>) | null) {
+  rejoinGame = fn;
+}
+
+/**
+ * Sends a command and waits for the answer. A click made while reconnecting reaches the server before
+ * this screen has its game back and is refused as "notHosting": take the game back and send it again.
+ */
+export async function emit<T = any>(event: string, payload: unknown = {}): Promise<Ack<T>> {
+  const ack = await send<T>(event, payload);
+  if (!ack.ok && ack.code === "notHosting" && rejoinGame && (await rejoinGame())) return send<T>(event, payload);
+  return ack;
+}
+
+function send<T>(event: string, payload: unknown): Promise<Ack<T>> {
   return new Promise((resolve) => {
     getSocket().timeout(8000).emit(event, payload, (err: unknown, ack: Ack<T>) => {
       // Refusals arrive with a code: show them in this screen's language.

@@ -8,7 +8,7 @@ import { StageFloor, StageSet, themeClasses } from "../components/StageSet";
 import QuestionMedia from "../components/QuestionMedia";
 import { TeamsDialog, TeamStandings, TeamDot } from "../components/Teams";
 import { PlayersDialog, PlayerActions } from "../components/Players";
-import { api, emit, getSocket, keyFromHash, mediaSrc, OPTION_LETTERS, setLocalMediaUrls, themeStyle, useCountdown, usePublicOrigin } from "../lib";
+import { api, emit, getSocket, keyFromHash, mediaSrc, OPTION_LETTERS, setHostRejoin, setLocalMediaUrls, themeStyle, useCountdown, usePublicOrigin } from "../lib";
 import { isLocalId, localQuizForHosting, localSummary } from "../localQuizzes";
 import JoinQr from "../components/JoinQr";
 import { ReportView } from "../components/ReportView";
@@ -46,6 +46,8 @@ export default function HostGame() {
   const key = useMemo(keyFromHash, []);
   const [summary, setSummary] = useState<QuizSummary | null>(null);
   const [state, setState] = useState<HostState | null>(null);
+  /** The server no longer has this tab's game (away too long, or a restart): it can't go on. */
+  const [gone, setGone] = useState(false);
   useLiveGame(state !== null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -65,20 +67,27 @@ export default function HostGame() {
       api.summary(id, key).then(setSummary).catch((e) => setError(e.message));
     }
     const socket = getSocket();
-    const onState = (s: HostState) => { if (!s.demo) setState(s); };
+    const onState = (s: HostState) => { if (!s.demo) { setState(s); setGone(false); } };
     socket.on("host:state", onState);
 
     const resume = async () => {
       const saved = sessionStorage.getItem(SESSION_KEY(id));
-      if (!saved) return;
+      if (!saved) return false;
       const ack = await emit("host:resume", JSON.parse(saved));
-      if (!ack.ok) sessionStorage.removeItem(SESSION_KEY(id));
+      // Only a clear "no such room" ends it: after a slow or dropped answer the next connect tries again.
+      if (!ack.ok && ack.code === "roomNotFound") {
+        sessionStorage.removeItem(SESSION_KEY(id));
+        setGone(true);
+      }
+      return ack.ok;
     };
     resume();
+    setHostRejoin(resume);
     socket.on("connect", resume); // re-attach after a network drop
     return () => {
       socket.off("host:state", onState);
       socket.off("connect", resume);
+      setHostRejoin(null);
     };
   }, [id, key]);
 
@@ -106,15 +115,18 @@ export default function HostGame() {
     await emit("host:end");
     sessionStorage.removeItem(SESSION_KEY(id));
     setState(null);
+    setGone(false);
   }
 
-  if (!state || !mediaReady) {
+  // Final results stay up even when the room has closed: there is nothing left to play.
+  if (!state || !mediaReady || (gone && state.phase !== "final")) {
     return (
       <div className="page">
         <TopBar />
         <div className="open-room">
           <Link to="/host">{t.host.chooseAnother}</Link>
           <div className="card stack">
+            {gone && <p className="error" role="alert">{t.host.gameGone}</p>}
             {summary ? (
               <>
                 <h1 dir="auto">{summary.title}</h1>

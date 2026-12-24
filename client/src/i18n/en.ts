@@ -851,6 +851,7 @@ export const en = {
     endConfirm: "End the game and close the room?",
     openRoom: "Open a room",
     chooseAnother: "← Choose another quiz",
+    gameGone: "Your last game can't go on: the server no longer has it. This happens when this screen is disconnected for too long (2 minutes, or 24 hours in solo play), or when the server restarts.",
     popupBlocked: "Your browser blocked the Teams window. Allow pop-ups for this site and try again.",
     next: {
       start: "Start",

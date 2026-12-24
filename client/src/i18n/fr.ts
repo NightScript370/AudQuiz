@@ -853,6 +853,7 @@ export const fr: Messages = {
     endConfirm: "Terminer la partie et fermer la salle ?",
     openRoom: "Ouvrir une salle",
     chooseAnother: "← Choisir un autre quiz",
+    gameGone: "Votre dernière partie ne peut pas continuer : le serveur ne l'a plus. Cela arrive quand cet écran est déconnecté trop longtemps (2 minutes, ou 24 heures en solo), ou quand le serveur redémarre.",
     popupBlocked: "Votre navigateur a bloqué la fenêtre des équipes. Autorisez les fenêtres pop-up pour ce site et réessayez.",
     next: {
       start: "Démarrer",

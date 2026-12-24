@@ -1,6 +1,6 @@
 // Engine test without a database: npx tsx src/rooms.test.ts
 import assert from "node:assert/strict";
-import { Room, RoomRegistry, cpuPicks, cpuSetPicks, standingOf } from "./rooms";
+import { HOST_ABANDON_MS, Room, RoomRegistry, SOLO_ABANDON_MS, cpuPicks, cpuSetPicks, standingOf } from "./rooms";
 import { shuffleForGame } from "./shuffle";
 import { cleanQuiz, quizInputSchema } from "./routes/quizzes";
 import { quizFlags } from "./review";
@@ -1535,6 +1535,35 @@ assert.deepEqual(patternTokens("if  else"), ["if", "else"]);
   assert.equal(moved.backdrop!.pattern, null, "its picture wasn't copied");
   assert.deepEqual(moved.backdrop!.falling!.mediaIds, ["g2"]);
   assert.deepEqual(presetMediaIds(remapPresetMedia(theme, new Map())), []);
+}
+
+// Host gone: a room closes after 2 minutes; an unfinished solo game waits 24 hours.
+{
+  const ab = new RoomRegistry({ toSocket: () => {} });
+  const leave = (r: Room) => { r.hostSocketId = null; r.hostLeftAt = 1000; return r.code; };
+  const group = leave(ab.create(quiz));
+  const soloRoom = ab.create(quiz);
+  assert.equal(soloRoom.startSolo("ab-solo"), null);
+  const solo = leave(soloRoom);
+  const doneRoom = ab.create(quiz);
+  assert.equal(doneRoom.startSolo("ab-done"), null);
+  doneRoom.phase = "final";
+  const done = leave(doneRoom);
+  const demoRoom = ab.create(quiz);
+  demoRoom.startDemo("ab-demo");
+  const demo = leave(demoRoom);
+  const hosted = ab.create(quiz);
+  hosted.hostSocketId = "here";
+  const open = () => [group, solo, done, demo, hosted.code].map((c) => !!ab.get(c));
+  ab.closeAbandoned(1000 + HOST_ABANDON_MS);
+  assert.deepEqual(open(), [true, true, true, true, true]);
+  ab.closeAbandoned(1001 + HOST_ABANDON_MS);
+  assert.deepEqual(open(), [false, true, false, false, true], "only the unfinished solo game waits longer");
+  ab.closeAbandoned(1000 + SOLO_ABANDON_MS);
+  assert.deepEqual(open(), [false, true, false, false, true]);
+  ab.closeAbandoned(1001 + SOLO_ABANDON_MS);
+  assert.deepEqual(open(), [false, false, false, false, true]);
+  hosted.close();
 }
 
 console.log("rooms engine: all assertions passed; events sent:", sent.length);

@@ -56,6 +56,8 @@ import {
 const ANSWER_GRACE_MS = 500;
 /** A room whose host has been gone this long is closed. */
 export const HOST_ABANDON_MS = 2 * 60 * 1000;
+/** An unfinished solo game waits this long instead: nobody is waiting on a phone, and laptops sleep. */
+export const SOLO_ABANDON_MS = 24 * 60 * 60 * 1000;
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I
 
@@ -1486,12 +1488,15 @@ export class RoomRegistry {
 
   constructor(private emitter: Emitter, private store: RoomStore | null = null) {
     // Close rooms whose host left long ago.
-    setInterval(() => {
-      const now = Date.now();
-      for (const room of this.rooms.values()) {
-        if (!room.hostSocketId && room.hostLeftAt && now - room.hostLeftAt > HOST_ABANDON_MS) room.close();
-      }
-    }, 10 * 1000).unref();
+    setInterval(() => this.closeAbandoned(), 10 * 1000).unref();
+  }
+
+  /** Closes the rooms whose host has been gone too long. */
+  closeAbandoned(now = Date.now()) {
+    for (const room of this.rooms.values()) {
+      const wait = room.solo && !room.demo && room.phase !== "final" ? SOLO_ABANDON_MS : HOST_ABANDON_MS;
+      if (!room.hostSocketId && room.hostLeftAt && now - room.hostLeftAt > wait) room.close();
+    }
   }
 
   private onClose = (r: Room) => {
